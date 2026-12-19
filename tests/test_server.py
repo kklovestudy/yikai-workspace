@@ -1,0 +1,216 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from workbench.server import create_app
+
+PORT = 18799
+TOKEN = "test-token"
+BASE = f"http://127.0.0.1:{PORT}"
+
+
+@pytest.fixture
+def dist(tmp_path, monkeypatch):
+    d = tmp_path / "dist"
+    (d / "assets").mkdir(parents=True)
+    (d / "index.html").write_text(
+        "<!DOCTYPE html><html><head><title>t</title></head><body></body></html>",
+        encoding="utf-8",
+    )
+    (d / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(d))
+    return d
+
+
+@pytest.fixture
+def shutdown_calls():
+    return []
+
+
+@pytest.fixture
+def client(dist, shutdown_calls):
+    app = create_app(port=PORT, token=TOKEN, request_shutdown=lambda: shutdown_calls.append(1))
+    return TestClient(app, base_url=BASE)
+
+
+def auth(**extra):
+    return {"X-Workbench-Token": TOKEN, **extra}
+
+
+# ---- Host / Origin / 令牌（技术设计第 11 节）----
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["app"] == "invest-workbench"
+
+
+def test_rejects_foreign_host(client):
+    r = client.get("/api/health", headers={"Host": "evil.example:18799"})
+    assert r.status_code == 403
+
+
+def test_rejects_wrong_port_host(client):
+    assert client.get("/api/health", headers={"Host": "127.0.0.1:5173"}).status_code == 403
+
+
+def test_localhost_host_ok(client):
+    assert client.get("/api/health", headers={"Host": f"localhost:{PORT}"}).status_code == 200
+
+
+def test_write_requires_token(client):
+    assert client.post("/api/system/shutdown").status_code == 403
+    assert (
+        client.post("/api/system/shutdown", headers={"X-Workbench-Token": "x"}).status_code == 403
+    )
+
+
+def test_write_rejects_foreign_origin(client, shutdown_calls):
+    r = client.post("/api/system/shutdown", headers=auth(Origin="http://evil.example"))
+    assert r.status_code == 403
+    assert shutdown_calls == []
+
+
+def test_shutdown_with_token(client, shutdown_calls):
+    r = client.post("/api/system/shutdown", headers=auth(Origin=BASE))
+    assert r.status_code == 200
+    assert shutdown_calls == [1]
+
+
+def test_os_browse_requires_token_even_for_get(client, tmp_path):
+    assert client.get("/api/os/browse").status_code == 403
+    root = tmp_path / "浏览"
+    (root / "子目录").mkdir(parents=True)
+    (root / "a.xlsx").write_bytes(b"x")
+    (root / "~$a.xlsx").write_bytes(b"x")
+    r = client.get("/api/os/browse", params={"path": str(root)}, headers=auth())
+    assert r.status_code == 200
+    names = [e["name"] for e in r.json()["entries"]]
+    assert names[0] == "子目录"  # 文件夹在前
+    assert "a.xlsx" in names
+    assert "~$a.xlsx" not in names  # Excel 锁文件不显示
+
+
+def test_os_browse_roots(client):
+    r = client.get("/api/os/browse", headers=auth())
+    assert r.status_code == 200
+    assert r.json()["path"] is None and r.json()["entries"]
+
+
+def test_os_browse_missing(client, tmp_path):
+    r = client.get("/api/os/browse", params={"path": str(tmp_path / "无")}, headers=auth())
+    assert r.status_code == 404
+
+
+def test_dev_token_only_in_dev(dist):
+    prod = TestClient(create_app(port=PORT, token=TOKEN), base_url=BASE)
+    assert prod.get("/api/dev/token").status_code == 404
+    dev = TestClient(create_app(port=PORT, token=TOKEN, dev=True), base_url=BASE)
+    assert dev.get("/api/dev/token").json() == {"token": TOKEN}
+    # 开发模式放行 Vite 的地址
+    assert dev.get("/api/health", headers={"Host": "localhost:5173"}).status_code == 200
+
+
+# ---- 前端托管 ----
+def test_index_injects_token(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert f'<meta name="workbench-token" content="{TOKEN}">' in r.text
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_static_assets(client):
+    assert client.get("/assets/app.js").text == "console.log(1)"
+
+
+def test_unknown_api_is_json_404(client):
+    r = client.get("/api/nope")
+    assert r.status_code == 404
+    assert "接口不存在" in r.json()["detail"]
+
+
+def test_frontend_not_built(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(tmp_path / "none"))
+    c = TestClient(create_app(port=PORT, token=TOKEN), base_url=BASE)
+    r = c.get("/")
+    assert r.status_code == 503
+    assert "前端还没有构建" in r.text
+
+
+# ---- 向导与配置 ----
+def test_wizard_flow(client, tmp_path):
+    s = client.get("/api/system/status").json()
+    assert s["workspace"] is None
+    assert [a["level"] for a in s["apps"]] == ["unavailable"] * 3
+    assert client.get("/api/workspace").status_code == 409
+
+    ws = tmp_path / "投研工作区"
+    r = client.post(
+        "/api/wizard/workspace",
+        json={"mode": "create", "path": str(ws), "name": "测试"},
+        headers=auth(),
+    )
+    assert r.status_code == 200, r.text
+
+    xlsx = tmp_path / "database01.xlsx"
+    xlsx.write_bytes(b"x")
+    r = client.put(
+        "/api/env/sources",
+        json={"board_xlsx": str(xlsx), "wb_results": str(tmp_path / "不存在")},
+        headers=auth(),
+    )
+    assert r.status_code == 200
+    s = client.get("/api/system/status").json()
+    assert s["workspace"]["name"] == "测试"
+    states = {x["name"]: x["state"] for x in s["sources"]}
+    assert states == {"board_xlsx": "ok", "wb_results": "missing", "finance_db": "unconfigured"}
+    levels = {a["id"]: a["level"] for a in s["apps"]}
+    assert levels == {"board": "full", "screen": "unavailable", "kb": "unavailable"}
+
+    # 有快照时降级为“只能查看”
+    (ws / "snapshots" / "fin").mkdir(parents=True)
+    (ws / "snapshots" / "fin" / "x.parquet").write_bytes(b"x")
+    levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
+    assert levels["screen"] == "view"
+
+    # Obsidian 库
+    r = client.post("/api/wizard/obsidian", json={"name": "食饮库"}, headers=auth())
+    assert r.status_code == 200
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    client.put("/api/env/sources", json={"obsidian:食饮库": str(vault)}, headers=auth())
+    levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
+    assert levels["kb"] == "full"
+
+    # 未声明的逻辑名不能登记
+    r = client.put("/api/env/sources", json={"random": "x"}, headers=auth())
+    assert r.status_code == 400
+
+
+def test_open_existing_workspace_in_new_process(client, tmp_path, dist):
+    ws = tmp_path / "w"
+    client.post("/api/wizard/workspace", json={"mode": "create", "path": str(ws)}, headers=auth())
+    # 模拟下次启动：新的进程从 env.yaml 恢复工作区
+    c2 = TestClient(create_app(port=PORT, token=TOKEN), base_url=BASE)
+    assert c2.get("/api/system/status").json()["workspace"]["path"] == str(ws)
+
+
+def test_wizard_rejects_relative_and_bad_paths(client, tmp_path):
+    r = client.post(
+        "/api/wizard/workspace", json={"mode": "create", "path": "相对路径"}, headers=auth()
+    )
+    assert r.status_code == 400
+    r = client.post(
+        "/api/wizard/workspace", json={"mode": "open", "path": str(tmp_path)}, headers=auth()
+    )
+    assert r.status_code == 400
+    assert "不是工作区" in r.json()["detail"]
+
+
+def test_put_workspace_name(client, tmp_path):
+    client.post(
+        "/api/wizard/workspace",
+        json={"mode": "create", "path": str(tmp_path / "w")},
+        headers=auth(),
+    )
+    r = client.put("/api/workspace", json={"name": "新名字"}, headers=auth())
+    assert r.status_code == 200
+    assert client.get("/api/workspace").json()["name"] == "新名字"

@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  # 在 Windows 上走一遍 start.bat：uv sync → pythonw 后台启动 → /api/health → 退出
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: start.bat
+        shell: cmd
+        env:
+          WORKBENCH_NO_BROWSER: "1"
+          WORKBENCH_NO_PAUSE: "1"
+          WORKBENCH_HOME: ${{ runner.temp }}\wbhome
+        run: call start.bat
+      - name: Health check, second start, stop
+        shell: pwsh
+        env:
+          WORKBENCH_NO_BROWSER: "1"
+          WORKBENCH_HOME: ${{ runner.temp }}\wbhome
+        run: |
+          $lock = Get-Content "$env:WORKBENCH_HOME\workbench.lock" | ConvertFrom-Json
+          $r = Invoke-RestMethod "http://127.0.0.1:$($lock.port)/api/health"
+          if ($r.app -ne "invest-workbench") { throw "health check failed" }
+          $html = Invoke-WebRequest "http://127.0.0.1:$($lock.port)/" -UseBasicParsing
+          if ($html.Content -notmatch 'workbench-token') { throw "index.html has no token" }
+          .\.venv\Scripts\python.exe -m workbench start   # 已在运行：只应打开窗口
+          if ($LASTEXITCODE -ne 0) { throw "second start failed" }
+          .\.venv\Scripts\python.exe -m workbench stop
+          if (Test-Path "$env:WORKBENCH_HOME\workbench.lock") { throw "lock not cleared" }
+      - name: Startup log
+        if: always()
+        shell: pwsh
+        run: Get-Content "${{ runner.temp }}\wbhome\logs\startup.log" -ErrorAction SilentlyContinue

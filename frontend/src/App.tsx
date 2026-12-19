@@ -1,0 +1,40 @@
+import { useEffect } from "react";
+import { HashRouter, Route, Routes } from "react-router-dom";
+import { useSystemStatus } from "./api/hooks";
+import { Shell } from "./components/Shell";
+import { Wizard } from "./components/Wizard";
+import { DataCenter } from "./pages/DataCenter";
+import { Home } from "./pages/Home";
+import { Placeholder, StockPage } from "./pages/Placeholder";
+import { useUi } from "./store/ui";
+
+export function App() {
+  const { data: status, isLoading, error } = useSystemStatus();
+  const wizardOpen = useUi((s) => s.wizardOpen);
+  const setWizardOpen = useUi((s) => s.setWizardOpen);
+  const noWorkspace = !isLoading && !error && !status?.workspace;
+  // 没有可用的工作区时进入向导；建好工作区后向导继续留着走完数据源登记
+  useEffect(() => {
+    if (noWorkspace) setWizardOpen(true);
+  }, [noWorkspace, setWizardOpen]);
+  const showWizard = wizardOpen || noWorkspace;
+
+  return (
+    // hash 路由：后端不需要为前端路由做回退配置（技术设计第 9 节）
+    <HashRouter>
+      <Shell>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/board" element={<Placeholder title="A股看板" milestone="M1" appId="board" note="4 个分页的序列与图表，包装现有 engine.py。" />} />
+          <Route path="/screen" element={<Placeholder title="财务筛选" milestone="M2" appId="screen" note="低估、兑现型、叙事反算、季报跟踪、PB-ROE，读取 wb 导出的 Parquet。" />} />
+          <Route path="/kb" element={<Placeholder title="研究知识库" milestone="M3" appId="kb" note="评级表、公司档案、催化剂与验证点、待补清单，扫描 Obsidian 库。" />} />
+          <Route path="/data" element={<DataCenter />} />
+          <Route path="/tasks" element={<Placeholder title="任务中心" milestone="M0 通用能力" note="任务框架（调度、互斥、SSE 进度、JSON Lines 日志）接入后在这里显示任务列表与历史。" />} />
+          <Route path="/stock/:code" element={<StockPage />} />
+          <Route path="*" element={<Placeholder title="页面不存在" milestone="—" note="请从左侧导航进入。" />} />
+        </Routes>
+      </Shell>
+      {showWizard && <Wizard />}
+    </HashRouter>
+  );
+}

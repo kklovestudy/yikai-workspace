@@ -1,0 +1,78 @@
+"""应用声明：每个应用依赖哪些数据源，据此算出本机的可用级别（PRD 7 降级规则）。
+
+- full：数据源齐全，可完整运行（刷新、生成）
+- view：缺数据源但工作区里有上次的快照，只能查看
+- unavailable：缺数据源且没有快照
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from workbench.state import SourceStatus
+
+Level = Literal["full", "view", "unavailable"]
+
+
+@dataclass(frozen=True)
+class AppDecl:
+    id: str
+    label: str
+    requires: tuple[str, ...]  # 逻辑名；"obsidian:*" 表示至少一个 Obsidian 库
+    snapshot: str  # 工作区 snapshots/ 下的子目录
+
+
+APPS: tuple[AppDecl, ...] = (
+    AppDecl("board", "A股看板", ("board_xlsx",), "board"),
+    AppDecl("screen", "财务筛选", ("wb_results",), "fin"),
+    AppDecl("kb", "研究知识库", ("obsidian:*",), "kb"),
+)
+
+
+class AppStatus(BaseModel):
+    id: str
+    label: str
+    level: Level
+    missing: list[str]
+
+
+def _has_snapshot(workspace: Path | None, sub: str) -> bool:
+    if not workspace:
+        return False
+    d = workspace / "snapshots" / sub
+    return d.is_dir() and any(d.iterdir())
+
+
+def app_statuses(sources: list[SourceStatus], workspace: Path | None) -> list[AppStatus]:
+    by_name = {s.name: s for s in sources}
+    out = []
+    for app in APPS:
+        missing = []
+        for req in app.requires:
+            if req == "obsidian:*":
+                libs = [s for s in sources if s.name.startswith("obsidian:")]
+                if not any(s.state == "ok" for s in libs):
+                    missing.append("Obsidian 库")
+            else:
+                s = by_name.get(req)
+                if not s or s.state != "ok":
+                    missing.append(s.label if s else _default_label(req))
+        if not missing:
+            level: Level = "full"
+        elif _has_snapshot(workspace, app.snapshot):
+            level = "view"
+        else:
+            level = "unavailable"
+        out.append(AppStatus(id=app.id, label=app.label, level=level, missing=missing))
+    return out
+
+
+def _default_label(name: str) -> str:
+    from workbench.workspace import DEFAULT_SOURCES
+
+    decl = DEFAULT_SOURCES.get(name)
+    return decl.label if decl else name

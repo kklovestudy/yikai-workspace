@@ -1,0 +1,62 @@
+/*
+ * 配色变量：沿用 Demo v2（长江红 / 机构蓝 × 浅色 / 深色）。
+ * 不用 light-dark()、color-mix()：统信 UOS v20 的旧版 Chromium 不支持（技术设计 3.1、9）。
+ * 四组组合各写一套普通变量；原 color-mix 的半透明底色改成 --tint-* 的 rgba()。
+ * 涨跌色（--up 红涨 / --dn 绿跌）与语义色（--claret 错误、--amber 预警、--blue 信息）分开定义。
+ */
+
+/* 长江红 · 浅色（默认） */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f2f2; --panel: #ffffff; --side: #ffffff;
+  --ink: #222222; --soft: #6d6d6d; --line: #d9d9d9;
+  --hl: #fde9d9; --teal: #e10000; --deep: #d90011; --link: #b40014;
+  --claret: #b40014; --amber: #c45000; --blue: #3f7fbf; --ok: #595959;
+  --up: #e10000; --dn: #00873c; --chip: #f2f2f2; --navy: #222222; --plum: #6d6d6d;
+  --c1: var(--teal); --c2: #c8c8c8; --c3: #fa6400; --c4: #ffc000; --c5: #dcb464; --c6: #b40014; --c7: #fabe78;
+  --tint-claret: rgba(180, 0, 20, 0.14);
+  --tint-amber: rgba(196, 80, 0, 0.16);
+  --tint-blue: rgba(63, 127, 191, 0.12);
+  --tint-up: rgba(225, 0, 0, 0.13);
+  --tint-dn: rgba(0, 135, 60, 0.14);
+  --row-hover: rgba(253, 233, 217, 0.45);
+}
+
+/* 长江红 · 深色 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141414; --panel: #1e1e1e; --side: #1a1a1a;
+  --ink: #f2f2f2; --soft: #a6a6a6; --line: #3a3a3a;
+  --hl: #3a2320; --teal: #ff4d4d; --deep: #ff6b6b; --link: #ff8a8a;
+  --claret: #ff7b7b; --amber: #ffa05c; --blue: #7fb0e0; --ok: #bdbdbd;
+  --up: #ff4d4d; --dn: #3ccf7a; --chip: #2a2a2a; --navy: #e6e6e6; --plum: #a6a6a6;
+  --c2: #8a8a8a; --c6: #ff7b7b;
+  --tint-claret: rgba(255, 123, 123, 0.14);
+  --tint-amber: rgba(255, 160, 92, 0.16);
+  --tint-blue: rgba(127, 176, 224, 0.12);
+  --tint-up: rgba(255, 77, 77, 0.13);
+  --tint-dn: rgba(60, 207, 122, 0.14);
+  --row-hover: rgba(58, 35, 32, 0.45);
+}
+
+/* 机构蓝 · 浅色：深海军蓝主色、冷灰辅助；涨跌仍红涨绿跌 */
+:root[data-pal="blue"],
+:root[data-pal="blue"][data-theme="light"] {
+  --bg: #f3f5f8; --panel: #ffffff; --side: #ffffff;
+  --ink: #1b2633; --soft: #5f6b7a; --line: #d6dde6;
+  --hl: #e6eef7; --teal: #1f4e79; --deep: #163a5f; --link: #1f5fa8;
+  --chip: #eef2f6; --navy: #0b2a4a; --plum: #5f6b7a; --ok: #4a5a6c;
+  --c2: #9db3c8; --c3: #5b9bd5; --c4: #c9a227; --c5: #7f8c9b; --c6: #0b2a4a; --c7: #b4c7e7;
+  --row-hover: rgba(230, 238, 247, 0.45);
+}
+
+/* 机构蓝 · 深色 */
+:root[data-pal="blue"][data-theme="dark"] {
+  --bg: #0f141a; --panel: #161d26; --side: #121922;
+  --ink: #e8edf3; --soft: #9aa7b6; --line: #2c3846;
+  --hl: #1c2a3b; --teal: #6fa8dc; --deep: #8dbbe6; --link: #8dbbe6;
+  --chip: #222c38; --navy: #dbe6f2; --plum: #9aa7b6; --ok: #b6c2cf;
+  --c2: #5f7a94; --c3: #5b9bd5; --c4: #c9a227; --c5: #7f8c9b; --c6: #b4c7e7; --c7: #b4c7e7;
+  --row-hover: rgba(28, 42, 59, 0.45);
+}

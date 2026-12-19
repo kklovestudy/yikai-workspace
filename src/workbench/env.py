@@ -1,0 +1,66 @@
+"""本机环境目录与 env.yaml：每台电脑独有、不复制、可重建。
+
+位置由 platformdirs 决定：
+- Windows：%LOCALAPPDATA%\\InvestWorkbench\\
+- Mac：~/Library/Application Support/InvestWorkbench/
+- Linux / UOS：~/.local/share/InvestWorkbench/
+测试或便携使用时可用环境变量 WORKBENCH_HOME 覆盖。
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from platformdirs import user_data_dir
+from pydantic import BaseModel, Field
+
+from workbench.utils.fileio import nfc, read_yaml, write_yaml
+
+APP_DIR_NAME = "InvestWorkbench"
+DEFAULT_PORT = 18765
+
+_HEADER = (
+    "# 本机环境配置（只属于这台电脑，不要复制到别的电脑）\n"
+    "# workspace：当前工作区目录；sources：数据源逻辑名 → 本机路径；port：默认端口\n"
+)
+
+
+def env_dir() -> Path:
+    override = os.environ.get("WORKBENCH_HOME")
+    if override:
+        return Path(override)
+    return Path(user_data_dir(APP_DIR_NAME, appauthor=False, roaming=False))
+
+
+def env_file() -> Path:
+    return env_dir() / "env.yaml"
+
+
+def logs_dir() -> Path:
+    return env_dir() / "logs"
+
+
+class EnvConfig(BaseModel):
+    schema_version: int = 1
+    workspace: str | None = None
+    port: int = Field(default=DEFAULT_PORT, ge=1024, le=65535)
+    proxy: str | None = None
+    sources: dict[str, str] = Field(default_factory=dict)
+
+
+def load_env() -> EnvConfig:
+    f = env_file()
+    if not f.is_file():
+        return EnvConfig()
+    return EnvConfig.model_validate(read_yaml(f))
+
+
+def save_env(cfg: EnvConfig) -> None:
+    cfg = cfg.model_copy(
+        update={
+            "workspace": nfc(cfg.workspace) if cfg.workspace else None,
+            "sources": {nfc(k): nfc(v) for k, v in cfg.sources.items() if v},
+        }
+    )
+    write_yaml(env_file(), cfg.model_dump(), header=_HEADER)

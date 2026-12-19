@@ -11,46 +11,81 @@
 ```
 yikai-workspace/
 ├── src/workbench/          # Python 代码包
-│   ├── config.py           # 统一读取 settings.yaml 与 .env
-│   ├── data_sources/       # 数据源接入（iFinD 等），每个数据源一个模块
-│   ├── analysis/           # 指标计算、估值、回测等分析逻辑
-│   └── utils/              # 通用工具
-├── scripts/                # 可直接运行的入口脚本（定时任务调用这里）
-├── config/                 # 非敏感配置（settings.yaml、watchlist.yaml）
+│   ├── server.py           # 工作台后端入口（FastAPI，只监听 127.0.0.1）
+│   ├── launcher.py         # python -m workbench start / serve / stop
+│   ├── api/                # REST 接口（/api/...）
+│   ├── env.py              # 本机环境目录与 env.yaml
+│   ├── workspace.py        # 工作区目录与 workspace.yaml
+│   ├── security.py         # Host / Origin / 启动令牌校验
+│   ├── osbridge/           # 本机桥接（路径选择弹窗用的目录浏览）
+│   ├── config.py           # 研究脚本用：读取 settings.yaml 与 .env
+│   ├── data_sources/       # 数据源接入（iFinD 等，工作台不调用）
+│   ├── analysis/  utils/
+├── frontend/               # React + TypeScript + Vite；dist/ 不进 git
+├── start.bat / start.sh    # 一键启动（Windows / Mac·Linux·UOS）
+├── scripts/                # 入口脚本，含 package_release.py（打发行包）
+├── config/                 # 研究脚本的非敏感配置（settings.yaml、watchlist.yaml）
 ├── notes/                  # 研究笔记（Markdown，纳入版本管理）
-│   ├── companies/ industries/ macro/ daily/
-│   └── templates/          # 笔记模板
-├── data/                   # 本地数据（git 忽略）：raw/ processed/ cache/
-├── output/                 # 报告、图表等产出（git 忽略）
-├── tests/                  # 测试
-├── .env.example            # 环境变量模板（复制为 .env 后填写）
-├── requirements.txt        # 运行依赖
-└── requirements-dev.txt    # 开发依赖（测试、lint、Jupyter）
+├── docs/                   # PRD 与技术设计
+├── demo/                   # 界面 Demo（前端开发的蓝本）
+├── data/  output/          # 本地数据与产出（git 忽略）
+├── tests/                  # pytest
+├── pyproject.toml + uv.lock  # Python 依赖，由 uv 锁定
+└── .python-version         # Python 3.12
 ```
 
 **什么放进 git**：代码、配置、研究笔记、小体量结果表。
-**什么不放进 git**：`.env` 及任何 token、`data/` 与 `output/` 下的数据、研报 PDF、Excel/Parquet 等大文件。
+**什么不放进 git**：`.env` 及任何 token、`data/` 与 `output/` 下的数据、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
 
-## 首次在本地安装（Windows PowerShell）
+工作台运行时还会用到两个**不在本仓库里**的目录（技术设计第 5 节）：
 
-需要 Python 3.10+ 和 Git。
+- **工作区**：你的研究设置（股票池、数据源逻辑名、快照），位置在首次启动向导里自选，例如 `D:\投研工作区`，可以整个复制到别的电脑。
+- **本机环境目录**：`%LOCALAPPDATA%\InvestWorkbench\`，记这台电脑上的数据源路径（`env.yaml`）、日志、缓存，不复制。
+
+## 启动工作台
+
+### 使用机（含第二台电脑）
+
+1. 准备 `uv.exe`（[下载](https://docs.astral.sh/uv/getting-started/installation/)），放到发行包目录里或装到系统 PATH。
+2. 解压发行包 `invest-workbench-<版本>.zip` 到任意目录。
+3. 双击 `start.bat`。第一次会自动下载 Python 3.12 和锁定版本的依赖（窗口里能看到进度），之后几秒就能打开。
+4. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、财务工作台结果表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
+
+退出请点网页右上角“退出工作台”。直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
+启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
+
+> 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
+> `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
+
+### 开发机
+
+需要 Git、[uv](https://docs.astral.sh/uv/) 和 Node.js 22。
 
 ```powershell
 cd "D:\Claude Workspace"
 git clone https://github.com/kklovestudy/yikai-workspace.git
 cd yikai-workspace
-
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
-pip install -e .
-
-Copy-Item .env.example .env   # 然后用编辑器打开 .env 填写 iFinD token
-pytest                        # 自检
+uv sync                      # 建 .venv，含开发依赖（pytest、ruff）
+cd frontend; npm install; npm run build; cd ..
+.\start.bat                  # 和使用机一样启动
 ```
 
-> 如果 PowerShell 不允许运行激活脚本，先执行一次：
-> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+改代码时前后端分开跑，前端热更新：
+
+```powershell
+uv run python -m workbench serve --dev --port 18765   # 终端 1：后端（开发模式放行 Vite 地址）
+cd frontend; npm run dev                              # 终端 2：打开 http://localhost:5173
+```
+
+测试与打包：
+
+```powershell
+uv run pytest; uv run ruff check .        # 后端
+cd frontend; npm test; cd ..              # 前端
+uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip
+```
+
+研究脚本和 Notebook 需要的 matplotlib、jupyterlab 放在 `research` 依赖组：`uv sync --group research`。
 
 ## 日常工作流
 
@@ -61,9 +96,8 @@ pytest                        # 自检
    ```powershell
    cd "D:\Claude Workspace\yikai-workspace"
    git pull
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements-dev.txt   # 依赖有变化时
-   python scripts\<脚本名>.py
+   uv sync                                 # 依赖有变化时
+   uv run python scripts\<脚本名>.py
    ```
 
 4. **写研究笔记**：在 `notes/` 下按模板新建 Markdown，本地修改后可直接提交：

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>个人投研工作台</title>
+    <script>
+      // 首帧前应用深浅色和色系，避免闪一下
+      try {
+        var ui = JSON.parse(localStorage.getItem("ywb_ui") || "{}").state || {};
+        var t = ui.theme === "light" || ui.theme === "dark" ? ui.theme
+          : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t;
+        document.documentElement.dataset.pal = ui.pal === "blue" ? "blue" : "red";
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

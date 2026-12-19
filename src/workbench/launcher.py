@@ -1,0 +1,273 @@
+"""启动器：python -m workbench [start|serve|stop]
+
+- start（默认，start.bat / start.sh 调用）：单实例检测 → 选端口 → 在后台拉起 serve
+  （Windows 用 pythonw，不留黑框）→ 轮询 /api/health → 打开 Edge 应用窗口。
+  15 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
+- serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
+- stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import logging.handlers
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import webbrowser
+from pathlib import Path
+
+from workbench import PROGRAM_DIR, app_version
+from workbench.env import env_dir, load_env, logs_dir
+from workbench.runtime import (
+    clear_lock,
+    pick_port,
+    probe_health,
+    read_lock,
+    running_instance_port,
+    write_lock,
+)
+
+STARTUP_TIMEOUT = 15.0
+WINDOW_SIZE = "1440,900"
+
+
+def _truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+# ---------------------------------------------------------------- serve
+def _setup_logging() -> None:
+    d = logs_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    file_h = logging.handlers.TimedRotatingFileHandler(
+        d / "app.log", when="midnight", backupCount=14, encoding="utf-8"
+    )
+    file_h.setFormatter(fmt)
+    root = logging.getLogger()
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    root.setLevel(level if level in logging.getLevelNamesMapping() else "INFO")
+    root.addHandler(file_h)
+    if sys.stderr is not None:
+        err_h = logging.StreamHandler(sys.stderr)
+        err_h.setFormatter(fmt)
+        root.addHandler(err_h)
+
+
+def serve(port: int | None, dev: bool) -> int:
+    import uvicorn
+
+    from workbench.server import create_app
+
+    # pythonw 没有控制台时 sys.stdout / stderr 可能是 None
+    if sys.stdout is None or sys.stderr is None:
+        logs_dir().mkdir(parents=True, exist_ok=True)
+        sink = open(logs_dir() / "startup.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stdout or sink
+        sys.stderr = sys.stderr or sink
+
+    _setup_logging()
+    log = logging.getLogger("workbench")
+
+    if not dev:
+        other = running_instance_port()
+        if other:
+            print(f"工作台已在运行：http://127.0.0.1:{other}", file=sys.stderr)
+            return 3
+    if port is None:
+        port = pick_port(load_env().port)
+
+    server: uvicorn.Server | None = None
+
+    def request_shutdown() -> None:
+        log.info("收到退出请求")
+        if server is not None:
+            server.should_exit = True
+
+    app = create_app(port=port, dev=dev, request_shutdown=request_shutdown)
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_config=None,
+        access_log=False,
+        server_header=False,
+        date_header=False,
+    )
+    server = uvicorn.Server(config)
+    write_lock(port)
+    log.info("工作台 %s 启动于 http://127.0.0.1:%s（开发模式=%s）", app_version(), port, dev)
+    try:
+        server.run()
+    finally:
+        clear_lock(only_pid=os.getpid())
+        log.info("工作台已退出")
+    return 0
+
+
+# ---------------------------------------------------------------- start
+def _find_edge() -> str | None:
+    if os.name != "nt":
+        return None
+    candidates = [shutil.which("msedge")]
+    for var in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if base:
+            candidates.append(str(Path(base) / "Microsoft/Edge/Application/msedge.exe"))
+    return next((c for c in candidates if c and Path(c).is_file()), None)
+
+
+def open_window(port: int) -> None:
+    url = f"http://127.0.0.1:{port}/"
+    if _truthy("WORKBENCH_NO_BROWSER"):
+        return
+    edge = _find_edge()
+    if edge:
+        args = [edge, f"--app={url}"]
+        marker = env_dir() / ".window_initialized"
+        if not marker.exists():
+            # 只在第一次指定窗口大小，之后由 Edge 记住用户调整过的大小
+            args.append(f"--window-size={WINDOW_SIZE}")
+        try:
+            subprocess.Popen(args, close_fds=True, **_detach_kwargs())
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+            return
+        except OSError:
+            pass  # 公司策略禁用等情况，退回默认浏览器
+    webbrowser.open(url)
+
+
+def _detach_kwargs() -> dict:
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
+def _background_python() -> str:
+    exe = Path(sys.executable)
+    if os.name == "nt":
+        w = exe.with_name("pythonw.exe")
+        if w.is_file():
+            return str(w)
+    return str(exe)
+
+
+def _tail(path: Path, n: int = 20) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "（没有找到启动日志）"
+    return "\n".join(lines[-n:]) or "（启动日志为空）"
+
+
+def start(no_browser: bool = False) -> int:
+    if no_browser:
+        os.environ["WORKBENCH_NO_BROWSER"] = "1"
+    running = running_instance_port()
+    if running:
+        print(f"工作台已在运行，打开窗口：http://127.0.0.1:{running}/")
+        open_window(running)
+        return 0
+
+    env = load_env()
+    try:
+        port = pick_port(env.port)
+    except RuntimeError as e:
+        print(f"启动失败：{e}。请关掉占用端口的程序，或在 {env_dir() / 'env.yaml'} 里改 port。")
+        return 1
+    if port != env.port:
+        print(f"默认端口 {env.port} 被占用，本次改用 {port}（不影响下次）")
+
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    startup_log = logs_dir() / "startup.log"
+    print(f"正在启动工作台 {app_version()} …")
+    with open(startup_log, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen(
+            [_background_python(), "-m", "workbench", "serve", "--port", str(port)],
+            cwd=PROGRAM_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+            **_detach_kwargs(),
+        )
+
+    deadline = time.monotonic() + STARTUP_TIMEOUT
+    while time.monotonic() < deadline:
+        if probe_health(port):
+            print(f"已启动：http://127.0.0.1:{port}/")
+            open_window(port)
+            return 0
+        if proc.poll() is not None:
+            break
+        time.sleep(0.25)
+
+    print()
+    print("=" * 60)
+    print(f"工作台没能启动（端口 {port}）。启动日志最后 20 行：")
+    print("-" * 60)
+    print(_tail(startup_log))
+    print("-" * 60)
+    print(f"完整日志：{startup_log}")
+    print(f"应用日志：{logs_dir() / 'app.log'}")
+    print("=" * 60)
+    if proc.poll() is None:
+        proc.terminate()
+    return 1
+
+
+# ---------------------------------------------------------------- stop
+def stop() -> int:
+    lock = read_lock()
+    if not lock:
+        print("工作台没有在运行")
+        return 0
+    pid, port = int(lock.get("pid", 0)), int(lock["port"])
+    if not probe_health(port):
+        clear_lock()
+        print("清理了残留的锁文件")
+        return 0
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as e:
+        print(f"结束进程 {pid} 失败：{e}")
+        return 1
+    for _ in range(40):
+        if not probe_health(port, timeout=0.25):
+            break
+        time.sleep(0.25)
+    clear_lock()
+    print("工作台已退出")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+    p = argparse.ArgumentParser(prog="python -m workbench", description="个人投研工作台")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("start", help="后台启动并打开窗口（默认）")
+    s.add_argument("--no-browser", action="store_true", help="只启动后端，不打开窗口")
+    v = sub.add_parser("serve", help="在前台运行后端")
+    v.add_argument("--port", type=int, default=None)
+    v.add_argument("--dev", action="store_true", help="开发模式：放行 Vite 开发服务器")
+    sub.add_parser("stop", help="结束后台运行的工作台")
+    args = p.parse_args(argv)
+
+    if args.cmd == "serve":
+        return serve(args.port, dev=args.dev or _truthy("WORKBENCH_DEV"))
+    if args.cmd == "stop":
+        return stop()
+    return start(no_browser=getattr(args, "no_browser", False))
