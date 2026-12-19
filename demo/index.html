@@ -14,6 +14,12 @@
 --claret:light-dark(#b40014,#ff7b7b);--amber:light-dark(#c45000,#ffa05c);--blue:light-dark(#3f7fbf,#7fb0e0);--ok:light-dark(#595959,#bdbdbd);
 --up:light-dark(#e10000,#ff4d4d);--dn:light-dark(#00873c,#3ccf7a);--chip:light-dark(#f2f2f2,#2a2a2a);--navy:light-dark(#222222,#e6e6e6);--plum:light-dark(#6d6d6d,#a6a6a6);
 --c1:var(--teal);--c2:light-dark(#c8c8c8,#8a8a8a);--c3:#fa6400;--c4:#ffc000;--c5:#dcb464;--c6:light-dark(#b40014,#ff7b7b);--c7:#fabe78}
+:root[data-pal=blue]{/* 机构蓝：深海军蓝主色、冷灰辅助；涨跌仍红涨绿跌 */
+--bg:light-dark(#f3f5f8,#0f141a);--panel:light-dark(#ffffff,#161d26);--side:light-dark(#ffffff,#121922);
+--ink:light-dark(#1b2633,#e8edf3);--soft:light-dark(#5f6b7a,#9aa7b6);--line:light-dark(#d6dde6,#2c3846);
+--hl:light-dark(#e6eef7,#1c2a3b);--teal:light-dark(#1f4e79,#6fa8dc);--deep:light-dark(#163a5f,#8dbbe6);--link:light-dark(#1f5fa8,#8dbbe6);
+--chip:light-dark(#eef2f6,#222c38);--navy:light-dark(#0b2a4a,#dbe6f2);--plum:light-dark(#5f6b7a,#9aa7b6);--ok:light-dark(#4a5a6c,#b6c2cf);
+--c2:light-dark(#9db3c8,#5f7a94);--c3:#5b9bd5;--c4:#c9a227;--c5:#7f8c9b;--c6:light-dark(#0b2a4a,#b4c7e7);--c7:#b4c7e7}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -159,6 +165,7 @@ pre.log{background:var(--bg);border-radius:0;padding:10px;font-size:12px;white-s
 <a data-act="degrade" id="degLink">切换：模拟缺表降级电脑</a>
 <a data-act="oldDb">模拟：手上的财务库比记录旧</a>
 <a data-act="theme" id="themeLink">切换深色 / 浅色</a>
+<a data-act="pal" id="palLink">色系：长江红 → 机构蓝</a>
 <a data-act="reset">重置演示数据</a>
 </div>
 </aside>
@@ -185,6 +192,7 @@ const gauss=r=>{let u=0,v=0;while(!u)u=r();while(!v)v=r();return Math.sqrt(-2*Ma
 const f2=v=>v==null||isNaN(v)?'-':(+v).toFixed(2), f1=v=>v==null||isNaN(v)?'-':(+v).toFixed(1), f0=v=>v==null||isNaN(v)?'-':Math.round(v).toLocaleString('zh-CN');
 const pct=(v,d=1)=>v==null||isNaN(v)?'-':(v*100).toFixed(d)+'%';
 const spct=(v,d=1)=>v==null||isNaN(v)?'-':`<span class="${v>=0?'up':'dn'}">${v>=0?'+':''}${(v*100).toFixed(d)}%</span>`;
+const alpha=(c,a)=>c.replace(/^rgb\((.*)\)$/,`rgba($1,${a})`);
 const css=n=>{let e=document.getElementById('cprobe');if(!e){e=document.createElement('i');e.id='cprobe';e.hidden=true;document.body.appendChild(e)}e.style.color=`var(${n})`;return getComputedStyle(e).color};
 let toastT;function toast(m){clearTimeout(toastT);$('.toast')?.remove();const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);toastT=setTimeout(()=>d.remove(),2600)}
 const store={get(k,d){try{return JSON.parse(localStorage.getItem('ywb2_'+k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem('ywb2_'+k,JSON.stringify(v))}catch(e){}}};
@@ -263,7 +271,7 @@ function sd(code){if(D[code])return D[code];const s=STOCKS[code],r=rng(hs(code)+
 /* ---------- 研究知识库（演示） ---------- */
 const KB=[
 {code:'600887.SH',lib:'食饮库',level:'L1',rating:'Buy',tp:'32.5',cur:'CNY',rdate:'2026-10-31',upd:'2026-12-18',ev:'已核验（三季报+渠道调研）'},
-{code:'2319.HK',lib:'食饮库',level:'L1',rating:'Hold',tp:'15.4',cur:'CNY',rdate:'2026-09-02',upd:'2026-11-26',ev:'部分核验'},
+{code:'2319.HK',lib:'食饮库',level:'L1',rating:'Hold',tp:'16.8',cur:'HKD',rdate:'2026-09-02',upd:'2026-11-26',ev:'部分核验'},
 {code:'600519.SH',lib:'食饮库',level:'L1',rating:'Buy',tp:'1750',cur:'CNY',rdate:'2026-11-02',upd:'2026-12-12',ev:'已核验'},
 {code:'000858.SZ',lib:'食饮库',level:'L1',rating:'Hold',tp:'125–135',cur:'CNY',rdate:'2026-10-30',upd:'2026-12-05',ev:'已核验'},
 {code:'000568.SZ',lib:'食饮库',level:'L1',rating:'Hold',tp:'120',cur:'CNY',rdate:'2026-08-30',upd:'2026-09-01',ev:'待补证据'},
@@ -405,7 +413,7 @@ function baseOpt(o){const ink=css('--ink'),soft=css('--soft'),line=css('--line')
  tooltip:{trigger:'axis',backgroundColor:css('--panel'),borderColor:line,textStyle:{color:ink,fontSize:12},valueFormatter:v=>v==null?'-':(typeof v==='number'?(Math.abs(v)>=100?v.toFixed(0):v.toFixed(2)):v)},
  xAxis:{type:'category',data:o.x,axisLine:{lineStyle:{color:line}},axisLabel:{color:soft,fontSize:11},axisTick:{show:false}},
  yAxis:[{type:'value',scale:!o.series.some(s=>s.type==='bar'&&!s.y),splitLine:{show:false},axisLabel:{color:soft,fontSize:11,formatter:o.yfmt},name:o.yname,nameTextStyle:{color:soft,fontSize:11}}].concat(o.y2?[{type:'value',scale:true,inverse:!!o.inv2,splitLine:{show:false},axisLabel:{color:soft,fontSize:11},name:o.y2name,nameTextStyle:{color:soft,fontSize:11}}]:[]),
- dataZoom:o.zoom===false?[]:[{type:'inside'},{type:'slider',height:16,bottom:6,borderColor:line,textStyle:{color:soft,fontSize:10},fillerColor:'rgba(225,0,0,.10)',showDetail:false,handleStyle:{color:css('--panel'),borderColor:soft},moveHandleStyle:{color:line},dataBackground:{lineStyle:{color:soft,opacity:.5},areaStyle:{color:line,opacity:.4}},selectedDataBackground:{lineStyle:{color:css('--c1'),opacity:.6},areaStyle:{color:css('--c1'),opacity:.12}},emphasis:{handleStyle:{borderColor:css('--c1')}}}],
+ dataZoom:o.zoom===false?[]:[{type:'inside'},{type:'slider',height:16,bottom:6,borderColor:line,textStyle:{color:soft,fontSize:10},fillerColor:alpha(css('--c1'),.10),showDetail:false,handleStyle:{color:css('--panel'),borderColor:soft},moveHandleStyle:{color:line},dataBackground:{lineStyle:{color:soft,opacity:.5},areaStyle:{color:line,opacity:.4}},selectedDataBackground:{lineStyle:{color:css('--c1'),opacity:.6},areaStyle:{color:css('--c1'),opacity:.12}},emphasis:{handleStyle:{borderColor:css('--c1')}}}],
  series:o.series.map(s=>({name:s.n,type:s.type||'line',data:s.d,yAxisIndex:s.y||0,showSymbol:false,symbolSize:6,lineStyle:{width:s.w||1.6,type:s.dash?'dashed':'solid'},itemStyle:s.c?{color:s.c}:undefined,areaStyle:s.area?{opacity:.12}:undefined,stack:s.stack,barMaxWidth:18,connectNulls:true}))}}
 function markWin(id,w){$$(`[data-win="${id}"] button`).forEach(b=>b.classList.toggle('on',b.dataset.v==String(w)))}
 function mount(id,opt,meta={}){const el=document.getElementById(id);if(!el||!window.echarts)return;const inst=echarts.init(el,null,{renderer:'canvas'});inst.setOption(opt);const c={id,inst,opt,meta,win:meta.win};CH.push(c);
@@ -434,7 +442,7 @@ function boardSeries(){if(BS)return BS;const A=walk(11,N,2800,.00018,.0135);cons
  pork:r2(ou(24,MONTHS.length,0,.06,7,10)),sow:r2(ou(25,MONTHS.length,0,.05,2.5,3))};return BS}
 
 /* ---------- 状态 ---------- */
-{const ui=store.get('ui',{});if(ui.theme)document.documentElement.dataset.theme=ui.theme;if(ui.side)document.body.classList.add('collapsed')}
+{const ui=store.get('ui',{});if(ui.theme)document.documentElement.dataset.theme=ui.theme;if(ui.pal)document.documentElement.dataset.pal=ui.pal;if(ui.side)document.body.classList.add('collapsed')}
 let S=Object.assign({tab:{},stockTab:'overview',scn:'warn',scr:{},fetched:{},homeList:'watch',ctx:null},store.get('S2',{}));
 const pages={};
 function route(){const h=(location.hash||'#home').slice(1);disposeCharts();$('#layer').innerHTML='';$('.pop')?.remove();
@@ -443,7 +451,7 @@ function route(){const h=(location.hash||'#home').slice(1);disposeCharts();$('#l
  else ({html,after}=(pages[p]||pages.home)());
  $$('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.go===p||(p==='stock'&&false)));
  $('#page').innerHTML=html;window.scrollTo(0,0);after&&after();updBadges();
- $('#degLink').textContent=S.deg?'切换：恢复为完整配置电脑':'切换：模拟缺表降级电脑';$('#themeLink').textContent=document.documentElement.dataset.theme==='dark'?'切换为浅色':'切换为深色'}
+ $('#degLink').textContent=S.deg?'切换：恢复为完整配置电脑':'切换：模拟缺表降级电脑';$('#themeLink').textContent=document.documentElement.dataset.theme==='dark'?'切换为浅色':'切换为深色';$('#palLink').textContent=document.documentElement.dataset.pal==='blue'?'色系：机构蓝 → 长江红':'色系：长江红 → 机构蓝'}
 const go=h=>{if(location.hash==='#'+h)route();else location.hash=h};
 const stockHash=code=>'stock-'+code.replace('.','-');
 const curStock=()=>location.hash.slice(7).replace(/-(SH|SZ|HK)$/,'.$1');
@@ -627,7 +635,7 @@ function renderPB(box){const st=S.pb||(S.pb={date:PBD[0],grp:'B'});let rows=pbLi
  const o=baseOpt({x:null,zoom:false,series:[]});o.legend.right=0;o.legend.left='auto';o.xAxis={type:'value',name:'PB 分位',min:0,max:1,axisLabel:{formatter:v=>v*100+'%',color:css('--soft')},splitLine:{lineStyle:{color:css('--line'),type:'dashed'}},nameTextStyle:{color:css('--soft')}};o.yAxis=[{type:'value',name:'ROE 分位',min:0,max:1,axisLabel:{formatter:v=>v*100+'%',color:css('--soft')},splitLine:{lineStyle:{color:css('--line'),type:'dashed'}},nameTextStyle:{color:css('--soft')}}];
  o.tooltip={trigger:'item',formatter:p=>`${esc(p.data[2])}<br>PB分位 ${(p.data[0]*100).toFixed(0)}% · ROE分位 ${(p.data[1]*100).toFixed(0)}%`};
  o.series=[{name:'全部',type:'scatter',symbolSize:7,data:all.filter(a=>!inL.has(a[3])),itemStyle:{color:'#a6a6a6',opacity:.6}},{name:'本期名单',type:'scatter',symbolSize:11,data:rows.map(r=>[r.pbp,r.roep,r.name,r.code]),itemStyle:{color:css('--c1')}}];
- o.series[0].markArea={silent:true,itemStyle:{color:'rgba(225,0,0,.06)'},data:[[{xAxis:0,yAxis:0},{xAxis:.3,yAxis:.4}]]};
+ o.series[0].markArea={silent:true,itemStyle:{color:alpha(css('--c1'),.06)},data:[[{xAxis:0,yAxis:0},{xAxis:.3,yAxis:.4}]]};
  const c=mount('c_pbs',o);c&&c.inst.on('click',p=>{if(!p.data)return;S.ctx={list:rows.map(r=>r.code),label:S.scrCur.label,hash:'screen'};S.stockTab='overview';go(stockHash(p.data[3]))})}
 
 /* ---------- 个股一页通 ---------- */
@@ -646,7 +654,7 @@ function pageStock(code){const s=STOCKS[code];if(!s)return{html:`<div class="car
  <div class="kpi"><b>${f0(s.mcap)}</b><span>总市值(亿${s.H?'港元':''})</span></div><div class="kpi"><b>${f1(s.pe)}</b><span>PE-TTM（${backup?'腾讯备源口径，不参与分位':fetched?'东财口径':'12-09 快照'}）</span></div><div class="kpi"><b>${f2(s.pb)}</b><span>PB-MRQ</span></div>
  ${k?.rating?`<div class="kpi"><b>${ratingPill(k.rating)}</b><span>评级 ${k.rdate}</span></div>`:''}${tpBlock}
  <span class="sp" style="margin-left:auto;display:flex;gap:8px"><button data-act="watch" data-code="${code}">${w?'移出自选':'加入自选'}</button><button data-act="addPool" data-code="${code}">加入股票池</button></span></div>
- ${k?.cur&&!ks.ah&&k.cur!==s.cur?`<small>币种换算：现价 ${f2(s.price)} ${s.cur} × ${s.cur}/${k.cur} ${(rate(s.cur)/rate(k.cur)).toFixed(4)}（${FX.date}）= ${f2(ks.px)} ${k.cur}，与目标价同币种比较</small>`:''}
+ ${s.H?(()=>{const fx=rate(s.cur),eps=s.price*fx/s.pe,tpv=!ks.ah&&ks.tp&&k.cur===s.cur?ks.tp:null;return`<small>币种：股价${tpv?'和目标价':''}为港元，EPS 按人民币披露。EPS-TTM ${f2(eps)} 元人民币 ÷ HKD/CNY ${fx}（${FX.date}）= ${f2(eps/fx)} 港元；PE-TTM = ${f2(s.price)} ÷ ${f2(eps/fx)} = ${f1(s.pe)} 倍${tpv?`；隐含目标 PE = ${f2(tpv)} ÷ ${f2(eps/fx)} = ${f1(tpv/(eps/fx))} 倍`:''}</small>`})():''}${k?.cur&&!ks.ah&&k.cur!==s.cur?`<small>币种换算：现价 ${f2(s.price)} ${s.cur} × ${s.cur}/${k.cur} ${(rate(s.cur)/rate(k.cur)).toFixed(4)}（${FX.date}）= ${f2(ks.px)} ${k.cur}，与目标价同币种比较</small>`:''}
  ${hits.length?`<div class="fbar" style="font-size:13px"><small>筛选命中</small>${hits.map(([a,b])=>`<span class="pill t">${a} · ${esc(b)}</span>`).join('')}</div>`:''}</div>
  <div class="tabs">${tabs.map(([kk,l])=>`<button data-act="stockTab" data-t="${kk}" class="${kk===t?'on':''}">${l}${kk==='res'&&!k?' <small>无</small>':''}</button>`).join('')}</div><div id="stBody"></div>`;
  return{html,after:()=>renderStockTab(code)}}
@@ -668,7 +676,7 @@ function renderStockTab(code){const s=STOCKS[code],d=sd(code),k=kbOf(code),t=S.s
   $('#pctWin')&&$$('#pctWin button').forEach(b=>b.onclick=()=>{$$('#pctWin button').forEach(x=>x.classList.toggle('on',x===b));$('#pctBox').innerHTML=pctBars(code,b.dataset.v)})}
  if(t==='fin'){if(s.H){box.innerHTML=`<div class="card"><h3>财务序列（港股按半年报）</h3><div class="banner info">财务工作台结果表不覆盖该港股，财务数据库中也没有。${s.pair?`可查看 A 股 <a data-stock="${s.pair}" data-st="fin">${STOCKS[s.pair].name}</a> 的财务。`:''}</div></div>`;return}
   const fq=S.finFreq||'年';const F=finItems(code);
-  box.innerHTML=`${miss('fin')?'<div class="banner" style="background:color-mix(in srgb,var(--amber) 14%,var(--panel))">此电脑没有财务工作台结果表，下面是 2026-12-09 的快照。</div>':''}<div class="card"><div class="ch"><h3>财务序列</h3><div class="seg" id="ffq">${['年','季'].map(f=>`<button data-v="${f}" class="${f===fq?'on':''}">${f==='年'?'年度':'单季'}</button>`).join('')}</div><small>单位：亿元 · 来源：财务工作台结果表·财务序列（2026-12-09）</small><button data-act="exportFin" data-code="${code}">导出</button></div>
+  box.innerHTML=`${miss('fin')?'<div class="banner" style="background:color-mix(in srgb,var(--amber) 14%,var(--panel))">此电脑没有财务工作台结果表，下面是 2026-12-09 的快照。</div>':''}<div class="card"><div class="ch"><h3>财务序列</h3><div class="seg" id="ffq">${['年','季'].map(f=>`<button data-v="${f}" class="${f===fq?'on':''}">${f==='年'?'年度':'单季'}</button>`).join('')}</div><small>单位：${s.H?'亿元人民币（港股按人民币披露）':'亿元'} · 来源：财务工作台结果表·财务序列（2026-12-09）</small><button data-act="exportFin" data-code="${code}">导出</button></div>
   <div class="chart" id="c_fin"></div>
   <div class="scroll"><table><thead><tr><th class="l nos">项目</th>${(fq==='年'?F.yrs:F.qs).map(y=>`<th class="nos">${y}</th>`).join('')}</tr></thead><tbody>${(fq==='年'?F.items:F.qitems).map(([n,v,f])=>`<tr><td>${n}</td>${v.map(x=>`<td>${fmtI(f,x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
   <div class="grid g2"><div class="card"><h3>兑现率明细</h3><div class="scroll"><table><thead><tr><th class="l nos">年度</th><th class="nos">Q1末一致预期</th><th class="nos">实际归母</th><th class="nos">兑现率</th><th class="nos l">来源</th></tr></thead><tbody>${F.yrs.map((y,i)=>`<tr><td>${y}</td><td>${f1(F.items[14][1][i])}</td><td>${f1(F.npA[i])}</td><td>${pct(F.npA[i]/F.items[14][1][i])}</td><td class="l"><small>${i<2?'wind_legacy':'wind_west90'}</small></td></tr>`).join('')}</tbody></table></div></div>
@@ -717,7 +725,7 @@ function renderKb(t){const box=$('#kbBody');
   const th=(k,l,c='')=>`<th class="${c}" data-ks="${k}">${l}${st.sort===k?(st.dir>0?' ↑':' ↓'):''}</th>`;const libNames=[...new Set(SOURCES.filter(s=>s.id.startsWith('ob')).map(s=>s.name))];
   const dirty=st.lib||st.ind||st.rating||st.q;
   box.innerHTML=`<div class="card"><div class="fbar"><input type="search" id="kq" placeholder="公司 / 代码 / 拼音" value="${esc(st.q)}" style="width:170px" aria-label="搜索公司"><select id="klib" aria-label="库"><option value="">全部库</option>${libNames.map(v=>`<option ${v===st.lib?'selected':''}>${esc(v)}</option>`).join('')}</select><select id="kind" aria-label="行业"><option value="">全部行业</option>${[...new Set(KB.map(k=>STOCKS[k.code].ind))].map(v=>`<option ${v===st.ind?'selected':''}>${v}</option>`).join('')}</select><select id="krat" aria-label="评级"><option value="">全部评级</option>${['Buy','Hold','Sell'].map(v=>`<option ${v===st.rating?'selected':''}>${v}</option>`).join('')}</select>${dirty?'<button class="ghost" data-act="kbReset" style="font-size:13px">重置筛选</button>':''}<span class="sp"></span><small>${rows.length} 家</small><button data-act="exportKb">导出</button></div>
-  <div class="tw"><table><thead><tr><th class="l nos">公司</th><th class="l nos">行业</th><th class="nos">档位</th><th class="nos">评级</th><th class="nos">目标价</th><th class="nos">现价(换算)</th>${th('space','距目标价')}${th('rdate','评级日期')}${th('upd','最后更新')}<th class="l nos">证据状态</th><th class="l nos">最近边际变化</th><th class="l nos">库</th></tr></thead><tbody>${rows.map(r=>`<tr><td><a class="stk" data-stock="${r.code}" data-st="res">${r.name}</a><small>${r.code}</small></td><td class="l">${r.ind}</td><td>${r.level}</td><td>${ratingPill(r.rating)}</td><td>${r.tp?esc(r.tp)+' <small>'+r.cur+'</small>':'-'}</td><td>${r.px?f2(r.px):'-'}</td><td>${r.space==null?'-':spct(r.space)+(r.range?'<small>*</small>':'')}</td><td>${r.rdate||'-'}</td><td>${r.upd}${(new Date('2026-12-19')-new Date(r.upd))/864e5>90?' <span class="pill warn">超 90 天</span>':''}</td><td class="l"><small>${r.ev}</small></td><td class="l">${r.last?`<small>${r.last.date.slice(5)}</small> ${dirPill(r.last.dir)}`:'-'}</td><td class="l"><small>${r.lib}</small></td></tr>`).join('')||'<tr><td colspan="12" class="l muted">没有符合条件的公司</td></tr>'}</tbody></table></div><small>* 目标价为区间，计算空间时取中值。港股现价按 HKD/CNY ${FX.HKD}（${FX.date}）换算到目标价币种。没有现价或汇率时显示“-”。</small></div>`;
+  <div class="tw"><table><thead><tr><th class="l nos">公司</th><th class="l nos">行业</th><th class="nos">档位</th><th class="nos">评级</th><th class="nos">目标价</th><th class="nos">现价(换算)</th>${th('space','距目标价')}${th('rdate','评级日期')}${th('upd','最后更新')}<th class="l nos">证据状态</th><th class="l nos">最近边际变化</th><th class="l nos">库</th></tr></thead><tbody>${rows.map(r=>`<tr><td><a class="stk" data-stock="${r.code}" data-st="res">${r.name}</a><small>${r.code}</small></td><td class="l">${r.ind}</td><td>${r.level}</td><td>${ratingPill(r.rating)}</td><td>${r.tp?esc(r.tp)+' <small>'+r.cur+'</small>':'-'}</td><td>${r.px?f2(r.px):'-'}</td><td>${r.space==null?'-':spct(r.space)+(r.range?'<small>*</small>':'')}</td><td>${r.rdate||'-'}</td><td>${r.upd}${(new Date('2026-12-19')-new Date(r.upd))/864e5>90?' <span class="pill warn">超 90 天</span>':''}</td><td class="l"><small>${r.ev}</small></td><td class="l">${r.last?`<small>${r.last.date.slice(5)}</small> ${dirPill(r.last.dir)}`:'-'}</td><td class="l"><small>${r.lib}</small></td></tr>`).join('')||'<tr><td colspan="12" class="l muted">没有符合条件的公司</td></tr>'}</tbody></table></div><small>* 目标价为区间，计算空间时取中值。港股目标价以港元计，直接与港元现价比较；港股 EPS 多以人民币披露，算 PE 时按 HKD/CNY ${FX.HKD}（${FX.date}）换算。目标价与现价币种不同时，现价先换算到目标价币种。没有现价或汇率时显示“-”。</small></div>`;
   $('#kq').oninput=e=>{st.q=e.target.value.trim();clearTimeout(st._t);st._t=setTimeout(()=>{renderKb(t);const i=$('#kq');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)};
   $('#klib').onchange=e=>{st.lib=e.target.value;renderKb(t)};$('#kind').onchange=e=>{st.ind=e.target.value;renderKb(t)};$('#krat').onchange=e=>{st.rating=e.target.value;renderKb(t)};
   $$('#kbBody th[data-ks]').forEach(h=>h.onclick=()=>{const k=h.dataset.ks;if(st.sort===k)st.dir*=-1;else{st.sort=k;st.dir=-1}renderKb(t)})}
@@ -855,6 +863,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-go],[data
  case'closeGo':closeLayer();if(el.dataset.dtab)S.tab.data=el.dataset.dtab;go(el.dataset.h);break;
  case'search':searchModal();break;
  case'collapse':document.body.classList.toggle('collapsed');store.set('ui',{...store.get('ui',{}),side:document.body.classList.contains('collapsed')});setTimeout(()=>CH.forEach(c=>c.inst.resize()),50);break;
+ case'pal':{const r=document.documentElement;r.dataset.pal=r.dataset.pal==='blue'?'cj':'blue';store.set('ui',{...store.get('ui',{}),pal:r.dataset.pal});route();break}
  case'theme':{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark';store.set('ui',{...store.get('ui',{}),theme:r.dataset.theme});route();break}
  case'degrade':S.deg=!S.deg;if(!S.deg)DEG.forEach(k=>srcOf(k).miss=false);save();toast(S.deg?'已模拟：这台电脑没有看板取数表、财务工作台结果表和财务数据库':'已恢复为完整配置的电脑');route();break;
  case'oldDb':S.oldDb=!S.oldDb;save();toast(S.oldDb?'已模拟：启动时发现手上的财务数据库比工作区记录旧':'已取消旧库模拟');route();break;
