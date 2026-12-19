@@ -263,7 +263,7 @@ function sd(code){if(D[code])return D[code];const s=STOCKS[code],r=rng(hs(code)+
 /* ---------- 研究知识库（演示） ---------- */
 const KB=[
 {code:'600887.SH',lib:'食饮库',level:'L1',rating:'Buy',tp:'32.5',cur:'CNY',rdate:'2026-10-31',upd:'2026-12-18',ev:'已核验（三季报+渠道调研）'},
-{code:'2319.HK',lib:'食饮库',level:'L1',rating:'Hold',tp:'16.8',cur:'HKD',rdate:'2026-09-02',upd:'2026-11-26',ev:'部分核验'},
+{code:'2319.HK',lib:'食饮库',level:'L1',rating:'Hold',tp:'15.4',cur:'CNY',rdate:'2026-09-02',upd:'2026-11-26',ev:'部分核验'},
 {code:'600519.SH',lib:'食饮库',level:'L1',rating:'Buy',tp:'1750',cur:'CNY',rdate:'2026-11-02',upd:'2026-12-12',ev:'已核验'},
 {code:'000858.SZ',lib:'食饮库',level:'L1',rating:'Hold',tp:'125–135',cur:'CNY',rdate:'2026-10-30',upd:'2026-12-05',ev:'已核验'},
 {code:'000568.SZ',lib:'食饮库',level:'L1',rating:'Hold',tp:'120',cur:'CNY',rdate:'2026-08-30',upd:'2026-09-01',ev:'待补证据'},
@@ -323,11 +323,11 @@ let DOCS=store.get('docs',[
 let SOURCES=store.get('sources',[
 {id:'board',name:'看板取数表',kind:'Excel · Wind 函数',path:'D:\\Claude Workspace\\A股看板\\database01.xlsx',st:'ok',date:'2026-12-18',upd:'12-18 18:42',freq:'交易日收盘后，手动刷新',note:'17 张分表，上次检测通过（2 项警告已放行）',apps:'A股看板'},
 {id:'fin',name:'财务工作台结果表',kind:'平表 · wb 程序输出',path:'D:\\Claude Workspace\\_系统\\输出\\结果表\\',st:'warn',date:'2026-12-09',upd:'12-09 21:15',freq:'随财务工作台手动更新',note:'10 张结果表；3 条警告待确认（银行股净现金为空等）',apps:'财务筛选、个股一页通'},
-{id:'db',name:'财务数据库',kind:'DuckDB · 只读',path:'D:\\Claude Workspace\\_系统\\数据\\finance.duckdb',st:'ok',date:'2026Q3',upd:'11-02 在 D 盘工作机更新',freq:'每季度（MVP 由你按现有方式更新）',note:'最新报告期 2026-09-30；下个披露截止 2027-04-30（年报+一季报）',apps:'个股一页通（财务序列、历史估值分位）'},
+{id:'db',name:'财务数据库',kind:'DuckDB · 只读',path:'D:\\Claude Workspace\\_系统\\数据\\finance.duckdb',st:'ok',date:'2026Q3',upd:'11-02 在 D 盘工作机更新',freq:'每季度（MVP 由你按现有方式更新）',note:'最新报告期 2026-09-30；下个披露截止 2027-04-30（年报+一季报）',apps:'个股一页通（历史估值分位）'},
 {id:'ob1',name:'食饮库',kind:'Obsidian 库 · 只读',path:'D:\\Obsidian\\食饮公司知识库',st:'warn',date:'—',upd:'今天 09:12 增量扫描',freq:'库变化时增量扫描',note:'32 家公司 · 一页纸 30 · 边际变化 29 · 待补 6',apps:'研究知识库、个股一页通'},
 {id:'ob2',name:'家电轻工库',kind:'Obsidian 库 · 只读',path:'D:\\Obsidian\\家电轻工公司知识库',st:'ok',date:'—',upd:'今天 09:12 增量扫描',freq:'库变化时增量扫描',note:'18 家公司 · 待补 2',apps:'研究知识库、个股一页通'},
 {id:'ob3',name:'交运库',kind:'Obsidian 库 · 只读',path:'D:\\Obsidian\\交运公司知识库',st:'ok',date:'—',upd:'今天 09:12 增量扫描',freq:'库变化时增量扫描',note:'14 家公司 · 待补 1',apps:'研究知识库、个股一页通'},
-{id:'web',name:'公网行情',kind:'新浪 / 东财 / 腾讯',path:'内置取数程序（代理：未设置）',st:'ok',date:'2026-12-18',upd:'A股 12-18 15:32 · 港股 16:41',freq:'交易日收盘后自动',note:'自选+L1 共 26 只；港股 2319.HK 行情由腾讯备源补齐（已打标）',apps:'个股一页通、研究知识库'},
+{id:'web',name:'公网行情',kind:'新浪 / 东财 / 腾讯',path:'内置取数程序（代理：未设置）',st:'ok',date:'2026-12-18',upd:'A股 12-18 15:32 · 港股 16:41',freq:'交易日收盘后自动',note:'自选池、L1 覆盖池和勾选每日行情的股票池，共 20 只（A股 18、港股 2）；港股 2319.HK 行情由腾讯备源补齐（已打标）',apps:'个股一页通、研究知识库'},
 {id:'local',name:'本地文档库',kind:'手工导入',path:'工作区\\文件与快照\\文档库',st:'ok',date:'—',upd:'12-06 导入 1 份',freq:'手工导入',note:'6 份文档，1 份待补元数据',apps:'研究知识库、个股一页通'},
 {id:'wind',name:'Wind 取数表',kind:'二期',path:'未设置',st:'off',date:'—',upd:'—',freq:'二期：工作台内季度更新财务数据库',note:'MVP 阶段财务数据库按现有方式维护',apps:'—'},
 ]);
@@ -357,15 +357,16 @@ let POOLS=store.get('pools',[
 let TASKS=store.get('tasks',[
 {id:'t1',name:'看板生成',type:'看板生成',cad:'交易日 18:30（读表前刷新检测）',st:'ok',last:'12-18 18:42 成功 · 用时 1分12秒',next:'12-21 18:30'},
 {id:'t2',name:'财务结果读取',type:'财务结果读取',cad:'结果表变化时',st:'warn',last:'12-09 21:15 完成 · 3 条警告待确认',next:'结果表更新后'},
-{id:'t3',name:'行情取数 · A股',type:'行情取数',cad:'交易日 15:30',st:'ok',last:'12-18 15:32 成功 · 22 只',next:'12-21 15:30'},
-{id:'t4',name:'行情取数 · 港股',type:'行情取数',cad:'交易日 16:40',st:'ok',last:'12-18 16:41 成功 · 4 只（1 只换源）',next:'12-21 16:40'},
+{id:'t3',name:'行情取数 · A股',type:'行情取数',cad:'交易日 15:30',st:'ok',last:'12-18 15:32 成功 · 18 只',next:'12-21 15:30'},
+{id:'t4',name:'行情取数 · 港股',type:'行情取数',cad:'交易日 16:40',st:'ok',last:'12-18 16:41 成功 · 2 只（1 只换源）',next:'12-21 16:40'},
 {id:'t5',name:'Obsidian 扫描',type:'Obsidian 扫描',cad:'库变化时增量 · 每天 09:00 兜底',st:'ok',last:'今天 09:12 成功 · 新增/修改 3 个文件',next:'库变化时'},
 {id:'t6',name:'文档导入',type:'文档导入',cad:'手动',st:'ok',last:'12-06 成功 · 1 份',next:'—'},
 ]);
 const RUNS={t1:[['12-18 18:42','成功','读取 17 张分表 → 刷新检测：0 阻断、2 警告（已放行）→ 生成 4 个分页数据集','A股看板 4 个数据集'],['12-17 18:35','成功','刷新检测通过 → 生成完成','A股看板 4 个数据集'],['12-16 18:31','失败','阻断：万得全A 分表 D3241 出现 #NAME?；保留上一次结果','—']],
 t2:[['12-09 21:15','完成（警告）','10 张结果表 → 字段校验通过 → 警告 3 条：银行 8 只净现金为空；2 只停牌缺行情快照；元信息缺 PB-ROE 下次调仓日','财务筛选 6 个数据集']],
-t3:[['12-18 15:32','成功','东财主源 22/22 成功','自选股日行情']],t4:[['12-18 16:41','成功','东财 3/4 成功；2319.HK 失败 → 腾讯备源成功（打标，PE 不参与分位）','自选股日行情']],
+t3:[['12-18 15:32','成功','东财主源 18/18 成功','自选股日行情']],t4:[['12-18 16:41','成功','东财 1/2 成功；2319.HK 失败 → 腾讯备源成功（打标，PE 不参与分位）','自选股日行情']],
 t5:[['今天 09:12','成功','增量：修改 伊利股份/边际变化.md、美的集团/公司主页.md，新增 南方航空/边际变化.md 条目','公司档案、评级表、待补清单']],t6:[['12-06 14:02','成功','乳制品行业深度_202612.pdf → 识别公司 伊利股份、行业 食品饮料、日期 2026-12-06','文档库']]};
+TASKS.forEach(t=>{if(t.st==='run'||t.st==='queue')t.st=t.prev?.st||'ok'});
 const save=()=>{store.set('docs',DOCS);store.set('sources',SOURCES);store.set('pools',POOLS);store.set('tasks',TASKS);store.set('S2',{deg:S.deg,oldDb:S.oldDb})};
 const pool=n=>POOLS.find(p=>p.name===n);const watchCodes=()=>pool('自选池').vers[0].codes;const isWatch=c=>watchCodes().includes(c);
 const inDaily=c=>POOLS.some(p=>p.daily&&p.vers[0].codes.includes(c));
@@ -391,8 +392,8 @@ async function doDownload(){const f=S.dl;if(!f)return;let ns=null;try{ns=DLNS?aw
  if(ns){try{await ns.save({filename:f.filename,data:f.data});toast('已保存')}catch(e){toast(e?.code==='declined'?'已取消保存':'这里不能下载文件，可以用“复制”或右键另存')}return}
  try{const a=document.createElement('a');a.href=URL.createObjectURL(f.data instanceof Blob?f.data:new Blob([f.data],{type:'text/csv'}));a.download=f.filename;document.body.appendChild(a);a.click();a.remove()}catch(e){toast('下载被浏览器拦截')}}
 function srcModal(o){modal(`<h2>来源说明</h2><dl class="kv">${Object.entries(o).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><small>MVP 追溯到数据集和字段；精确到单个数字的追溯在二期。</small><div class="act"><button data-act="closeGo" data-h="data" data-dtab="cat">在数据目录中查看</button><button class="pri" data-act="close">关闭</button></div>`)}
-const BOARDSRC={c_erp:['看板·总览与大势','A股风险指数','100 / 沪深两市滚动 PE − 10 年国债收益率'],c_anchor:['看板·总览与大势','万得全A','收盘价与 MA1250 ±20%'],c_rsid:['看板·总览与大势','万得全A','日线 RSI14'],c_rsiw:['看板·总览与大势','万得全A','周线 RSI14'],c_liq:['看板·总览与大势','剩余流动性与股市房市','M2 同比 − 名义 GDP 同比'],c_roll:['看板·总览与大势','万得偏股型基金指数','三年滚动年化'],c_gv:['看板·风格与大类','A股风格','国证成长 / 国证价值'],c_k50:['看板·风格与大类','A股风格','科创创业50 / 中证红利全收益'],c_assets:['看板·风格与大类','中国大类资产价格走势','2011-01 = 100'],c_gold:['看板·风格与大类','黄金与美债实际利率','伦敦金；10Y TIPS'],c_div:['看板·风格与大类','红利资产择时','中证红利股息率 − 10Y 国债'],c_season:['看板·行业专题','白酒行业看板','白酒指数 PE-TTM 按月'],c_moutai:['看板·行业专题','白酒行业看板','飞天批价；茅台 PE / 白酒指数 PE'],c_pig:['看板·行业专题','猪周期','猪肉 CPI 同比；能繁母猪存栏同比'],c_rotbar:['看板·行业轮动','industry rotate-EMA20','EMA20 偏离度变化']};
-const COLSRC={mcap:'总市值，最近一次行情快照（亿元）',pb:'总市值 ÷ 最新归母净资产',ncr:'净现金 ÷ 总市值；金融行业留空',div:'E1 × 分红率 ÷ 总市值',dyn:'总市值 ÷ E1（低估页“预测PE”）',hPB:'命中_PB：PB ≤ 1.5',hNC:'命中_净现金：≥ 20%',hDY:'命中_预测股息率：≥ 4%',hPE:'命中_预测PE：≤ 12',hits:'低估命中数 0~4','L/E3':'10% 折现率下终局利润 ÷ E3',rmed:'近 N 年兑现率中位数',rworst:'近 N 年兑现率最差值',vol:'归母净利对数增速标准差',cLE:'条件_L/E3：≤ 1.2',cR:'条件_兑现率：≥ 95%',cV:'条件_波动率：≤ 25%',cnt:'兑现型_满足条件数',my:'兑现型_我的规则',E1:'未来第 1 年一致预期（亿元）',E3:'未来第 3 年一致预期（亿元）',Lmid:'10% 折现率隐含终局利润（亿元）',trans:'E3 到终局利润的年化增速',nt:'叙事类型',qRev:'最新单季营收同比',qNp:'最新单季归母同比',ytd:'年初至今归母同比',comp:'YTD ÷ 当年一致预期',compLY:'去年同期完成度',extra:'季节性外推全年 ÷ 一致预期',beat:'外推/一致预期 > 1.05 超预期，< 0.95 不及预期',dom:'筹码主表·主导资金：占比最高的机构类别',marg:'筹码主表·边际资金：最近一季变动最大的类别',ind:'标的主数据·申万一级'};
+const BOARDSRC={c_erp:['看板·总览与大势','A股风险指数','100 / 沪深两市滚动 PE − 10 年国债收益率'],c_anchor:['看板·总览与大势','万得全A','收盘价与 MA1250 ±20%'],c_rsid:['看板·总览与大势','万得全A','日线 RSI14'],c_rsiw:['看板·总览与大势','万得全A','周线 RSI14'],c_liq:['看板·总览与大势','剩余流动性与股市房市','M2 同比 − 名义 GDP 同比'],c_roll:['看板·总览与大势','万得偏股型基金指数','三年滚动年化'],c_gv:['看板·风格与大类','A股风格','国证成长 / 国证价值'],c_k50:['看板·风格与大类','A股风格','科创创业50 / 中证红利全收益'],c_assets:['看板·风格与大类','中国大类资产价格走势','2011-01 = 100'],c_gold:['看板·风格与大类','黄金与美债实际利率','伦敦金；10Y TIPS'],c_div:['看板·风格与大类','红利资产择时','中证红利股息率 − 10Y 国债'],c_season:['看板·行业专题','白酒行业看板','白酒指数 PE-TTM 按月'],c_moutai:['看板·行业专题','白酒行业看板','飞天批价；茅台 PE / 白酒指数 PE'],c_pig:['看板·行业专题','猪周期','猪肉 CPI 同比；能繁母猪存栏同比'],c_rotbar:['看板·行业轮动','industry rotate-EMA20','EMA20 偏离度变化'],c_px:['自选股日行情','公网行情 · 日线','前复权收盘价；MA60 为 60 日均线','公网行情（东财主源，腾讯/新浪备源）']};
+const COLSRC={mcap:'总市值，最近一次行情快照（亿元）',pb:'总市值 ÷ 最新归母净资产',ncr:'净现金 ÷ 总市值；金融行业留空',div:'E1 × 分红率 ÷ 总市值',dyn:'总市值 ÷ E1（低估页“预测PE”）',hPB:'命中_PB：PB ≤ 1.5',hNC:'命中_净现金：≥ 20%',hDY:'命中_预测股息率：≥ 4%',hPE:'命中_预测PE：≤ 12',hits:'低估命中数 0~4','L/E3':'10% 折现率下终局利润 ÷ E3',rmed:'近 N 年兑现率中位数',rworst:'近 N 年兑现率最差值',vol:'归母净利对数增速标准差',cLE:'条件_L/E3：≤ 1.2',cR:'条件_兑现率：≥ 95%',cV:'条件_波动率：≤ 25%',cnt:'兑现型_满足条件数',my:'兑现型_我的规则',E1:'未来第 1 年一致预期（亿元）',E3:'未来第 3 年一致预期（亿元）',Lmid:'10% 折现率隐含终局利润（亿元）',trans:'E3 到终局利润的年化增速',nt:'叙事类型',qRev:'最新单季营收同比',qNp:'最新单季归母同比',ytd:'年初至今归母同比',comp:'YTD ÷ 当年一致预期',compLY:'去年同期完成度',extra:'季节性外推全年 ÷ 一致预期',beat:'外推/一致预期 > 1.05 超预期，< 0.95 不及预期',dom:'筹码主表·主导资金：占比最高的机构类别',marg:'筹码主表·边际资金：最近一季变动最大的类别',ind:'标的主数据·申万一级',chg:'与上一期名单相比：新进 / 保留',pbp:'PB 在近 5 年窗口的分位',roe:'ROE_TTM（滚动四季）',droe:'ROE_TTM 较上一期的变化',roep:'ROE_TTM 在近 5 年窗口的分位'};
 
 /* ---------- 图表 ---------- */
 let CH=[];
@@ -417,6 +418,10 @@ function drawRef(c){if(!c.ref){c.inst.setOption({series:[{markLine:{data:[]}}]})
 function ccard(id,title,note,{wins=true,ref=true,cls='',extra=''}={}){return`<div class="card"><div class="ch"><h3>${title}</h3>${extra}${wins?`<div class="seg" data-win="${id}">${[['1','1年'],['3','3年'],['5','5年'],['10','10年'],['all','全部']].map(([v,l])=>`<button data-v="${v}">${l}</button>`).join('')}</div>`:''}${ref?`<button class="ghost" data-act="ref" data-id="${id}" style="font-size:12px;min-height:28px" title="按当前时间窗计算">均值±σ</button>`:''}<button class="ghost" data-act="png" data-id="${id}" style="font-size:12px;min-height:28px">导出</button><button class="src" data-act="chartsrc" data-id="${id}" aria-label="查看来源">i</button></div><div class="chart ${cls}" id="${id}"></div>${note?`<details class="note"><summary>口径与读图</summary>${note}</details>`:''}</div>`}
 /* 看板序列（缓存） */
 let BS=null;
+const IND_PY={'食品饮料':'spyl','家用电器':'jydq','交通运输':'jtys','轻工制造':'qgzz','银行':'yh','煤炭':'mt','传媒':'cm','公用事业':'gysy','农林牧渔':'nlmy','医药生物':'yysw'};
+const docHit=(d,q)=>{if(!q)return true;const l=q.toLowerCase(),st=STOCKS[d.code];return d.title.toLowerCase().includes(l)||(d.file||'').toLowerCase().includes(l)||(d.ind||'').includes(q)||(IND_PY[d.ind]||'').startsWith(l)||(st&&(st.name.includes(q)||st.py.startsWith(l)||st.code.toLowerCase().startsWith(l)))};
+function erpStat(){const B=boardSeries();const a=B.erp.filter(v=>v!=null);const at=k=>{const e=a.slice(0,a.length-k),v=e[e.length-1],w=e.slice(-1250);return{v,p:w.filter(x=>x<=v).length/w.length}};const n=at(0),w=at(5),d=at(1);return{ev:n.v,ep:n.p,wp:w.p,prev:d.v}}
+function erpLine(){const e=erpStat();const dp=Math.round((e.ep-e.wp)*100);const lv=e.ep>=.7?'风险溢价偏高，权益性价比高于债券':e.ep<=.3?'风险溢价偏低，权益相对债券不便宜':'风险溢价处于中间水平';return`万得全A ERP ${f2(e.ev)}%，5 年分位 <b>${pct(e.ep,0)}</b>，较上周 ${dp>=0?'+':''}${dp}pct；${lv}`}
 function boardSeries(){if(BS)return BS;const A=walk(11,N,2800,.00018,.0135);const m1250=ma(A,1250);
  const wk=[],wkx=[];for(let i=4;i<N;i+=5){wk.push(A[i]);wkx.push(DAYS[i])}
  const fund=walk(12,N,6000,.00028,.011);const roll=fund.map((v,i)=>i>=750?(Math.pow(v/fund[i-750],1/3)-1)*100:null);
@@ -429,6 +434,7 @@ function boardSeries(){if(BS)return BS;const A=walk(11,N,2800,.00018,.0135);cons
  pork:r2(ou(24,MONTHS.length,0,.06,7,10)),sow:r2(ou(25,MONTHS.length,0,.05,2.5,3))};return BS}
 
 /* ---------- 状态 ---------- */
+{const ui=store.get('ui',{});if(ui.theme)document.documentElement.dataset.theme=ui.theme;if(ui.side)document.body.classList.add('collapsed')}
 let S=Object.assign({tab:{},stockTab:'overview',scn:'warn',scr:{},fetched:{},homeList:'watch',ctx:null},store.get('S2',{}));
 const pages={};
 function route(){const h=(location.hash||'#home').slice(1);disposeCharts();$('#layer').innerHTML='';$('.pop')?.remove();
@@ -445,13 +451,13 @@ const sname=code=>{const s=STOCKS[code];return s?`<a class="stk" data-stock="${c
 function updBadges(){$('#kbBadge').textContent=PEND.filter(p=>p.g==='L1 待补').length;const run=TASKS.filter(t=>t.st==='run').length;const tb=$('#taskBadge');tb.hidden=!run;tb.textContent=run}
 function appMeta(items,dsName){return`<div class="meta">${items}<button class="src" data-act="srcinfo" data-ds="${esc(dsName)}" aria-label="查看来源">i</button></div>`}
 const stDot=st=>({ok:'<span class="dot"></span>',warn:'<span class="dot w"></span>',err:'<span class="dot e"></span>',off:'<span class="dot g"></span>',miss:'<span class="dot g"></span>',run:'<span class="dot r"></span>'}[st]||'');
-const stTxt=st=>({ok:'正常',warn:'有警告',err:'失败',off:'未启用',miss:'此电脑未配置',run:'运行中',stale:'过期'}[st]);
+const stTxt=st=>({queue:'排队中',ok:'正常',warn:'有警告',err:'失败',off:'未启用',miss:'此电脑未配置',run:'运行中',stale:'过期'}[st]);
 const degBanner=(what,snap)=>`<div class="banner" style="background:color-mix(in srgb,var(--amber) 14%,var(--panel))"><b>此电脑无法更新</b><span>本机没有配置${what}。下面是上次的快照（${snap}，来自 D 盘工作机），可以查看但不能刷新。</span><span class="sp"><button data-act="dataTab" data-t="src">去设置位置</button></span></div>`;
 const finWarnOpen=()=>srcOf('fin').st==='warn'&&!miss('fin');
 
 /* ---------- 首页 ---------- */
 function homeTodo(){const a=[];
- if(S.deg)a.push(['warn',`这台电脑缺 ${DEG.length} 个数据源（看板取数表、财务工作台结果表、财务数据库）：看板和财务筛选只能查看上次快照`,'dataTab','src','去设置']);
+ const ms=SOURCES.filter(x=>effSt(x)==='miss');if(ms.length){const imp={board:'A股看板只能查看上次快照',fin:'财务筛选只能查看上次快照',db:'个股页不显示历史估值分位',web:'自选股行情不更新'};const im=[...new Set(ms.map(x=>imp[x.id]||(x.id.startsWith('ob')?'研究知识库不更新':'')).filter(Boolean))];a.push(['warn',`这台电脑缺 ${ms.length} 个数据源（${ms.map(x=>x.name).join('、')}）：${im.join('；')}`,'dataTab','src','去设置'])}
  if(S.oldDb)a.push(['warn','手上的财务数据库比工作区记录旧（2026Q2 < 2026Q3），可能是从另一台电脑复制了旧库','dataTab','db','查看']);
  if(finWarnOpen())a.push(['warn','财务工作台结果表有 <b>3 条警告</b>待确认（银行股净现金为空等）','finWarn','','确认']);
  const pl=PEND.filter(p=>p.g==='L1 待补').length;if(pl)a.push(['warn',`研究知识库待补清单 <b>${pl} 项</b>（L1 公司），另有 ${PEND.length-pl} 个文件夹缺主页待确认`,'kbTab','pend','查看']);
@@ -464,7 +470,7 @@ pages.home=()=>{const todo=homeTodo();const list=S.homeList==='l1'?KB.map(k=>k.c
  <div class="grid g4">${SOURCES.filter(s=>s.st!=='off').map(s=>{const st=effSt(s);return`<div class="q" style="align-items:flex-start;gap:8px">${stDot(st)}<div><b style="font-weight:600">${esc(s.name)}</b><br><small>${st==='miss'?'此电脑未配置 · 只能看快照':(st==='warn'?'有警告 · ':'')+(s.id==='db'?(S.oldDb?'库比记录旧':'最新 2026Q3'):'更新 '+esc(s.upd))}</small></div></div>`}).join('')}</div></div>
  <div class="grid g2">
  <div class="card"><div class="ch"><h3>今天要看</h3></div><div class="list">
- <div><span class="pill b">看板</span><div>万得全A ERP 5 年分位 <b>78%</b>，较上周 +6pct；风险溢价仍偏高，权益性价比高于债券 <a data-go="board">查看</a></div></div>
+ <div><span class="pill b">看板</span><div>${erpLine()} <a data-go="board">查看</a></div></div>
  <div><span class="pill b">轮动</span><div>医药生物 LOGBIAS 升至 <b>15</b> 以上进入过热；石油石化、房地产接近过热线 <a data-act="boardTab" data-t="rot">查看</a></div></div>
  <div><span class="pill b">PB-ROE</span><div>下次调仓日 <b>2026-12-31</b>（还有 12 天）；实时监测 B 组新进 3 只 <a data-act="scrTab" data-t="pbroe">查看</a></div></div>
  <div><span class="pill b">财务库</span><div>财务数据库最新报告期 2026Q3，下一个披露截止 <b>2027-04-30</b>；还没到季度更新时间</div></div>
@@ -549,7 +555,7 @@ const nowTs=()=>{const n=new Date(),p=v=>String(v).padStart(2,'0');return`${p(n.
 function genBoard(){$('#st3').className='ok';$('#st4').className='on';$('#chkAct').innerHTML='';$('#chkBody').innerHTML=`<div>整份读取 17 张分表 → 计算 4 个分页 → 写入数据集（失败时保留上一次结果）</div><div class="prog" style="width:100%"><i id="gp" style="width:0"></i></div><small id="gpt">0%</small>`;
  let p=0;const iv=setInterval(()=>{p+=12;const g=$('#gp');if(!g){clearInterval(iv);return}g.style.width=Math.min(p,100)+'%';$('#gpt').textContent=Math.min(p,100)+'%';if(p>=100){clearInterval(iv);$('#st4').className='ok';
  const ts=nowTs();const s=srcOf('board');s.upd=ts;s.st='ok';const t=TASKS.find(x=>x.id==='t1');t.last=`${ts} 成功 · 用时 9 秒`;RUNS.t1.unshift([ts,'成功','刷新检测 → 生成 4 个分页数据集','A股看板 4 个数据集']);save();
- $('#chkBody').innerHTML=`<div class="banner info"><b>看板已生成</b><span>与上次相比：ERP 4.61% → 4.66%；医药生物进入过热。</span></div>`;$('#chkAct').innerHTML='<button data-act="close">关闭</button><button class="pri" data-act="closeGo" data-h="board">查看看板</button>'}},160)}
+ $('#chkBody').innerHTML=`<div class="banner info"><b>看板已生成</b><span>与上次相比：ERP ${(e=>f2(e.prev)+'% → '+f2(e.ev)+'%')(erpStat())}；医药生物进入过热。</span></div>`;$('#chkAct').innerHTML='<button data-act="close">关闭</button><button class="pri" data-act="closeGo" data-h="board">查看看板</button>'}},160)}
 
 /* ---------- 财务筛选 ---------- */
 const SCOL={
@@ -605,7 +611,7 @@ function renderScr(t){const box=$('#scrBody');if(t==='pbroe')return renderPB(box
 const PBD=['2026-11-30','2026-10-31','2026-09-30','2026-08-31'];
 function pbList(date,grp){const r=rng(hs(date+grp));const pool=sAll().filter(s=>!s.H);return pool.filter(()=>r()<.38).slice(0,grp==='B'?9:6).map(s=>({code:s.code,name:s.name,ind:s.ind,mcap:s.mcap,pb:s.pb,pbp:r()*.3,roe:.06+r()*.2,droe:(grp==='B'?1:-1)*Math.abs((r()-.2)*.04),roep:r()*.4,chg:['新进','保留','保留','组间迁移','保留'][Math.floor(r()*5)]}))}
 function pbPrevDate(d){if(d==='live')return PBD[0];const i=PBD.indexOf(d);return PBD[i+1]||null}
-function renderPB(box){const st=S.pb||(S.pb={date:PBD[0],grp:'B'});const rows=pbList(st.date,st.grp);S.scrCur={t:'pbroe',rows,label:`财务筛选 · PB-ROE ${st.grp} 组`};
+function renderPB(box){const st=S.pb||(S.pb={date:PBD[0],grp:'B'});let rows=pbList(st.date,st.grp);if(st.sort){const k=st.sort;rows=[...rows].sort((a,b)=>{const x=a[k],y=b[k];return(typeof x==='string'?x.localeCompare(y,'zh'):(x??-1e9)-(y??-1e9))*st.dir})}S.scrCur={t:'pbroe',rows,label:`财务筛选 · PB-ROE ${st.grp} 组`};
  const pd=pbPrevDate(st.date);S.pbPrev=pd?pbList(pd,st.grp):null;
  const nb=pbList(st.date,'B').length,nc=pbList(st.date,'C').length;
  const fun=[['样本池',4980],['历史样本足够',4210],['PB 低分位',812],['ROE 低分位',655],['资本变动剔除',590],['双低',118],['B 组',nb],['C 组',nc]];
@@ -613,15 +619,15 @@ function renderPB(box){const st=S.pb||(S.pb={date:PBD[0],grp:'B'});const rows=pb
  <div class="seg" id="pbg">${['B','C'].map(g=>`<button data-v="${g}" class="${g===st.grp?'on':''}">${g} 组</button>`).join('')}</div><span class="pill ${st.date==='live'?'warn':'t'}">${st.date==='live'?'实时监测（未建档）':'已建档 · 不再改写'}</span>
  <span class="sp"></span><button data-act="pbCompare" ${pd?'':'disabled title="这是最早一期，没有可对比的上一期"'}>对比两期进出${pd?'':'（无上一期）'}</button><button data-act="exportPB">导出</button><button class="pri" data-act="savePool">存为股票池</button></div>
  <div class="muted" style="font-size:12px">PB、ROE 分位均为 5 年窗口；双低 = PB 分位 ≤ 30% 且 ROE 分位 ≤ 40%；B 组 ROE 回升、C 组 ROE 仍下行 <span class="pill">参数只读 · 来自元信息</span></div>
- <div class="tw"><table><thead><tr><th class="l nos">股票</th><th class="l nos">行业</th><th class="nos">变动</th><th class="nos">总市值(亿)</th><th class="nos">PB</th><th class="nos">PB分位</th><th class="nos">ROE_TTM</th><th class="nos">ROE变化</th><th class="nos">ROE分位</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${sname(r.code)}</td><td class="l">${r.ind}</td><td><span class="pill ${r.chg==='新进'?'b':''}">${r.chg}</span></td><td>${f0(r.mcap)}</td><td>${f2(r.pb)}</td><td>${pct(r.pbp)}</td><td>${pct(r.roe)}</td><td>${spct(r.droe,2)}</td><td>${pct(r.roep)}</td></tr>`).join('')}</tbody></table></div></div>
+ <div class="tw"><table><thead><tr>${[['name','股票','l'],['ind','行业','l'],['chg','变动',''],['mcap','总市值(亿)',''],['pb','PB',''],['pbp','PB分位',''],['roe','ROE_TTM',''],['droe','ROE变化',''],['roep','ROE分位','']].map(c=>`<th class="${c[2]}" data-pbs="${c[0]}">${c[1]}${COLSRC[c[0]]?`<span class="ci" data-act="colsrc" data-k="${c[0]}" data-l="${c[1]}" role="button" aria-label="查看${c[1]}来源">i</span>`:''}${st.sort===c[0]?(st.dir>0?' ↑':' ↓'):''}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr><td>${sname(r.code)}</td><td class="l">${r.ind}</td><td><span class="pill ${r.chg==='新进'?'b':''}">${r.chg}</span></td><td>${f0(r.mcap)}</td><td>${f2(r.pb)}</td><td>${pct(r.pbp)}</td><td>${pct(r.roe)}</td><td>${spct(r.droe,2)}</td><td>${pct(r.roep)}</td></tr>`).join('')}</tbody></table></div></div>
  <div class="grid g2"><div class="card"><div class="ch"><h3>本期漏斗</h3><small>调仓日 ${st.date==='live'?'实时':st.date}</small></div><div class="funnel">${fun.map(([l,v])=>`<div><span>${l}</span><div class="bar"><i style="width:${Math.max(2,v/4980*100)}%;${l===st.grp+' 组'?'background:var(--navy)':''}"></i></div><b style="text-align:right">${f0(v)}</b></div>`).join('')}</div></div>
  <div class="card"><div class="ch"><h3>PB 分位 vs ROE 分位</h3><small>点击点进入个股页</small><button class="ghost" data-act="png" data-id="c_pbs" style="font-size:12px;min-height:28px">导出</button></div><div class="chart" id="c_pbs"></div></div></div>`;
- $('#pbd').onchange=e=>{st.date=e.target.value;renderPB(box)};$$('#pbg button').forEach(b=>b.onclick=()=>{st.grp=b.dataset.v;renderPB(box)});
+ $('#pbd').onchange=e=>{st.date=e.target.value;renderPB(box)};$$('[data-pbs]').forEach(h=>h.onclick=e=>{if(e.target.closest('.ci'))return;const k=h.dataset.pbs;if(st.sort===k)st.dir=-st.dir;else{st.sort=k;st.dir=typeof rows[0]?.[k]==='string'?1:-1}renderPB(box)});$$('#pbg button').forEach(b=>b.onclick=()=>{st.grp=b.dataset.v;renderPB(box)});
  const all=sAll().filter(s=>!s.H).map(s=>{const r=rng(hs(s.code)+3);return[r(),r(),s.name,s.code]});const inL=new Set(rows.map(r=>r.code));
  const o=baseOpt({x:null,zoom:false,series:[]});o.legend.right=0;o.legend.left='auto';o.xAxis={type:'value',name:'PB 分位',min:0,max:1,axisLabel:{formatter:v=>v*100+'%',color:css('--soft')},splitLine:{lineStyle:{color:css('--line'),type:'dashed'}},nameTextStyle:{color:css('--soft')}};o.yAxis=[{type:'value',name:'ROE 分位',min:0,max:1,axisLabel:{formatter:v=>v*100+'%',color:css('--soft')},splitLine:{lineStyle:{color:css('--line'),type:'dashed'}},nameTextStyle:{color:css('--soft')}}];
  o.tooltip={trigger:'item',formatter:p=>`${esc(p.data[2])}<br>PB分位 ${(p.data[0]*100).toFixed(0)}% · ROE分位 ${(p.data[1]*100).toFixed(0)}%`};
  o.series=[{name:'全部',type:'scatter',symbolSize:7,data:all.filter(a=>!inL.has(a[3])),itemStyle:{color:'#a6a6a6',opacity:.6}},{name:'本期名单',type:'scatter',symbolSize:11,data:rows.map(r=>[r.pbp,r.roep,r.name,r.code]),itemStyle:{color:css('--c1')}}];
- o.series[0].markArea={silent:true,itemStyle:{color:'rgba(13,118,128,.08)'},data:[[{xAxis:0,yAxis:0},{xAxis:.3,yAxis:.4}]]};
+ o.series[0].markArea={silent:true,itemStyle:{color:'rgba(225,0,0,.06)'},data:[[{xAxis:0,yAxis:0},{xAxis:.3,yAxis:.4}]]};
  const c=mount('c_pbs',o);c&&c.inst.on('click',p=>{if(!p.data)return;S.ctx={list:rows.map(r=>r.code),label:S.scrCur.label,hash:'screen'};S.stockTab='overview';go(stockHash(p.data[3]))})}
 
 /* ---------- 个股一页通 ---------- */
@@ -640,7 +646,7 @@ function pageStock(code){const s=STOCKS[code];if(!s)return{html:`<div class="car
  <div class="kpi"><b>${f0(s.mcap)}</b><span>总市值(亿${s.H?'港元':''})</span></div><div class="kpi"><b>${f1(s.pe)}</b><span>PE-TTM（${backup?'腾讯备源口径，不参与分位':fetched?'东财口径':'12-09 快照'}）</span></div><div class="kpi"><b>${f2(s.pb)}</b><span>PB-MRQ</span></div>
  ${k?.rating?`<div class="kpi"><b>${ratingPill(k.rating)}</b><span>评级 ${k.rdate}</span></div>`:''}${tpBlock}
  <span class="sp" style="margin-left:auto;display:flex;gap:8px"><button data-act="watch" data-code="${code}">${w?'移出自选':'加入自选'}</button><button data-act="addPool" data-code="${code}">加入股票池</button></span></div>
- ${k?.cur&&!ks.ah&&k.cur!==s.cur?`<small>币种换算：现价 ${f2(s.price)} ${s.cur} × ${s.cur}/CNY ${rate(s.cur)}（${FX.date}）= ${f2(ks.px)} ${k.cur}，与目标价同币种比较</small>`:''}
+ ${k?.cur&&!ks.ah&&k.cur!==s.cur?`<small>币种换算：现价 ${f2(s.price)} ${s.cur} × ${s.cur}/${k.cur} ${(rate(s.cur)/rate(k.cur)).toFixed(4)}（${FX.date}）= ${f2(ks.px)} ${k.cur}，与目标价同币种比较</small>`:''}
  ${hits.length?`<div class="fbar" style="font-size:13px"><small>筛选命中</small>${hits.map(([a,b])=>`<span class="pill t">${a} · ${esc(b)}</span>`).join('')}</div>`:''}</div>
  <div class="tabs">${tabs.map(([kk,l])=>`<button data-act="stockTab" data-t="${kk}" class="${kk===t?'on':''}">${l}${kk==='res'&&!k?' <small>无</small>':''}</button>`).join('')}</div><div id="stBody"></div>`;
  return{html,after:()=>renderStockTab(code)}}
@@ -699,7 +705,7 @@ const catSt=c=>c.st?`<span class="pill t">${c.st}</span>`:c.date<'2026-12-19'?'<
 
 /* ---------- 研究知识库 ---------- */
 pages.kb=()=>{const t=S.tab.kb||'rate';const tabs=[['rate','覆盖公司评级表'],['cat','催化剂与验证点'],['pend',`待补清单 (${PEND.length})`],['docs',`文档库${DOCS.some(d=>d.need)?' ·待补':''}`]];const L=libs();
- const html=`<div class="ph"><div><h1>研究知识库</h1>${appMeta(`<span>${L.length} 个 Obsidian 库（只读）</span><span>上次扫描 ${esc(srcOf('ob1')?.upd||'—')}</span><span>现价 12-18 收盘 · 汇率 ${FX.date}</span><span class="q">${stDot('warn')}${PEND.length} 项待补</span>`,'公司档案')}</div><div class="fbar"><button data-act="rescan">手动全量重扫</button><button class="pri" data-act="import">导入文档</button></div></div>
+ const html=`<div class="ph"><div><h1>研究知识库</h1>${appMeta(`<span>${L.length} 个 Obsidian 库（只读）</span><span>上次扫描 ${esc(srcOf('ob1')?.upd||'—')}</span><span>现价 12-18 收盘 · 汇率 ${FX.date}</span><span class="q">${stDot('warn')}${PEND.length} 项待补</span>`,'公司档案')}</div><div class="fbar"><button data-act="rescan" ${L.length?'':'disabled title="此电脑没有接入 Obsidian 库，无法重扫"'}>手动全量重扫</button><button class="pri" data-act="import">导入文档</button></div></div>
  ${L.length?'':'<div class="banner" style="background:color-mix(in srgb,var(--amber) 14%,var(--panel))"><b>此电脑没有接入 Obsidian 库</b><span>下面是上次扫描的快照，不会增量更新。</span><span class="sp"><button data-act="dataTab" data-t="src">去接入</button></span></div>'}
  <div class="tabs">${tabs.map(([k,l])=>`<button data-act="kbTab" data-t="${k}" class="${k===t?'on':''}">${l}</button>`).join('')}</div><div id="kbBody"></div>`;
  return{html,after:()=>renderKb(t)}};
@@ -721,8 +727,8 @@ function renderKb(t){const box=$('#kbBody');
  if(t==='pend'){const g=n=>PEND.filter(p=>p.g===n);
   box.innerHTML=`<div class="banner info"><span>只针对 L1 公司。工作台不改动 Obsidian 库，请到对应库里补齐后，等待增量扫描或手动重扫。</span></div>${['L1 待补','待确认（缺主页）'].map(n=>`<div class="card"><div class="ch"><h3>${n}</h3><small>${g(n).length} 项</small></div><div class="scroll"><table><thead><tr><th class="l nos">公司</th><th class="l nos">库</th><th class="l nos">问题</th><th class="nos">操作</th></tr></thead><tbody>${g(n).map(p=>`<tr><td>${p.code?sname(p.code):`${esc(p.name)} <small>${esc(p.raw)}</small> <span class="pill warn">未关联主数据</span>`}</td><td class="l">${p.lib}</td><td class="l" style="white-space:normal">${esc(p.issue)}</td><td><button data-act="obs" style="font-size:12px;min-height:30px">打开原文</button></td></tr>`).join('')}</tbody></table></div></div>`).join('')}`}
  if(t==='docs'){box.innerHTML=`<div class="card"><div class="drop" id="drop"><b>拖入 PDF、Word、Markdown</b>，或 <label style="color:var(--teal);cursor:pointer;text-decoration:underline">选择文件<input type="file" id="fileIn" multiple accept=".pdf,.doc,.docx,.md" hidden></label><br><small>一次可拖入多个；原文件复制进工作区文档库，重复文件不重复入库。MVP 只按元数据检索，扫描版 PDF 只登记元数据。</small></div>
-  <div class="fbar"><input type="search" id="dq" placeholder="按标题、公司搜索" style="width:220px" aria-label="搜索文档"><select id="dtype" aria-label="类型"><option value="">全部类型</option>${['研报','会议纪要','调研纪要','其他'].map(v=>`<option>${v}</option>`).join('')}</select><select id="dind" aria-label="行业"><option value="">全部行业</option>${SW.map(v=>`<option>${v}</option>`).join('')}</select><span class="sp"></span><small>${DOCS.length} 份</small></div><div id="docList">${docTable(DOCS)}</div></div>`;bindDrop();
-  const f=()=>{const q=$('#dq').value.trim(),ty=$('#dtype').value,ind=$('#dind').value;$('#docList').innerHTML=docTable(DOCS.filter(d=>(!q||d.title.includes(q)||(STOCKS[d.code]?.name||'').includes(q))&&(!ty||d.type===ty)&&(!ind||d.ind===ind)))};$('#dq').oninput=f;$('#dtype').onchange=f;$('#dind').onchange=f}}
+  <div class="fbar"><input type="search" id="dq" placeholder="标题、公司、行业、文件名或拼音" style="width:260px" aria-label="搜索文档"><select id="dtype" aria-label="类型"><option value="">全部类型</option>${['研报','会议纪要','调研纪要','其他'].map(v=>`<option>${v}</option>`).join('')}</select><select id="dind" aria-label="行业"><option value="">全部行业</option>${SW.map(v=>`<option>${v}</option>`).join('')}</select><span class="sp"></span><small>${DOCS.length} 份</small></div><div id="docList">${docTable(DOCS)}</div></div>`;bindDrop();
+  const f=()=>{const q=$('#dq').value.trim(),ty=$('#dtype').value,ind=$('#dind').value;$('#docList').innerHTML=docTable(DOCS.filter(d=>docHit(d,q)&&(!ty||d.type===ty)&&(!ind||d.ind===ind)))};$('#dq').oninput=f;$('#dtype').onchange=f;$('#dind').onchange=f}}
 function docTable(ds){return ds.length?`<div class="scroll"><table><thead><tr><th class="l nos">标题</th><th class="l nos">类型</th><th class="l nos">公司</th><th class="l nos">行业</th><th class="nos">日期</th><th class="l nos">文件</th><th class="nos"></th></tr></thead><tbody>${ds.map(d=>`<tr><td class="l" style="white-space:normal">${esc(d.title)}${d.need?' <span class="pill warn">待补元数据</span>':''}${d.scan?' <span class="pill">扫描版</span>':''}</td><td class="l">${esc(d.type)}</td><td class="l">${d.code?sname(d.code):'-'}</td><td class="l">${esc(d.ind||'-')}</td><td>${esc(d.date)}</td><td class="l"><small>${esc(d.file)} · ${esc(d.size)}</small></td><td><button data-act="${d.need?'fixDoc':'openDoc'}" data-id="${d.id}" style="font-size:12px;min-height:30px">${d.need?'补填':'打开'}</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">没有文档</p>'}
 function bindDrop(){const z=$('#drop');if(!z)return;['dragenter','dragover'].forEach(e=>z.addEventListener(e,ev=>{ev.preventDefault();z.classList.add('on')}));['dragleave','drop'].forEach(e=>z.addEventListener(e,ev=>{ev.preventDefault();z.classList.remove('on')}));z.addEventListener('drop',ev=>importFlow([...ev.dataTransfer.files]));$('#fileIn').onchange=e=>importFlow([...e.target.files])}
 function guess(fn){const st=sAll().find(s=>fn.includes(s.name)||fn.includes(s.code.slice(0,6)));const m=fn.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})?/);const date=m?`${m[1]}-${m[2]}-${m[3]||'01'}`:'';const type=/纪要|交流|调研/.test(fn)?'会议纪要':/深度|专题|报告|研报|展望|策略/.test(fn)?'研报':'';const ind=st?.ind||SW.find(x=>fn.includes(x.slice(0,2)))||'';return{code:st?.code||'',ind,date,type}}
@@ -748,11 +754,11 @@ function renderData(t){const box=$('#dBody');
  if(t==='imp')box.innerHTML=`<div class="grid g3"><div class="card"><h3>手工导入文档</h3><small>PDF、Word、Markdown，识别公司、行业、日期、类型</small><button class="pri" data-act="import">导入文档</button></div><div class="card" style="opacity:.6"><h3>手工导入表格 <span class="pill">二期</span></h3><small>拖入 Excel/CSV，向导指定日期列、代码列、指标列，可存为导入模板</small><button disabled>二期提供</button></div><div class="card" style="opacity:.6"><h3>收件箱监听 <span class="pill">二期</span></h3><small>指定收件箱文件夹，按导入模板自动处理</small><button disabled>二期提供</button></div></div>
  <div class="card"><h3>导入记录</h3><div class="list">${RUNS.t6.map(r=>`<div><small style="width:6em;flex:none">${esc(r[0])}</small><div>${esc(r[2])}</div><span class="pill t">${esc(r[1])}</span></div>`).join('')}</div><small>每次导入前做文件级备份，可回滚到上一份。</small></div>`;
  if(t==='db'){const m=miss('db');box.innerHTML=`${S.oldDb&&!m?`<div class="banner" style="background:color-mix(in srgb,var(--amber) 16%,var(--panel))"><b>手上的库比记录旧</b><span>工作区记录：最新报告期 2026Q3，1.84 GB，2026-11-02 在「D 盘工作机」更新。本机文件：最新报告期 2026Q2，1.79 GB，修改时间 2026-08-31，哈希不一致。可能是从另一台电脑复制了旧库。</span><span class="sp"><button data-act="oldDbOk">我知道了，继续只读使用</button><button class="pri" data-act="editPath" data-id="db">换一个文件</button></span></div>`:''}
- <div class="grid g2"><div class="card"><h3>财务数据库（只读接入）</h3>${m?'<div class="banner info">此电脑没有配置财务数据库。个股页不显示财务序列和历史估值分位。</div>':''}<dl class="kv"><dt>位置</dt><dd>${m?'未设置':esc(srcOf('db').path)}</dd><dt>最新报告期</dt><dd>${S.oldDb?'2026-06-30（记录为 2026-09-30）':'2026-09-30'}</dd><dt>文件大小</dt><dd>${S.oldDb?'1.79 GB':'1.84 GB'}</dd><dt>修改时间</dt><dd>${S.oldDb?'2026-08-31 20:44':'2026-11-02 22:10'}</dd><dt>上次更新</dt><dd>在「D 盘工作机」，更新到 2026Q3</dd><dt>新旧核对</dt><dd>${S.oldDb?'<span class="pill warn">比工作区记录旧</span>':'<span class="pill t">与工作区记录一致</span>'} 启动时比对大小、修改时间、哈希和最新报告期</dd><dt>下次季度更新</dt><dd>2027-04-30 年报与一季报披露截止后</dd></dl></div>
+ <div class="grid g2"><div class="card"><h3>财务数据库（只读接入）</h3>${m?'<div class="banner info">此电脑没有配置财务数据库。个股页不显示历史估值分位；财务序列读财务工作台结果表，不受影响。</div>':''}<dl class="kv"><dt>位置</dt><dd>${m?'未设置':esc(srcOf('db').path)}</dd><dt>最新报告期</dt><dd>${S.oldDb?'2026-06-30（记录为 2026-09-30）':'2026-09-30'}</dd><dt>文件大小</dt><dd>${S.oldDb?'1.79 GB':'1.84 GB'}</dd><dt>修改时间</dt><dd>${S.oldDb?'2026-08-31 20:44':'2026-11-02 22:10'}</dd><dt>上次更新</dt><dd>在「D 盘工作机」，更新到 2026Q3</dd><dt>新旧核对</dt><dd>${S.oldDb?'<span class="pill warn">比工作区记录旧</span>':'<span class="pill t">与工作区记录一致</span>'} 启动时比对大小、修改时间、哈希和最新报告期</dd><dt>下次季度更新</dt><dd>2027-04-30 年报与一季报披露截止后</dd></dl></div>
  <div class="card" style="opacity:.7"><h3>季度更新与维护 <span class="pill">二期</span></h3><small>检查 Wind 取数表是否刷新 → 更新前自动备份 → 写入 → 生成更新记录 → 健康检查。MVP 阶段沿用你现有的更新方式。</small><div class="steps"><span>检查取数表</span><span>备份</span><span>写入</span><span>更新记录</span><span>健康检查</span></div><button disabled>二期提供</button></div></div>`}}
 function dcRows(q){return DATASETS.filter(r=>!q||r.join(' ').includes(q)).map(r=>`<tr data-act="dsDrawer" data-ds="${esc(r[0])}" style="cursor:pointer"><td class="l"><b>${r[0]}</b></td><td class="l">${r[1]}</td><td class="l">${r[2]}</td><td>${r[3]}</td><td class="l"><small>${r[4]}</small></td><td>${r[5]}</td><td class="l"><small>${r[6]}</small></td><td><span class="q">${stDot(r[7])}${r[7]==='ok'?'正常':'警告'}</span></td><td class="l"><small>${r[8]}</small></td></tr>`).join('')}
 function dsSample(r){const nm=r[0],obj=r[1];const wl=watchCodes().slice(0,4);
- if(nm.startsWith('看板'))return{f:[['date','交易日','日期'],['indicator','指标（分表列名）','文本'],['value','数值','见指标'],['sheet','来源分表','文本']],rows:[['2026-12-18','ERP','4.66','A股风险指数'],['2026-12-18','万得全A 收盘','5,812.40','万得全A'],['2026-12-18','MA1250','4,690.12','万得全A'],['2026-12-17','ERP','4.61','A股风险指数']]};
+ if(nm.startsWith('看板'))return{f:[['date','交易日','日期'],['indicator','指标（分表列名）','文本'],['value','数值','见指标'],['sheet','来源分表','文本']],rows:[['2026-12-18','ERP',f2(erpStat().ev),'A股风险指数'],['2026-12-18','万得全A 收盘','5,812.40','万得全A'],['2026-12-18','MA1250','4,690.12','万得全A'],['2026-12-17','ERP','4.61','A股风险指数']]};
  if(nm.includes('PB-ROE'))return{f:[['调仓日','调仓日','日期'],['组别','B 或 C','文本'],['code','代码','文本'],['变动','新进/保留/剔除','文本'],['PB分位','PB 历史分位','小数']],rows:pbList(PBD[0],'B').slice(0,4).map(x=>[PBD[0],'B',x.code,x.chg,x.pbp.toFixed(3)])};
  if(nm.includes('筹码'))return{f:[['code','代码','文本'],['主导资金','占比最高的机构类别','文本'],['主导占比','占总股本','小数'],['边际资金','最近一季变动最大的类别','文本']],rows:['600887.SH','600519.SH','000333.SZ','601919.SH'].map(c=>{const d=sd(c);return[c,d.dom,d.domP.toFixed(4),d.marg]})};
  if(nm.includes('个股主表'))return{f:[['code','代码','文本'],['market_cap','总市值','亿元'],['PB','PB','倍'],['动态PE','总市值÷E1','倍'],['低估命中数','0~4','整数']],rows:['600887.SH','601398.SH','000651.SZ','601006.SH'].map(c=>{const s=STOCKS[c],d=sd(c);return[c,Math.round(s.mcap),s.pb.toFixed(2),d.dyn.toFixed(2),d.hits]})};
@@ -771,13 +777,16 @@ const TASKSRC={t1:'board',t2:'fin'};
 pages.tasks=()=>({html:`<div class="ph"><div><h1>任务中心</h1><div class="meta"><span>同一任务不重复运行；会互相冲突的任务（看板生成 与 财务结果读取 共用磁盘写入）不同时运行</span><span>工作台没开着时错过的定时任务，下次打开时自动补跑</span></div></div></div>
  <div class="card"><div class="tw" style="max-height:none"><table><thead><tr><th class="l nos">任务</th><th class="l nos">类型</th><th class="l nos">周期</th><th class="l nos">状态</th><th class="l nos">上次执行</th><th class="nos">下次执行</th><th class="nos">操作</th></tr></thead><tbody id="tb">${taskRows()}</tbody></table></div></div>
  <div class="card"><h3>说明</h3><small>每个任务可查看每次运行的日志和产出；运行中可取消，失败可重试。演示中运行任务会模拟进度。</small></div>`});
-function taskRows(){return TASKS.map(t=>{const m=TASKSRC[t.id]&&miss(TASKSRC[t.id]);return`<tr><td class="l"><b>${t.name}</b></td><td class="l">${t.type}</td><td class="l"><small>${t.cad}</small></td><td class="l">${m?`<span class="q">${stDot('miss')}此电脑无法运行（缺数据源）</span>`:t.st==='run'?`<span class="q">${stDot('run')}运行中 <span class="prog"><i style="width:${t.p||0}%"></i></span></span>`:`<span class="q">${stDot(t.st)}${stTxt(t.st)}</span>`}</td><td class="l"><small>${esc(t.last)}</small></td><td>${m?'—':t.next}</td><td style="display:flex;gap:6px;justify-content:flex-end">${t.st==='run'?`<button data-act="cancelTask" data-id="${t.id}" style="font-size:12px;min-height:30px">取消</button>`:`<button data-act="runTask" data-id="${t.id}" style="font-size:12px;min-height:30px" ${m?'disabled':''}>${t.st==='err'?'重试':'运行'}</button>`}<button data-act="logs" data-id="${t.id}" style="font-size:12px;min-height:30px">日志</button></td></tr>`}).join('')}
+function taskRows(){return TASKS.map(t=>{const m=TASKSRC[t.id]&&miss(TASKSRC[t.id]);return`<tr><td class="l"><b>${t.name}</b></td><td class="l">${t.type}</td><td class="l"><small>${t.cad}</small></td><td class="l">${m?`<span class="q">${stDot('miss')}此电脑无法运行（缺数据源）</span>`:t.st==='run'?`<span class="q">${stDot('run')}运行中 <span class="prog"><i style="width:${t.p||0}%"></i></span></span>`:t.st==='queue'?`<span class="q">${stDot('off')}排队中，等「${TASKS.find(x=>x.id===CONFLICT[t.id])?.name}」完成</span>`:`<span class="q">${stDot(t.st)}${stTxt(t.st)}</span>`}</td><td class="l"><small>${esc(t.last)}</small></td><td>${m?'—':t.next}</td><td style="display:flex;gap:6px;justify-content:flex-end">${t.st==='run'||t.st==='queue'?`<button data-act="cancelTask" data-id="${t.id}" style="font-size:12px;min-height:30px">${t.st==='queue'?'取消排队':'取消'}</button>`:`<button data-act="runTask" data-id="${t.id}" style="font-size:12px;min-height:30px" ${m?'disabled':''}>${t.st==='err'?'重试':'运行'}</button>`}<button data-act="logs" data-id="${t.id}" style="font-size:12px;min-height:30px">日志</button></td></tr>`}).join('')}
 const CONFLICT={t1:'t2',t2:'t1'};const TIV={};
-function runTask(id,full){const t=TASKS.find(x=>x.id===id);if(t.st==='run')return toast('同一任务正在运行，不重复启动');if(TASKSRC[id]&&miss(TASKSRC[id]))return toast('此电脑缺数据源，无法运行');const c=CONFLICT[id]&&TASKS.find(x=>x.id===CONFLICT[id]);if(c?.st==='run')return toast(`与「${c.name}」冲突，已排队，等它完成后自动开始`);
- if(id==='t1'){go('board');setTimeout(refreshFlow,50);return}
- t.st='run';t.p=0;refreshTasks();TIV[id]=setInterval(()=>{t.p+=10;if(t.p>=100){clearInterval(TIV[id]);t.st=id==='t2'&&finWarnOpen()?'warn':'ok';const ts=nowTs();t.last=`${ts} 成功`;
-  const L=libs();const log={t2:'10 张结果表字段校验通过；无新警告',t3:`东财主源 ${watchCodes().filter(c=>!STOCKS[c].H).length} 只成功`,t4:'东财 4/4 成功',t5:full?`全量重扫：${L.length} 个库（${L.map(l=>l.name).join('、')}），64 家公司；新增 0、修改 0、失效 0；待补清单 ${PEND.length} 项不变`:'增量扫描：没有新增或修改的文件',t6:'无待导入文件'}[id]||'完成';
-  (RUNS[id]=RUNS[id]||[]).unshift([ts,'成功',log,'—']);if(id==='t5')L.forEach(l=>l.upd=`${ts} ${full?'全量':'增量'}扫描`);save();toast(`「${t.name}」已完成`)}refreshTasks()},300)}
+function runTask(id,full,auto){const t=TASKS.find(x=>x.id===id);if(t.st==='run')return toast('同一任务正在运行，不重复启动');if(TASKSRC[id]&&miss(TASKSRC[id]))return toast('此电脑缺数据源，无法运行');const c=CONFLICT[id]&&TASKS.find(x=>x.id===CONFLICT[id]);
+ if(c?.st==='run'){if(t.st!=='queue')t.prev={st:t.st,last:t.last};t.st='queue';t.qfull=full;save();refreshTasks();return toast(`与「${c.name}」冲突，已排队，等它完成后自动开始`)}
+ if(id==='t1'&&!auto){go('board');setTimeout(refreshFlow,50);return}
+ if(t.st!=='queue')t.prev={st:t.st,last:t.last};t.st='run';t.p=0;refreshTasks();TIV[id]=setInterval(()=>{t.p+=10;if(t.p>=100){clearInterval(TIV[id]);t.st=id==='t2'&&finWarnOpen()?'warn':'ok';const ts=nowTs();t.last=`${ts} 成功`;
+  const L=libs();const dc=Object.keys(STOCKS).filter(inDaily),na=dc.filter(c=>!STOCKS[c].H).length,nh=dc.length-na;const log={t1:auto?'看板已生成（排队后自动开始）':'看板已生成',t2:'10 张结果表字段校验通过；无新警告',t3:`东财主源 ${na}/${na} 成功（自选池、L1 覆盖池和勾选每日行情的股票池）`,t4:`东财 ${nh}/${nh} 成功`,t5:full?`全量重扫：${L.length} 个库（${L.map(l=>l.name).join('、')}），64 家公司；新增 0、修改 0、失效 0；待补清单 ${PEND.length} 项不变`:'增量扫描：没有新增或修改的文件',t6:'无待导入文件'}[id]||'完成';
+  if(id==='t3'||id==='t4')t.last+=` · ${id==='t3'?na:nh} 只`;
+  (RUNS[id]=RUNS[id]||[]).unshift([ts,'成功',log,'—']);if(id==='t5')L.forEach(l=>l.upd=`${ts} ${full?'全量':'增量'}扫描`);save();toast(`「${t.name}」已完成`);startQueued(id)}refreshTasks()},300)}
+function startQueued(id){const q=TASKS.find(x=>x.st==='queue'&&CONFLICT[x.id]===id);if(q)setTimeout(()=>{toast(`「${q.name}」排队结束，自动开始`);runTask(q.id,q.qfull,true)},500)}
 function refreshTasks(){const tb=$('#tb');if(tb)tb.innerHTML=taskRows();updBadges()}
 
 /* ---------- 弹层 ---------- */
@@ -790,7 +799,7 @@ const APPS=[['A股看板','board',['agkb','kb','ag']],['财务筛选','screen',[
 function searchModal(){modal(`<input type="search" id="gq" placeholder="输入代码、简称或拼音首字母，如 ylgf、600887、白酒、agkb" style="width:100%;font-size:16px;min-height:44px" aria-label="全局搜索"><div class="res" id="gres"></div><small>↑↓ 选择 · Enter 打开 · Esc 关闭</small>`);const i=$('#gq');i.focus();let sel=0,items=[];
  const draw=()=>{const q=i.value.trim().toLowerCase();
   const st=sAll().filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.includes(q)||s.py.startsWith(q)||s.ind.includes(q)).slice(0,q?8:5).map(s=>({g:'股票',l:`${s.name} <small>${s.code} · ${s.ind}</small>${s.pair?` <span class="pill">A+H</span>`:''}`,code:s.code}));
-  const dc=DOCS.filter(d=>q&&(d.title.toLowerCase().includes(q)||(STOCKS[d.code]?.name||'').includes(q)||(STOCKS[d.code]?.py||'').startsWith(q))).slice(0,4).map(d=>({g:'文档',l:`${esc(d.title)} <small>${esc(d.type)} · ${esc(d.date)}</small>`,act:'openDoc'}));
+  const dc=DOCS.filter(d=>q&&docHit(d,q)).slice(0,4).map(d=>({g:'文档',l:`${esc(d.title)} <small>${esc(d.type)} · ${esc(d.date)}</small>`,act:'openDoc'}));
   const ds=DATASETS.filter(r=>q&&r[0].toLowerCase().includes(q)).slice(0,3).map(r=>({g:'数据集',l:`${r[0]} <small>${r[2]}</small>`,ds:r[0]}));
   const ap=APPS.filter(a=>q&&(a[0].includes(q)||a[2].some(p=>p.startsWith(q)))).map(a=>({g:'应用',l:a[0],h:a[1]}));
   items=[...st,...dc,...ds,...ap];sel=Math.min(sel,Math.max(0,items.length-1));let lastG='';
@@ -811,8 +820,8 @@ function drawWz(){const s=WZ.step;const steps=['选择工作区','指定数据�
   body=`<h2>指定数据源在本机的位置</h2><p class="muted" style="margin:0">工作台只认“数据源”，不认盘符。找不到时会说明缺什么；Wind 取数表在二期加入。</p>
   ${rows.map(([k,n,h,def])=>`<div class="wrow"><div><b>${n}</b><br><small>${h}</small></div><div>${st(k)}</div><div class="fbar"><button data-wzp="${k}" data-def="${esc(def)}">浏览…</button>${WZ.paths[k]==null?`<button class="ghost" data-wzskip="${k}">跳过</button>`:''}</div></div>`).join('')}
   <div class="wrow"><div><b>财务数据库</b><br><small>finance.duckdb · 只读，可跳过</small></div><div style="display:flex;flex-direction:column;gap:6px">${[['local','使用本机已有的','D:\\Claude Workspace\\_系统\\数据\\finance.duckdb · 最新报告期 2026Q3'],['copy','从另一台电脑复制','复制前先在那台电脑上关闭工作台；工作台会比对大小、哈希和最新报告期，防止旧库覆盖新库'],['skip','先跳过','个股页不显示财务序列和历史估值分位'],['gen','用 Wind 取数表重新生成','二期提供']].map(([k,a,b])=>`<div class="opt ${WZ.dbsrc===k?'on':''}" ${k==='gen'?'style="opacity:.5;cursor:not-allowed;padding:8px"':`data-wz="dbsrc" data-v="${k}" role="button" tabindex="0" style="padding:8px"`}><input type="radio" ${WZ.dbsrc===k?'checked':''} tabindex="-1" aria-hidden="true" ${k==='gen'?'disabled':''}><div><b>${a}</b>${k==='gen'?' <span class="pill">二期</span>':''}<br><small>${esc(b)}</small></div></div>`).join('')}</div><div></div></div>
-  <div class="wrow"><div><b>Obsidian 库</b><br><small>可添加多个，只读</small></div><div style="display:flex;flex-direction:column;gap:6px">${WZ.libs.map((l,i)=>`<div class="fbar"><div class="path" style="font-size:12px;background:var(--panel);padding:6px 8px;border-radius:4px;border:1px solid var(--line);flex:1">${esc(l[0])} · ${esc(l[1])}</div><small class="q">${stDot('ok')}已找到</small><button class="ghost" data-act="wzRmLib" data-i="${i}" aria-label="移除">移除</button></div>`).join('')||`<small class="q">${stDot('warn')}还没有添加库：研究知识库将不可用</small>`}</div><div class="fbar">${WZ.libs.length<LIBDEF.length?`<button data-act="wzAddLib" data-n="${esc(LIBDEF[WZ.libs.length][0])}" data-p="${esc(LIBDEF[WZ.libs.length][1])}">添加库…</button>`:''}</div></div>`}
- if(s===3){const P=WZ.paths;const db=WZ.dbsrc&&WZ.dbsrc!=='skip';const ap=[['A股看板',P.board?'full':'view',P.board?'':'缺看板取数表：只能查看上次的快照，不能刷新'],['财务筛选',P.fin?'full':'view',P.fin?'':'缺财务工作台结果表：只能查看上次的快照'],['研究知识库',WZ.libs.length?'full':'off',WZ.libs.length?`${WZ.libs.length} 个库`:'没有接入 Obsidian 库'],['个股一页通',db?'full':'part',db?(WZ.dbsrc==='copy'?'财务数据库将从另一台电脑复制，复制完成后核对新旧':''):'缺财务数据库：不显示财务序列和历史估值分位']];
+  <div class="wrow"><div><b>Obsidian 库</b><br><small>可添加多个，只读</small></div><div style="display:flex;flex-direction:column;gap:6px">${WZ.libs.map((l,i)=>`<div class="fbar"><div class="path" style="font-size:12px;background:var(--panel);padding:6px 8px;border-radius:4px;border:1px solid var(--line);flex:1">${esc(l[0])} · ${esc(l[1])}</div><small class="q">${stDot('ok')}已找到</small><button class="ghost" data-act="wzRmLib" data-i="${i}" aria-label="移除">移除</button></div>`).join('')||`<small class="q">${stDot('warn')}还没有添加库：研究知识库将不可用</small>`}</div><div class="fbar">${(nx=>nx?`<button data-act="wzAddLib" data-n="${esc(nx[0])}" data-p="${esc(nx[1])}">添加库…</button>`:'')(LIBDEF.find(d=>!WZ.libs.some(l=>l[0]===d[0])))}</div></div>`}
+ if(s===3){const P=WZ.paths;const db=WZ.dbsrc&&WZ.dbsrc!=='skip';const ap=[['A股看板',P.board?'full':'view',P.board?'':'缺看板取数表：只能查看上次的快照，不能刷新'],['财务筛选',P.fin?'full':'view',P.fin?'':'缺财务工作台结果表：只能查看上次的快照'],['研究知识库',WZ.libs.length?'full':'off',WZ.libs.length?`${WZ.libs.length} 个库`:'没有接入 Obsidian 库'],['个股一页通',db?'full':'part',db?(WZ.dbsrc==='copy'?'财务数据库将从另一台电脑复制，复制完成后核对新旧':''):'缺财务数据库：不显示历史估值分位（财务序列读结果表，不受影响）']];
   body=`<h2>这台电脑上能用哪些应用</h2>${ap.map(([n,st,why])=>`<div class="wrow" style="grid-template-columns:10em 1fr"><b>${n}</b><div><span class="pill ${st==='full'?'t':st==='off'?'err':'warn'}">${{full:'完整运行',view:'只能查看',part:'部分可用',off:'不可用'}[st]}</span> <small>${why}</small></div></div>`).join('')}<small>公网行情无需配置，若公司网络有代理可在数据中心设置。</small>`}
  const can2=s!==2||(WZ.paths.board!==undefined&&WZ.paths.fin!==undefined&&WZ.dbsrc);
  document.getElementById('layer').innerHTML=`<div class="wz" role="dialog" aria-modal="true"><div class="in"><div class="fbar"><h1 style="margin-right:auto">首次启动向导</h1><button class="ghost" data-act="close">跳过向导</button></div><div class="steps">${steps.map((n,i)=>`<span class="${i+1===s?'on':i+1<s?'ok':''}">${i+1} ${n}</span>`).join('')}</div><div class="card">${body}</div><div class="fbar" style="justify-content:flex-end">${s===2&&!can2?'<small>看板取数表、结果表请选择位置或跳过，财务数据库请选一项</small>':''}${s>1?'<button data-wzgo="-1">上一步</button>':''}${s<3?`<button class="pri" data-wzgo="1" ${can2?'':'disabled'}>下一步</button>`:'<button class="pri" data-act="wzDone">完成，进入工作台</button>'}</div></div></div>`}
@@ -845,13 +854,13 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-go],[data
  case'close':closeLayer();break;
  case'closeGo':closeLayer();if(el.dataset.dtab)S.tab.data=el.dataset.dtab;go(el.dataset.h);break;
  case'search':searchModal();break;
- case'collapse':document.body.classList.toggle('collapsed');setTimeout(()=>CH.forEach(c=>c.inst.resize()),50);break;
- case'theme':{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark';route();break}
+ case'collapse':document.body.classList.toggle('collapsed');store.set('ui',{...store.get('ui',{}),side:document.body.classList.contains('collapsed')});setTimeout(()=>CH.forEach(c=>c.inst.resize()),50);break;
+ case'theme':{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark';store.set('ui',{...store.get('ui',{}),theme:r.dataset.theme});route();break}
  case'degrade':S.deg=!S.deg;if(!S.deg)DEG.forEach(k=>srcOf(k).miss=false);save();toast(S.deg?'已模拟：这台电脑没有看板取数表、财务工作台结果表和财务数据库':'已恢复为完整配置的电脑');route();break;
  case'oldDb':S.oldDb=!S.oldDb;save();toast(S.oldDb?'已模拟：启动时发现手上的财务数据库比工作区记录旧':'已取消旧库模拟');route();break;
  case'oldDbOk':S.oldDb=false;save();toast('已记录：继续只读使用本机这份库');route();break;
  case'wizard':wizard();break;
- case'wzAddLib':WZ.libs.push([el.dataset.n,el.dataset.p]);drawWz();break;
+ case'wzAddLib':if(!WZ.libs.some(l=>l[0]===el.dataset.n))WZ.libs.push([el.dataset.n,el.dataset.p]);drawWz();break;
  case'wzRmLib':WZ.libs.splice(+el.dataset.i,1);drawWz();break;
  case'wzDone':{wzApply();const P=WZ.paths,n=[P.board,P.fin,WZ.libs.length].filter(Boolean).length;closeLayer();toast(`向导完成：${n} 个应用可完整运行${n<3?'，其余只能查看或不可用':''}；个股一页通${WZ.dbsrc!=='skip'?'完整可用':'部分可用'}`);go('home');break}
  case'reset':try{Object.keys(localStorage).filter(k=>k.startsWith('ywb2_')).forEach(k=>localStorage.removeItem(k))}catch(_){}location.hash='home';location.reload();break;
@@ -869,8 +878,8 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-go],[data
  case'ctxMove':ctxMove(+el.dataset.d);break;
  case'ref':{const c=chartById(id);if(!c)break;c.ref=!c.ref;drawRef(c);el.style.fontWeight=c.ref?'700':'';el.style.color=c.ref?'var(--teal)':'';break}
  case'png':pngModal(id);break;
- case'chartsrc':{const b=BOARDSRC[id]||['-','-','-'];const r=DATASETS.find(x=>x[0]===b[0])||[];srcModal({'数据集':b[0],'来源分表':b[1],'口径':b[2],'来源连接':r[2]||'看板取数表','导入批次':r[6]||'-'});break}
- case'colsrc':{e.stopPropagation();const k=el.dataset.k;const ds=['dom','marg'].includes(k)?'财务筛选·筹码结构':'财务筛选·个股主表';srcModal({'列':el.dataset.l,'字段':k,'口径':COLSRC[k],'数据集':ds,'来源连接':'财务工作台结果表','导入批次':'12-09 21:15'});break}
+ case'chartsrc':{const b=BOARDSRC[id]||['-','-','-'];const r=DATASETS.find(x=>x[0]===b[0])||[];srcModal({'数据集':b[0],'来源分表':b[1],'口径':b[2],'来源连接':b[3]||r[2]||'看板取数表','导入批次':r[6]||'-'});break}
+ case'colsrc':{e.stopPropagation();const k=el.dataset.k;const ds=['dom','marg'].includes(k)?'财务筛选·筹码结构':S.scrCur?.t==='pbroe'&&k!=='ind'?'财务筛选·PB-ROE 名单':'财务筛选·个股主表';srcModal({'列':el.dataset.l,'字段':k,'口径':COLSRC[k],'数据集':ds,'来源连接':'财务工作台结果表','导入批次':'12-09 21:15'});break}
  case'srcinfo':{const r=DATASETS.find(x=>x[0]===el.dataset.ds)||[];srcModal({'数据集':el.dataset.ds,'数据对象':r[1]||'-','来源连接':r[2]||'-','导入批次':r[6]||'-','口径':'沿用原工具口径，参数见各页说明'});break}
  case'dl':doDownload();break;
  case'copyCsv':navigator.clipboard?.writeText(S.lastCsv.replace(/^\ufeff/,'')).then(()=>toast('已复制，可直接粘贴到 Excel'),()=>toast('复制被浏览器拒绝'));break;
@@ -917,12 +926,12 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-go],[data
  case'newPool':modal(`<h2>新建股票池</h2><label>名称<br><input type="text" id="poolName" value="我的观察池" style="width:100%"></label><label class="q"><input type="checkbox" id="poolDaily"> 纳入每日行情更新</label><small>新建后可在个股页「加入股票池」添加成分。</small><div class="act"><button data-act="close">取消</button><button class="pri" data-act="poolNewOk">创建</button></div>`);break;
  case'poolNewOk':POOLS.push({name:$('#poolName').value||'新股票池',owner:'工作台维护',ro:false,daily:$('#poolDaily').checked,vers:[{v:'v1',date:'2026-12-19',codes:[]}]});save();closeLayer();route();break;
  case'runTask':runTask(id);break;
- case'cancelTask':{clearInterval(TIV[id]);const t=TASKS.find(x=>x.id===id);t.st='ok';t.last+='（上次运行已取消，保留之前的结果）';save();refreshTasks();toast('已取消，未做部分写入');break}
+ case'cancelTask':{clearInterval(TIV[id]);const t=TASKS.find(x=>x.id===id);const wasQ=t.st==='queue';const pv=t.prev||{st:'ok',last:t.last};t.st=pv.st;t.last=String(pv.last).replace(/（最近一次运行已取消）$/,'')+(wasQ?'':'（最近一次运行已取消）');save();refreshTasks();toast(wasQ?'已取消排队':'已取消，未做部分写入，保留之前的结果');if(!wasQ)startQueued(id);break}
  case'logs':{const t=TASKS.find(x=>x.id===id);drawer(`<div class="fbar"><h2 style="margin-right:auto">${t.name} · 运行记录</h2><button data-act="close">关闭</button></div><small>${t.cad}</small>${(RUNS[id]||[]).map(r=>`<div class="card" style="padding:10px 12px"><div class="fbar"><b>${esc(r[0])}</b><span class="pill ${r[1]==='失败'?'err':'t'}">${esc(r[1])}</span></div><pre class="log">${esc(r[2])}</pre><small>产出：${esc(r[3])}</small></div>`).join('')}`);break}
  }});
 document.addEventListener('keydown',e=>{const typing=/INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();searchModal()}
- else if(e.key==='Escape'&&$('#layer').innerHTML){closeLayer()}
+ else if(e.key==='Escape'&&($('#layer').innerHTML||$('.pop'))){$('.pop')?.remove();if($('#layer').innerHTML)closeLayer()}
  else if(e.key==='Enter'&&e.target.id==='sbox')searchModal();
  else if(e.key==='Enter'&&e.target.dataset?.wz){e.target.click()}
  else if(!typing&&!$('#layer').innerHTML&&location.hash.startsWith('#stock')&&(e.key==='['||e.key===']'))ctxMove(e.key==='['?-1:1)});
