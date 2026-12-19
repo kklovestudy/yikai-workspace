@@ -1,0 +1,11 @@
+# 工作台全局配置（不含密钥；密钥放 .env）
+timezone: Asia/Shanghai
+
+paths:
+  data_dir: data          # 可被 .env 中 DATA_DIR 覆盖
+  output_dir: output      # 可被 .env 中 OUTPUT_DIR 覆盖
+
+data_sources:
+  ifind:
+    enabled: true
+    base_url: https://quantapi.51ifind.com/api/v1

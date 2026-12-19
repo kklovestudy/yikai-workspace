@@ -1,0 +1,48 @@
+# ===== 密钥与本地配置（绝不提交）=====
+.env
+.env.*
+!.env.example
+config/*.local.*
+config/token_config.json
+
+# ===== 数据与产出（体量大或含授权数据，只留目录占位）=====
+data/**
+!data/README.md
+!data/*/
+!data/*/.gitkeep
+output/**
+!output/.gitkeep
+
+# 研报原文、大文件
+*.pdf
+*.parquet
+*.feather
+*.h5
+*.hdf5
+*.db
+*.sqlite
+*.xlsx
+*.xls
+!notes/templates/*.xlsx
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+build/
+dist/
+
+# ===== 编辑器与系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
