@@ -173,6 +173,9 @@ def test_wizard_flow(client, tmp_path):
     assert levels["screen"] == "unavailable"  # 还没有 current.json
     (snap / "current.json").write_text('{"version": "20261219_184201"}', encoding="utf-8")
     levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
+    assert levels["screen"] == "unavailable"  # 指向的版本目录不存在
+    (snap / "20261219_184201").mkdir()
+    levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
     assert levels["screen"] == "view"
 
     # Obsidian 库：选文件夹时一并登记路径

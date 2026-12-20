@@ -1,0 +1,107 @@
+"""M0 内置任务。看板生成、财务结果读取等管道在 M1/M2 加进 REGISTRY。
+
+- board.contract_check：看板取数表契约校验（占用检测 → 整份读取 → 17 张表的表头与关键列核对），
+  不写数据集，结果在任务中心看；M1 的看板生成会把它作为前置检查；
+- demo.sample：演示任务，分步写一个小数据集 demo.sample，可模拟警告级，用来走通
+  进度、日志、取消、等待确认和回滚。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+
+from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
+
+
+def board_contract_check(ctx: TaskContext) -> None:
+    from workbench.contracts.board_xlsx import PAGES, check_workbook, load_rows
+    from workbench.sources.excel import check_excel_busy
+
+    path = ctx.source_path("board_xlsx")
+    if not path or not path.is_file():
+        raise TaskBlocked("本机没有登记看板取数表，或文件不存在")
+    ctx.progress(5, "检查文件是否被 Excel 占用")
+    busy = check_excel_busy(path)
+    if busy.busy:
+        raise TaskBlocked(busy.detail)
+    if busy.detail:
+        ctx.log(busy.detail, "warn")
+    ctx.check_cancel()
+    ctx.progress(15, f"读取 {path.name}（openpyxl 只读，取缓存值）")
+    sheets = load_rows(path)
+    ctx.check_cancel()
+    ctx.progress(70, "核对 17 张分表的表头与关键列")
+    rep = check_workbook(sheets)
+    for s in rep.sheets:
+        rows = "，".join(f"{k} {v} 行" for k, v in s.rows.items())
+        ctx.log(f"[{PAGES[s.page]}] {s.sheet}：{rows}；最新 {s.last_date or '—'}")
+    for i in rep.issues:
+        if i.level == "info":
+            ctx.log(str(i))
+    if rep.blocking:
+        raise TaskBlocked(
+            f"看板取数表有 {len(rep.blocking)} 处不符合契约，M1 生成看板时会阻断",
+            [str(i) for i in rep.blocking],
+        )
+    latest = max((s.last_date for s in rep.sheets if s.last_date), default="—")
+    ctx.set_summary(f"17 张分表结构符合契约 · 最新数据日期 {latest}")
+    ctx.progress(100, "契约校验通过")
+
+
+def demo_sample(ctx: TaskContext) -> None:
+    import pandas as pd
+
+    delay = min(3.0, max(0.0, float(ctx.params.get("delay", 0.6))))
+    warn = bool(ctx.params.get("warn", False))
+    steps = ["探测数据源", "刷新检测", "读取", "校验", "写暂存版本"]
+    for i, step in enumerate(steps[:-1]):
+        ctx.progress(i * 100 / len(steps), step)
+        ctx.log(f"步骤 {i + 1}/{len(steps)}：{step}")
+        ctx.sleep(delay)
+    ctx.progress(80, steps[-1])
+    rng = random.Random()
+    start = dt.date.today() - dt.timedelta(days=29)
+    df = pd.DataFrame(
+        {
+            "date": [start + dt.timedelta(days=k) for k in range(30)],
+            "value": [round(100 + rng.gauss(0, 3), 2) for _ in range(30)],
+        }
+    )
+    if warn:
+        df.loc[3, "value"] = 0.0
+    sv = ctx.stage("demo.sample")
+    df.to_parquet(sv.path / "data.parquet", index=False)
+    ctx.finish(
+        sv,
+        rows=len(df),
+        data_date=df["date"].max().isoformat(),
+        summary="演示数据集（30 行随机数）",
+        warnings=["第 4 行 value 为 0（模拟个别证券异常 0 值）"] if warn else [],
+    )
+    ctx.sleep(delay)
+    ctx.set_summary(f"写入 demo.sample {sv.version}，{len(df)} 行")
+    ctx.progress(100, "完成")
+
+
+REGISTRY: dict[str, TaskDef] = {
+    t.type: t
+    for t in (
+        TaskDef(
+            type="board.contract_check",
+            label="看板取数表契约校验",
+            group="board",
+            run=board_contract_check,
+            description="检查 database01.xlsx 是否被 Excel 占用，核对 17 张分表的表头位置和关键列，有错误值就列出位置",
+            requires=("board_xlsx",),
+        ),
+        TaskDef(
+            type="demo.sample",
+            label="演示任务（M0 自检）",
+            group="demo",
+            run=demo_sample,
+            description="分 5 步写一个 30 行的演示数据集，用来试进度、日志、取消、警告级确认和回滚",
+            params={"warn": "模拟警告级（产出暂存，等待确认）", "delay": "每步等待秒数"},
+        ),
+    )
+}
