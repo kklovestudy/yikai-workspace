@@ -12,6 +12,8 @@ interface Props {
   height: number;
   /** 缩放结束后回调视窗起点（日期字符串），n1 归一化重定基用 */
   onZoomStart?: (chart: echarts.ECharts, start: string | null) => void;
+  /** 点图上的点或柱子（财务筛选：叙事分档筛选、散点进个股页） */
+  onClick?: (params: any) => void;
 }
 
 function toDate(v: any): string | null {
@@ -22,11 +24,13 @@ function toDate(v: any): string | null {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export const Chart = forwardRef<ChartHandle, Props>(function Chart({ option, height, onZoomStart }, ref) {
+export const Chart = forwardRef<ChartHandle, Props>(function Chart({ option, height, onZoomStart, onClick }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const zoomCb = useRef(onZoomStart);
   zoomCb.current = onZoomStart;
+  const clickCb = useRef(onClick);
+  clickCb.current = onClick;
   const [visible, setVisible] = useState(false);
 
   useImperativeHandle(ref, () => ({
@@ -63,6 +67,7 @@ export const Chart = forwardRef<ChartHandle, Props>(function Chart({ option, hei
     const c = echarts.init(el.current, null, { renderer: "canvas" });
     chart.current = c;
     let t: number | undefined;
+    c.on("click", (p: any) => clickCb.current?.(p));
     c.on("datazoom", (e: any) => {
       const b = (e.batch && e.batch[0]) || e;
       window.clearTimeout(t);

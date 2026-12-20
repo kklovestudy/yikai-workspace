@@ -31,7 +31,7 @@ const LEVEL_TEXT: Record<AppLevel, [string, string, string]> = {
 };
 
 /** 应用开发进度：还没做的应用只检测数据源，页面是占位。 */
-export const APP_MILESTONE: Record<string, string | null> = { board: null, screen: "M2", kb: "M3" };
+export const APP_MILESTONE: Record<string, string | null> = { board: null, screen: null, kb: "M3" };
 
 export function LevelPill({ level }: { level: AppLevel }) {
   const [cls, text, tip] = LEVEL_TEXT[level];

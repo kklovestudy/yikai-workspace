@@ -1,0 +1,394 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// 个股一页通（M2 基础版，不含“研究”标签）：估值与筛选命中、PB 历史分位、财务序列、兑现率、PB-ROE 记录、筹码结构。
+// 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情取数、股票池、评级目标价在后续版本接入。
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ApiError } from "../api/client";
+import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload, type WindowStat } from "../api/fin";
+import { Chart } from "../board/Chart";
+import { fmt, type Fmt } from "../lib/fin";
+import { useListCtx } from "../store/listctx";
+
+function css(name: string) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+}
+
+const TABS = [
+  ["overview", "概览"],
+  ["fin", "财务"],
+  ["chip", "筹码结构"],
+  ["res", "研究"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+export function Stock() {
+  const { code = "" } = useParams();
+  const nav = useNavigate();
+  const ctx = useListCtx((s) => s.ctx);
+  const q = useStock(code);
+  const [tab, setTab] = useState<Tab>("overview");
+  const inCtx = ctx && ctx.codes.includes(code) ? ctx : null;
+  const idx = inCtx ? inCtx.codes.indexOf(code) : -1;
+  const move = (d: number) => {
+    if (!inCtx) return;
+    const n = inCtx.codes[idx + d];
+    if (n) nav(`/stock/${encodeURIComponent(n)}`);
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+      if (e.key === "[") move(-1);
+      if (e.key === "]") move(1);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [code]);
+
+  if (q.error) {
+    const msg = q.error instanceof ApiError && q.error.status === 404 ? q.error.message : (q.error as Error).message;
+    return <div className="fin card"><h2>{code}</h2><div className="banner warn">{msg}</div></div>;
+  }
+  const d = q.data;
+  return (
+    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {inCtx && (
+        <div className="navbar">
+          <Link to={inCtx.path}>← 返回 {inCtx.label}</Link>
+          <span className="sp" />
+          <button disabled={idx <= 0} title="快捷键 [" onClick={() => move(-1)}>上一只</button>
+          <small>{idx + 1} / {inCtx.codes.length}</small>
+          <button disabled={idx >= inCtx.codes.length - 1} title="快捷键 ]" onClick={() => move(1)}>下一只</button>
+          <small className="muted">快捷键 [ ]</small>
+        </div>
+      )}
+      {!d ? <div className="card muted">读取中…</div> : (
+        <>
+          <Head d={d} />
+          <div className="tabs">
+            {TABS.map(([k, l]) => (
+              <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>{l}{k === "res" ? <small> M3</small> : null}</button>
+            ))}
+          </div>
+          {tab === "overview" && <Overview d={d} />}
+          {tab === "fin" && <Fin d={d} />}
+          {tab === "chip" && <Chip d={d} />}
+          {tab === "res" && (
+            <div className="card"><h3>研究</h3><p className="muted" style={{ margin: 0 }}>公司一页纸、边际变化时间线、相关纪要与研报在 M3 接入 Obsidian 编目后显示。</p></div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Kpi({ v, label }: { v: string; label: string }) {
+  return <div className="kpi"><b>{v}</b><span>{label}</span></div>;
+}
+
+function Head({ d }: { d: StockPayload }) {
+  const s = d.security, m = d.main;
+  const date = d.meta.数据日期?.行情快照日;
+  const pair = s.market === "A" ? s.hk_code : s.a_code;
+  return (
+    <div className="card qhead">
+      <div className="kpis">
+        <div>
+          <h1>{s.name || s.code}<small>{s.code}</small></h1>
+          <div className="meta" style={{ marginTop: 4 }}>
+            {s.sw_l1 && <span>{s.sw_l1}</span>}
+            <span>{s.market === "HK" ? "港股 · HKD" : "A股 · CNY"}</span>
+            {pair && <span>A+H 关联：<Link to={`/stock/${encodeURIComponent(pair)}`}>{pair}</Link></span>}
+          </div>
+        </div>
+        {m ? (
+          <>
+            <Kpi v={fmt(m.market_cap, "yi")} label={`总市值(亿) · 快照 ${date ?? "-"}`} />
+            <Kpi v={fmt(m.PB, "x")} label="PB（总市值 ÷ 最新归母净资产）" />
+            <Kpi v={fmt(m.动态PE, "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} />
+            <Kpi v={fmt(m.预测股息率, "pct")} label="预测股息率" />
+            <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3_mid"], "x")}`} />
+          </>
+        ) : (
+          <small className="muted">{s.market === "HK" ? "港股不在财务工作台结果表里，只显示筹码结构。" : "财务工作台结果表里没有这只股票。"}</small>
+        )}
+      </div>
+      {d.hits.length > 0 && (
+        <div className="fbar" style={{ fontSize: 13 }}>
+          <small>筛选命中</small>
+          {d.hits.map((h, i) => (
+            <Link key={i} to={`/screen?tab=${h.view}`}><span className="pill t">{h.label} · {h.detail}</span></Link>
+          ))}
+        </div>
+      )}
+      <small className="muted">行情与当日 PE 的公网取数、股票池、评级与目标价在后续版本接入；现在的估值来自 wb 最近一次行情快照（{date ?? "-"}）。</small>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 概览
+function PctBlock({ w, title }: { w: WindowStat; title: string }) {
+  return (
+    <div>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <b>{title}</b>
+        <small>{w.freq === "M" ? "月度" : "季度"} · {w.points} 个点 · {w.start} 起</small>
+      </div>
+      {w.percentile != null ? (
+        <>
+          <div className="pctbar"><i style={{ left: `${Math.min(99, w.percentile * 100)}%` }} /></div>
+          <small>当前 PB {fmt(w.current, "x")} · 分位 <b>{(w.percentile * 100).toFixed(0)}%</b> · 区间 {fmt(w.min, "x")} ~ {fmt(w.max, "x")} · 中位数 {fmt(w.median, "x")}</small>
+        </>
+      ) : <small className="muted">{w.note}</small>}
+    </div>
+  );
+}
+
+function Valuation({ code }: { code: string }) {
+  const v = useValuation(code);
+  const [win, setWin] = useState<"5y" | "all">("5y");
+  const option = useMemo(() => {
+    if (!v.data || !v.data.ok) return null;
+    const soft = css("--soft"), line = css("--line");
+    return {
+      grid: { left: 44, right: 16, top: 16, bottom: 28 },
+      tooltip: { trigger: "axis" },
+      xAxis: { type: "category", data: v.data.series.map((p) => p[0]), axisLabel: { color: soft } },
+      yAxis: { type: "value", scale: true, axisLabel: { color: soft }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
+      series: [{ type: "line", name: "PB", data: v.data.series.map((p) => +p[1].toFixed(3)), showSymbol: false, lineStyle: { color: css("--c1"), width: 1.6 } }],
+    };
+  }, [v.data]);
+  if (v.isLoading) return <div className="card"><h3>历史估值分位</h3><small className="muted">读取财务数据库…</small></div>;
+  const data = v.data;
+  return (
+    <div className="card">
+      <div className="ch">
+        <h3>历史估值分位（PB）</h3>
+        {data?.ok && (
+          <div className="seg">
+            <button className={win === "5y" ? "on" : ""} onClick={() => setWin("5y")}>近 5 年</button>
+            <button className={win === "all" ? "on" : ""} onClick={() => setWin("all")}>全部历史</button>
+          </div>
+        )}
+      </div>
+      {!data || !data.ok ? (
+        <div className="banner info"><span>{data && !data.ok ? data.reason : "财务数据库暂不可用"}</span></div>
+      ) : (
+        <>
+          <PctBlock w={data.windows[win]} title={win === "5y" ? "近 5 年" : "全部历史"} />
+          {option && <Chart option={option} height={220} />}
+          <small className="muted">来源：财务数据库（只读）· {data.source}；当前值为 wb 最近一次行情快照的 PB（{data.current_date ?? "-"}）。PE 分位不做（库里没有历史 PE 快照）。</small>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Overview({ d }: { d: StockPayload }) {
+  const m = d.main, qt = d.quarterly;
+  const [y1, y2, y3] = d.meta["E1~E3年份"] ?? [];
+  const kv = (label: string, v: unknown, f: Fmt) => <><dt>{label}</dt><dd>{fmt(v as any, f)}</dd></>;
+  return (
+    <div className="grid g2">
+      {d.security.market === "A" || d.security.a_code ? <Valuation code={d.security.a_code || d.security.code} /> : (
+        <div className="card"><h3>历史估值分位</h3><div className="banner info"><span>财务数据库里没有港股，只显示 A 股的估值分位。</span></div></div>
+      )}
+      {m && (
+        <div className="card">
+          <h3>估值 · 叙事 · 兑现</h3>
+          <dl className="kv2">
+            {kv(`E0 ${d.meta.基准年}A`, m.E0, "yi")}
+            <dt>E1–E3（{y1}–{y3}E）</dt>
+            <dd>{[m.E1, m.E2, m.E3].map((x) => fmt(x, "yi")).join(" / ")} 亿</dd>
+            {kv("分歧度", m.分歧度, "pct")}
+            {kv("隐含L 10%（亿）", m.L_mid, "yi")}
+            <dt>L/E3（8/10/12%）</dt>
+            <dd>{[m["L/E3_low"], m["L/E3_mid"], m["L/E3_high"]].map((x) => fmt(x, "x")).join(" / ")}</dd>
+            {kv("过渡期年化增速", m.过渡期年化增速, "pct")}
+            {kv("兑现率中位数 / 最差", null, "text")}
+            <dd style={{ gridColumn: 2, marginTop: -22 }}>{fmt(m.兑现率_中位数, "pct")} / {fmt(m.兑现率_最差, "pct")}（{fmt(m.兑现率_样本年数, "int")} 年）</dd>
+            {kv("业绩波动率", m.业绩波动率, "x")}
+            {kv("净现金/总市值", m["净现金/总市值"], "pct")}
+            {kv("股息率TTM", m.股息率TTM, "pct")}
+            {kv("低估命中数", m.低估命中数, "int")}
+          </dl>
+          <small className="muted">口径与 wb《工作台.xlsx》个股档案一致；E 为一致预期（亿元）。{y2 ? "" : ""}</small>
+        </div>
+      )}
+      {qt && (
+        <div className="card">
+          <div className="ch"><h3>季报跟踪</h3><small>报告期 {fmt(qt.period, "date")}</small></div>
+          <dl className="kv2">
+            {kv("单季营收同比", qt.单季营收同比, "spct")}
+            {kv("单季归母同比", qt.单季归母同比, "spct")}
+            {kv("YTD 归母（亿）", qt.YTD归母净利, "yi")}
+            {kv("当年一致预期（亿）", qt.当年一致预期, "yi")}
+            {kv("完成度 / 去年同期", null, "text")}
+            <dd style={{ gridColumn: 2, marginTop: -22 }}>{fmt(qt.完成度, "pct")} / {fmt(qt.去年同期完成度, "pct")}</dd>
+            {kv("外推/一致预期", qt["外推/一致预期"], "pct")}
+            {kv("剩余期隐含同比", qt.剩余期隐含同比, "spct")}
+          </dl>
+        </div>
+      )}
+      <PbRoeCard d={d} />
+    </div>
+  );
+}
+
+function PbRoeCard({ d }: { d: StockPayload }) {
+  const rows = rowsOf(d.pbroe);
+  if (!rows.length) return null;
+  return (
+    <div className="card">
+      <div className="ch"><h3>PB-ROE 选股记录</h3><small>{rows.length} 条</small></div>
+      <div className="tw" style={{ maxHeight: 280 }}>
+        <table className="ft">
+          <thead><tr><th className="nos">调仓日</th><th className="l nos">类型</th><th className="l nos">组别</th><th className="l nos">相对上期</th><th className="nos">PB分位</th><th className="nos">ROE_TTM</th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}><td>{fmt(r.调仓日, "date")}</td><td className="l">{String(r.类型)}</td><td className="l">{String(r.组别)}</td><td className="l">{String(r.变动 ?? "")}</td><td>{fmt(r.PB分位, "pct")}</td><td>{fmt(r.ROE_TTM, "pct")}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 财务
+function PivotTable({ p }: { p: Pivot }) {
+  const label = (s: string) => (p.periods.length && s.endsWith("12-31") && p.periods.every((x) => x.endsWith("12-31")) ? s.slice(0, 4) : `${s.slice(0, 4)}Q${Math.round(Number(s.slice(5, 7)) / 3)}`);
+  return (
+    <div className="tw" style={{ maxHeight: "none" }}>
+      <table className="ft">
+        <thead><tr><th className="l nos">项目</th>{p.periods.map((x) => <th key={x} className="nos">{label(x)}</th>)}</tr></thead>
+        <tbody>
+          {p.items.map((it) => (
+            <tr key={it.item}><td>{it.item}</td>{it.values.map((v, i) => <td key={i}>{fmt(v, it.pct ? "pct" : "yi")}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Fin({ d }: { d: StockPayload }) {
+  const [fq, setFq] = useState<"年" | "季">("年");
+  const p = fq === "年" ? d.annual : d.quarters;
+  const option = useMemo(() => {
+    const soft = css("--soft"), line = css("--line");
+    const pick = (n: string) => p.items.find((x) => x.item === n)?.values ?? [];
+    const lab = p.periods.map((s) => (fq === "年" ? s.slice(0, 4) : `${s.slice(2, 4)}Q${Math.round(Number(s.slice(5, 7)) / 3)}`));
+    const a = fq === "年" ? ["营业总收入", "归母净利润"] : ["单季营收", "单季归母净利"];
+    return {
+      grid: { left: 50, right: 50, top: 30, bottom: 28 },
+      legend: { top: 0, textStyle: { color: soft } },
+      tooltip: { trigger: "axis" },
+      xAxis: { type: "category", data: lab, axisLabel: { color: soft } },
+      yAxis: [
+        { type: "value", name: "亿元", axisLabel: { color: soft }, splitLine: { lineStyle: { color: line, type: "dashed" } }, nameTextStyle: { color: soft } },
+        { type: "value", name: "%", axisLabel: { color: soft }, splitLine: { show: false }, nameTextStyle: { color: soft } },
+      ],
+      series: [
+        { type: "bar", name: a[0], data: pick(a[0]), itemStyle: { color: css("--c1") } },
+        { type: "bar", name: a[1], data: pick(a[1]), itemStyle: { color: css("--c2") } },
+        ...(fq === "年" ? [{ type: "line", name: "ROE %", yAxisIndex: 1, data: pick("ROE(期末)").map((v) => (v == null ? null : +(v * 100).toFixed(2))), lineStyle: { color: css("--ink") } }] : []),
+      ],
+    };
+  }, [p, fq]);
+  const real = rowsOf(d.realisation);
+  if (!d.main && !p.items.length) return <div className="card"><div className="banner info">财务工作台结果表不覆盖这只股票（港股财务序列在二期接入财务数据库后显示）。</div></div>;
+  return (
+    <>
+      <div className="card">
+        <div className="ch">
+          <h3>财务序列</h3>
+          <div className="seg">
+            {(["年", "季"] as const).map((f) => <button key={f} className={f === fq ? "on" : ""} onClick={() => setFq(f)}>{f === "年" ? "年度" : "最近 12 个单季"}</button>)}
+          </div>
+          <small>单位：亿元，比率为 % · 来源：财务工作台结果表·财务序列（{d.meta.generated_at?.slice(0, 10)}）</small>
+        </div>
+        {p.items.length ? <><Chart option={option} height={260} /><PivotTable p={p} /></> : <small className="muted">没有数据</small>}
+      </div>
+      {real.length > 0 && (
+        <div className="card">
+          <h3>兑现率明细</h3>
+          <div className="tw" style={{ maxHeight: "none" }}>
+            <table className="ft">
+              <thead><tr><th className="nos">年度</th><th className="nos">预期截止日</th><th className="nos">Q1末一致预期</th><th className="nos">全年实际</th><th className="nos">兑现率</th><th className="l nos">预期来源</th></tr></thead>
+              <tbody>
+                {real.map((r: Row) => (
+                  <tr key={String(r.y)}><td>{String(r.y)}</td><td>{fmt(r.asof_date, "date")}</td><td>{fmt(r.e_q1, "yi")}</td><td>{fmt(r.act, "yi")}</td><td>{fmt(r.ratio, "pct")}</td><td className="l"><small>{String(r.source)}</small></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <small className="muted">兑现率 = 全年实际归母净利 ÷ 当年 3 月末一致预期。</small>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- 筹码
+const CATS = ["保险", "公募", "ETF", "外资", "南向"];
+
+function Chip({ d }: { d: StockPayload }) {
+  const c = d.chip;
+  const ser = useMemo(() => rowsOf(c?.series), [c]);
+  const option = useMemo(() => {
+    if (!ser.length) return null;
+    const soft = css("--soft"), line = css("--line");
+    const periods = [...new Set(ser.map((r) => String(r.period)))].sort().slice(-12);
+    const colors = ["--c1", "--c2", "--c3", "--c4", "--c5"].map(css);
+    return {
+      grid: { left: 50, right: 16, top: 30, bottom: 28 },
+      legend: { top: 0, textStyle: { color: soft } },
+      tooltip: { trigger: "axis", valueFormatter: (v: number) => (v == null ? "-" : `${(v * 100).toFixed(2)}%`) },
+      xAxis: { type: "category", data: periods, axisLabel: { color: soft } },
+      yAxis: { type: "value", axisLabel: { color: soft, formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
+      series: CATS.map((k, i) => ({
+        type: "line", name: k, showSymbol: false, lineStyle: { color: colors[i] }, itemStyle: { color: colors[i] },
+        data: periods.map((p) => ser.find((r) => r.类别 === k && String(r.period) === p)?.占比 ?? null),
+      })).filter((s) => s.data.some((v) => v != null)),
+    };
+  }, [ser]);
+  if (!c) return <div className="card"><div className="banner info">不在筹码样本（样本为 A 股总市值 ≥ 200 亿、港股通 ≥ 200 亿港元）。</div></div>;
+  const m = c.main;
+  const holders = rowsOf(c.holders);
+  return (
+    <>
+      {d.security.market === "HK" && d.security.a_code && <div className="banner info">A+H 公司筹码按 A 股代码 {d.security.a_code} 汇总，H 股代码同样可以找到。</div>}
+      <div className="g4">
+        <div className="card kpi"><span>主导资金</span><b>{String(m.主导资金 ?? "-")}</b><span>占总股本 {fmt(m.主导占比, "pct")}{m.第二大 ? ` · 第二大 ${m.第二大}` : ""}</span></div>
+        <div className="card kpi"><span>边际资金</span><b>{String(m.边际资金 ?? "-")} {String(m.边际方向 ?? "")}</b><span>最近一季变动 {fmt(m.边际变动, "pp")}</span></div>
+        <div className="card kpi"><span>A股报告期</span><b>{fmt(m.A股报告期, "date")}</b><span>南向季末 {fmt(m.南向季末, "date")}</span></div>
+        <div className="card kpi"><span>其他明显变动</span><b style={{ fontSize: 15 }}>{String(m.其他明显变动 || "无")}</b><span>达到阈值的变动（pct）</span></div>
+      </div>
+      {option && (
+        <div className="card">
+          <div className="ch"><h3>各类资金占比走势</h3><small>占总股本，季末</small></div>
+          <Chart option={option} height={300} />
+        </div>
+      )}
+      {holders.length > 0 && (
+        <div className="card">
+          <div className="ch"><h3>前十大流通股东</h3><small>报告期 {fmt(holders[0].报告期, "date")}</small></div>
+          <div className="tw" style={{ maxHeight: "none" }}>
+            <table className="ft">
+              <thead><tr><th className="nos">名次</th><th className="l nos">股东</th><th className="l nos">资金性质</th><th className="nos">占总股本</th><th className="nos">持股(万股)</th><th className="nos">持股市值(亿)</th><th className="l nos">增减持</th></tr></thead>
+              <tbody>
+                {holders.map((r) => (
+                  <tr key={String(r.名次)}><td>{String(r.名次)}</td><td className="l">{String(r.股东)}</td><td className="l">{String(r.资金性质 ?? "")}</td><td>{fmt(r.占总股本, "pct")}</td><td>{fmt(r["持股(万股)"], "yi")}</td><td>{fmt(r["持股市值(亿元)"], "x1")}</td><td className="l">{String(r.增减持 ?? "")}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
