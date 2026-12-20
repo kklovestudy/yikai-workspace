@@ -1,7 +1,9 @@
-"""M0 内置任务。看板生成、财务结果读取等管道在 M1/M2 加进 REGISTRY。
+"""内置任务。财务结果读取等管道在 M2 加进 REGISTRY。
 
+- board.build：生成A股看板（M1），占用检测 → 整份读取 → 契约校验 → engine.py 计算 →
+  写 board.overview / rotation / style / topic 四个分页数据集，见 modules/board/pipeline.py；
 - board.contract_check：看板取数表契约校验（占用检测 → 整份读取 → 17 张表的表头与关键列核对），
-  不写数据集，结果在任务中心看；M1 的看板生成会把它作为前置检查；
+  不写数据集，结果在任务中心看；生成看板时同样的检查是前置步骤；
 - demo.sample：演示任务，分步写一个小数据集 demo.sample，可模拟警告级，用来走通
   进度、日志、取消、等待确认和回滚。
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import random
 
+from workbench.modules.board.pipeline import board_build
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -89,6 +92,15 @@ def demo_sample(ctx: TaskContext) -> None:
 REGISTRY: dict[str, TaskDef] = {
     t.type: t
     for t in (
+        TaskDef(
+            type="board.build",
+            label="生成A股看板",
+            group="board",
+            run=board_build,
+            description="读 database01.xlsx，过契约校验后按 engine.py 原口径计算，"
+            "写入总览与大势、行业轮动、风格与大类、行业专题 4 个分页",
+            requires=("board_xlsx",),
+        ),
         TaskDef(
             type="board.contract_check",
             label="看板取数表契约校验",
