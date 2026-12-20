@@ -165,8 +165,16 @@ class AppState:
             raw = self.env.sources.get(name)
         return Path(raw) if raw else None
 
+    def source_names(self) -> list[str]:
+        """工作区里声明的全部数据源逻辑名（知识库任务用它找 obsidian:* 库）。"""
+        with self._lock:
+            return list(self.workspace.config.sources) if self.workspace else []
+
     def source_usable(self, name: str) -> bool:
-        """路径登记了且在（被 Excel 占用也算可用，任务里再提示关闭 Excel）。"""
+        """路径登记了且在（被 Excel 占用也算可用，任务里再提示关闭 Excel）。
+        obsidian:* 表示至少一个 Obsidian 库可用。"""
+        if name == "obsidian:*":
+            return any(self.source_usable(n) for n in self.source_names() if n.startswith("obsidian:"))
         with self._lock:
             decl = self.workspace.config.sources.get(name) if self.workspace else None
             raw = self.env.sources.get(name)

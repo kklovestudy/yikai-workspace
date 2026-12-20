@@ -4,7 +4,7 @@
 - GET /api/fin/{view}：low / real / narrative / quarterly / pbroe / chip，紧凑格式 columns + rows；
 - GET /api/stocks/{code}：个股一页通（主表、筛选命中、季报跟踪、兑现率、财务序列、PB-ROE、筹码）；
 - GET /api/stocks/{code}/valuation：PB 历史分位（只读 finance.duckdb，查完即关）；
-- GET /api/search?q=：股票（代码、简称、拼音首字母）、应用、数据集。
+- GET /api/search?q=：股票（代码、简称、拼音首字母）、应用、数据集、研究知识库里的公司。
 """
 
 from __future__ import annotations
@@ -19,6 +19,9 @@ from workbench.modules.fin import valuation
 from workbench.modules.fin.contract import DATASET_LABELS
 from workbench.modules.fin.master import search as search_master
 from workbench.modules.fin.views import VIEWS, FinData, NoData, stock_payload, view_payload
+from workbench.modules.kb.pipeline import DATASETS as KB_DATASETS
+from workbench.modules.kb.views import KbData
+from workbench.modules.kb.views import search as kb_search
 
 router = APIRouter(prefix="/api")
 
@@ -96,7 +99,7 @@ def stock_valuation(code: str, tasks: TasksDep, state: StateDep) -> dict:
 def global_search(q: str, tasks: TasksDep) -> dict:
     q = (q or "").strip()
     if not q:
-        return {"stocks": [], "apps": [], "datasets": []}
+        return {"stocks": [], "apps": [], "datasets": [], "research": []}
     data = _data(tasks)
     stocks = search_master(data.master(), q, 12)
     ql = q.lower()
@@ -105,7 +108,8 @@ def global_search(q: str, tasks: TasksDep) -> dict:
     st = data.store
     if st:
         for ds_id in st.dataset_ids():
-            label = DATASET_LABELS.get(ds_id, "")
+            label = DATASET_LABELS.get(ds_id) or KB_DATASETS.get(ds_id, "")
             if ql in ds_id.lower() or (label and q in label):
                 datasets.append({"id": ds_id, "label": label or ds_id})
-    return {"stocks": stocks, "apps": apps, "datasets": datasets[:8]}
+    research = kb_search(KbData(st), q, 8) if st else []
+    return {"stocks": stocks, "apps": apps, "datasets": datasets[:8], "research": research}

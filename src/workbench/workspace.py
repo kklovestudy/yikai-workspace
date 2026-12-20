@@ -54,12 +54,21 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
 }
 
 
+class KbConfig(BaseModel):
+    """研究知识库编目设置（技术设计 6.4）：排除清单追加在默认清单之后，支持 * 通配。"""
+
+    exclude: list[str] = Field(default_factory=list)
+    stale_days: int = Field(default=90, ge=1, le=3650)
+    pending_levels: list[str] = Field(default_factory=lambda: ["L1"])
+
+
 class WorkspaceConfig(BaseModel):
     schema_version: int = 1
     workspace_id: str
     name: str = "我的研究"
     created_at: str = ""
     sources: dict[str, SourceDecl] = Field(default_factory=lambda: dict(DEFAULT_SOURCES))
+    kb: KbConfig = Field(default_factory=KbConfig)
 
     @field_validator("sources")
     @classmethod

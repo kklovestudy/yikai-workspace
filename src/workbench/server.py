@@ -21,6 +21,7 @@ from workbench.api import config as config_api
 from workbench.api import datasets as datasets_api
 from workbench.api import events as events_api
 from workbench.api import fin as fin_api
+from workbench.api import kb as kb_api
 from workbench.api import os as os_api
 from workbench.api import system as system_api
 from workbench.api import tasks as tasks_api
@@ -53,6 +54,7 @@ def create_app(
     token: str | None = None,
     request_shutdown: Callable[[], None] | None = None,
     registry: dict[str, TaskDef] | None = None,
+    kb_watch: bool = True,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -61,7 +63,16 @@ def create_app(
             app.state.tasks.store()
         except Exception:
             logging.getLogger(__name__).exception("启动恢复失败")
+        # 研究知识库：启动后比对一次，之后每 10 分钟比对一次，有变化才扫描（技术设计 6.4）
+        watcher = None
+        if kb_watch:
+            from workbench.modules.kb.watch import KbWatcher
+
+            watcher = KbWatcher(state, app.state.tasks)
+            watcher.start()
         yield
+        if watcher:
+            watcher.stop()
         # uvicorn 退出时：取消还在跑的任务（等待确认的保留到下次启动），结束 SSE 连接
         app.state.tasks.shutdown(timeout=10)
         app.state.bus.close()
@@ -90,6 +101,7 @@ def create_app(
         logs_dir=lambda wid: runtime_dir(wid) / "logs",
         source_path=state.source_path,
         source_ok=state.source_usable,
+        source_names=state.source_names,
     )
 
     # 中间件后加的先执行：先查 Host / 令牌，再压缩
@@ -102,6 +114,7 @@ def create_app(
     app.include_router(datasets_api.router)
     app.include_router(board_api.router)
     app.include_router(fin_api.router)
+    app.include_router(kb_api.router)
     app.include_router(tasks_api.router)
     app.include_router(events_api.router)
 
