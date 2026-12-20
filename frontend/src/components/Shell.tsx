@@ -82,7 +82,7 @@ export function Shell({ children }: { children: ReactNode }) {
             切换{resolved === "dark" ? "浅色" : "深色"}
           </button>
           <button className="linkbtn" onClick={togglePal}>
-            色系：{PALETTE_LABEL[pal]} → {PALETTE_LABEL[pal === "red" ? "blue" : "red"]}
+            色系：{PALETTE_LABEL[pal]} → {PALETTE_LABEL[pal === "green" ? "blue" : "green"]}
           </button>
           <span>版本 {status?.version ?? "…"}</span>
         </div>

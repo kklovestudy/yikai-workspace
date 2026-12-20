@@ -3,9 +3,9 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 export type ThemePref = "system" | "light" | "dark";
-export type Palette = "red" | "blue";
+export type Palette = "green" | "blue";
 
-export const PALETTE_LABEL: Record<Palette, string> = { red: "长江红", blue: "机构蓝" };
+export const PALETTE_LABEL: Record<Palette, string> = { green: "学术墨绿", blue: "机构蓝" };
 
 interface UiState {
   theme: ThemePref;
@@ -32,16 +32,22 @@ export const useUi = create<UiState>()(
   persist(
     (set) => ({
       theme: "system",
-      pal: "red",
+      pal: "green",
       collapsed: false,
       wizardOpen: false,
       toggleTheme: (systemDark) => set((s) => ({ theme: nextTheme(s.theme, systemDark) })),
-      togglePal: () => set((s) => ({ pal: s.pal === "red" ? "blue" : "red" })),
+      togglePal: () => set((s) => ({ pal: s.pal === "green" ? "blue" : "green" })),
       toggleCollapsed: () => set((s) => ({ collapsed: !s.collapsed })),
       setWizardOpen: (open) => set({ wizardOpen: open }),
     }),
     {
       name: "ywb_ui",
+      version: 1,
+      // v0 的“长江红”已换成学术墨绿
+      migrate: (state) => {
+        const s = (state ?? {}) as Partial<UiState> & { pal?: string };
+        return { ...s, pal: s.pal === "blue" ? "blue" : "green" } as UiState;
+      },
       partialize: (s) => ({ theme: s.theme, pal: s.pal, collapsed: s.collapsed }),
     },
   ),

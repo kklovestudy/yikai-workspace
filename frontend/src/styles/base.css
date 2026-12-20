@@ -3,7 +3,9 @@
 html, body, #root { height: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
-  font: 14px/1.5 Arial, "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.6;
   font-variant-numeric: tabular-nums;
 }
 a { color: var(--link); cursor: pointer; text-decoration: none; }
@@ -11,7 +13,7 @@ a:hover { text-decoration: underline; }
 button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 0; padding: 6px 12px; min-height: 34px; }
 button:hover { border-color: var(--soft); }
-button.pri { background: var(--teal); border-color: var(--teal); color: var(--on-accent); }
+button.pri { background: var(--solid); border-color: var(--solid); color: var(--on-accent); }
 button.warn { background: var(--claret); border-color: var(--claret); color: var(--on-accent); }
 button.ghost { border-color: transparent; background: transparent; }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -25,7 +27,7 @@ h1 { font-size: 24px; font-weight: 700; color: var(--teal); }
 h2 { font-size: 17px; font-weight: 700; }
 h3 { font-size: 14px; font-weight: 600; }
 small, .muted { color: var(--soft); }
-code { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; background: var(--chip); padding: 0 4px; }
+code { font-family: var(--font-mono); font-size: 12.5px; background: var(--chip); padding: 0 4px; }
 
 .app { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100%; }
 .collapsed .app { grid-template-columns: 0 minmax(0, 1fr); }
@@ -120,3 +122,41 @@ kbd { font: 12px/1 inherit; border: 1px solid var(--line); padding: 2px 5px; mar
   .wrow { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* 数字、表格用无衬线等宽数字，财务数据对齐更清楚 */
+.num, table, kbd, .kv dd { font-family: var(--font-num); }
+
+/* ===== 学术墨绿：纸质期刊感（细线、留白、衬线大标题、胶囊标签） ===== */
+:root:not([data-pal="blue"]) h1 {
+  font-family: var(--font-display); font-weight: 500; font-size: 34px; letter-spacing: 0.04em;
+  color: var(--ink);
+}
+/* 页头上方一条贯通的墨绿细线 */
+:root:not([data-pal="blue"]) .ph { border-top: 2px solid var(--teal); padding-top: 14px; }
+:root:not([data-pal="blue"]) h3 { font-weight: 700; letter-spacing: 0.06em; }
+:root:not([data-pal="blue"]) .ch h3 { color: var(--teal); font-size: 13px; }
+:root:not([data-pal="blue"]) .brand {
+  font-family: var(--font-display); font-weight: 500; font-size: 19px; color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+:root:not([data-pal="blue"]) .top { border-bottom: 1px solid var(--line); background: var(--bg); }
+:root:not([data-pal="blue"]) .side { border-right-color: var(--line); }
+:root:not([data-pal="blue"]) .nav a.active {
+  background: transparent; color: var(--ink); box-shadow: inset 2px 0 0 var(--teal);
+}
+:root:not([data-pal="blue"]) .nav a { color: var(--soft); }
+:root:not([data-pal="blue"]) .nav a:hover { background: transparent; color: var(--ink); }
+:root:not([data-pal="blue"]) .card { background: var(--panel); border-color: var(--line); }
+:root:not([data-pal="blue"]) .banner { border-left: 0; border-top: 2px solid var(--teal); background: var(--quote); }
+:root:not([data-pal="blue"]) .banner.warn { border-top-color: var(--amber); background: var(--tint-amber); }
+:root:not([data-pal="blue"]) .banner.err { border-top-color: var(--claret); background: var(--tint-claret); }
+:root:not([data-pal="blue"]) .steps span,
+:root:not([data-pal="blue"]) .opt { border-radius: var(--pill); }
+:root:not([data-pal="blue"]) .steps span { border: 1px solid var(--ink); background: transparent; color: var(--ink); padding: 4px 14px; font-weight: 700; }
+:root:not([data-pal="blue"]) .steps span.on { background: var(--solid); border-color: var(--solid); color: var(--on-accent); }
+:root:not([data-pal="blue"]) .steps span:not(.on):not(.ok) { color: var(--soft); border-color: var(--line); font-weight: 400; }
+:root:not([data-pal="blue"]) .opt { border-radius: 0; }
+:root:not([data-pal="blue"]) .opt.on { border-color: var(--teal); box-shadow: inset 2px 0 0 var(--teal); }
+:root:not([data-pal="blue"]) .meta,
+:root:not([data-pal="blue"]) .ph .meta { font-family: var(--font-display); font-style: italic; font-size: 13px; }
+:root:not([data-pal="blue"]) .side .foot { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; }

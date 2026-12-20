@@ -11,7 +11,7 @@
         var t = ui.theme === "light" || ui.theme === "dark" ? ui.theme
           : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
         document.documentElement.dataset.theme = t;
-        document.documentElement.dataset.pal = ui.pal === "blue" ? "blue" : "red";
+        document.documentElement.dataset.pal = ui.pal === "blue" ? "blue" : "green";
       } catch (e) {}
     </script>
   </head>
