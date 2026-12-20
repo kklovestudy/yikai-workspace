@@ -42,6 +42,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      # Excel 占用检测（只读不共享句柄）、数据集目录改名与指针切换要在真 Windows 上跑
+      - name: Windows-specific tests
+        run: uv run pytest -q tests/test_excel_busy.py tests/test_datasets.py tests/test_tasks.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22

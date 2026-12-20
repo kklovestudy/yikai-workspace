@@ -160,3 +160,19 @@ kbd { font: 12px/1 inherit; border: 1px solid var(--line); padding: 2px 5px; mar
 :root:not([data-pal="blue"]) .meta,
 :root:not([data-pal="blue"]) .ph .meta { font-family: var(--font-display); font-style: italic; font-size: 13px; }
 :root:not([data-pal="blue"]) .side .foot { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; }
+
+/* ===== 任务中心与数据集表格 ===== */
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th { text-align: left; font-weight: 600; color: var(--soft); border-bottom: 1px solid var(--line); padding: 6px 8px; white-space: nowrap; }
+.tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+.tbl tr.open td { border-bottom-color: transparent; background: var(--row-hover); }
+.tbl tr.detail td { background: var(--row-hover); }
+.tbl td button { min-height: 28px; padding: 3px 10px; }
+.bar { height: 4px; background: var(--chip); margin: 4px 0 2px; }
+.bar > i { display: block; height: 100%; background: var(--teal); transition: width 0.2s; }
+.logbox { font-family: var(--font-mono); font-size: 12px; line-height: 1.55; background: var(--bg); border: 1px solid var(--line); padding: 8px 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.logbox .ts { color: var(--soft); }
+.logbox .lv-warn { color: var(--amber); }
+.logbox .lv-error { color: var(--claret); }
+.logbox .lv-debug { color: var(--soft); }
+.warnlist { margin: 0; padding-left: 18px; font-size: 13px; }
