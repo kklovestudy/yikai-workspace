@@ -44,7 +44,9 @@ def board_contract_check(ctx: TaskContext) -> None:
             f"看板取数表有 {len(rep.blocking)} 处不符合契约，M1 生成看板时会阻断",
             [str(i) for i in rep.blocking],
         )
-    latest = max((s.last_date for s in rep.sheets if s.last_date), default="—")
+    # “最新数据日期”以万得全A 收盘价为准（交易日）；EDB 宏观表会按日历日填到周末
+    anchor = next((s for s in rep.sheets if s.sheet == "万得全A"), None)
+    latest = (anchor.last_date if anchor else None) or "—"
     ctx.set_summary(f"17 张分表结构符合契约 · 最新数据日期 {latest}")
     ctx.progress(100, "契约校验通过")
 

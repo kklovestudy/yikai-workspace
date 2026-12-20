@@ -374,3 +374,33 @@ def test_builtin_demo(ws, bus, tmp_path):
 
     df = pd.read_parquet(m.store().current_path("demo.sample") / "data.parquet")
     assert len(df) == 30
+
+
+def test_restart_recovery_over_http_without_touching_datasets(tmp_path, monkeypatch, gates):
+    """本机验收发现：重启后直接 GET /api/tasks 要能看到等待确认的运行，不能等先访问 /api/datasets。"""
+    d = tmp_path / "dist"
+    d.mkdir()
+    (d / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(d))
+    reg = make_registry(gates)
+    app1 = create_app(port=PORT, token=TOKEN, registry=reg)
+    with TestClient(app1, base_url=BASE) as c1:
+        body = {"path": str(tmp_path / "ws"), "name": "t", "mode": "create"}
+        assert c1.post("/api/wizard/workspace", json=body, headers=H).status_code == 200
+        run = c1.post("/api/tasks/write/run", json={"params": {"warn": True}}, headers=H).json()
+        wait_status(app1.state.tasks, run["id"], "awaiting_confirm")
+
+    for get_first in ("/api/tasks", f"/api/tasks/runs/{run['id']}"):
+        app2 = create_app(port=PORT, token=TOKEN, registry=reg)
+        with TestClient(app2, base_url=BASE) as c2:
+            r = c2.get(get_first)
+            assert r.status_code == 200
+            runs = r.json()["runs"] if get_first == "/api/tasks" else [r.json()]
+            rec = next(x for x in runs if x["id"] == run["id"])
+            assert rec["status"] == "awaiting_confirm" and rec["trigger"] == "recovered"
+
+    app3 = create_app(port=PORT, token=TOKEN, registry=reg)
+    with TestClient(app3, base_url=BASE) as c3:
+        r = c3.post(f"/api/tasks/runs/{run['id']}/cancel", headers=H)
+        assert r.status_code == 200 and r.json()["status"] == "cancelled"
+        assert c3.get("/api/datasets").json()[0]["staged"] == []

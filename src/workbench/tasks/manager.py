@@ -289,6 +289,7 @@ class TaskManager:
 
     # ---------------------------------------------------------------- 查询
     def types(self) -> list[TaskTypeInfo]:
+        self.store()  # 确保当前工作区已做过启动恢复
         self._expire()
         out = []
         for t in self.registry.values():
@@ -314,6 +315,7 @@ class TaskManager:
 
     def runs(self, limit: int = 50) -> list[RunInfo]:
         """内存里的运行（含等待确认的）+ 本月和上月 JSON Lines 历史，新的在前。"""
+        self.store()
         self._expire()
         with self._lock:
             live = {r.info.id: r.info.model_copy(deep=True) for r in self._runs.values()}
@@ -325,6 +327,7 @@ class TaskManager:
         return items[:limit]
 
     def get(self, run_id: str) -> RunInfo:
+        self.store()
         with self._lock:
             r = self._runs.get(run_id)
             if r:
@@ -430,6 +433,7 @@ class TaskManager:
         return info.model_copy(deep=True)
 
     def cancel(self, run_id: str) -> RunInfo:
+        self.store()
         with self._lock:
             run = self._runs.get(run_id)
             if not run:
@@ -450,6 +454,7 @@ class TaskManager:
         return self.get(run_id)
 
     def confirm(self, run_id: str) -> RunInfo:
+        self.store()
         with self._lock:
             run = self._runs.get(run_id)
             if not run:

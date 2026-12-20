@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import os
 import secrets
 from collections.abc import Callable
@@ -53,6 +54,11 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # 启动时就恢复上次留下的等待确认运行、清理半成品，不等第一次访问数据集
+        try:
+            app.state.tasks.store()
+        except Exception:
+            logging.getLogger(__name__).exception("启动恢复失败")
         yield
         # uvicorn 退出时：取消还在跑的任务（等待确认的保留到下次启动），结束 SSE 连接
         app.state.tasks.shutdown(timeout=10)
