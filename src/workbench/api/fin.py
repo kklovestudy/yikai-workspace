@@ -1,0 +1,111 @@
+"""财务筛选、个股一页通、全局搜索接口（技术设计 8）。
+
+- GET /api/fin/meta：结果表的生成时间、数据日期、参数（阈值说明从这里读，不在前端写死）；
+- GET /api/fin/{view}：low / real / narrative / quarterly / pbroe / chip，紧凑格式 columns + rows；
+- GET /api/stocks/{code}：个股一页通（主表、筛选命中、季报跟踪、兑现率、财务序列、PB-ROE、筹码）；
+- GET /api/stocks/{code}/valuation：PB 历史分位（只读 finance.duckdb，查完即关）；
+- GET /api/search?q=：股票（代码、简称、拼音首字母）、应用、数据集。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+
+from workbench.api.deps import StateDep, TasksDep
+from workbench.modules.fin import valuation
+from workbench.modules.fin.contract import DATASET_LABELS
+from workbench.modules.fin.master import search as search_master
+from workbench.modules.fin.views import VIEWS, FinData, NoData, stock_payload, view_payload
+
+router = APIRouter(prefix="/api")
+
+APPS = [
+    {"id": "home", "label": "首页", "path": "/", "py": "sy"},
+    {"id": "board", "label": "A股看板", "path": "/board", "py": "agkb"},
+    {"id": "screen", "label": "财务筛选", "path": "/screen", "py": "cwsx"},
+    {"id": "kb", "label": "研究知识库", "path": "/kb", "py": "yjzsk"},
+    {"id": "data", "label": "数据中心", "path": "/data", "py": "sjzx"},
+    {"id": "tasks", "label": "任务中心", "path": "/tasks", "py": "rwzx"},
+]
+
+
+def _data(tasks) -> FinData:
+    return FinData(tasks.store())
+
+
+@router.get("/fin/meta")
+def fin_meta(tasks: TasksDep) -> dict:
+    data = _data(tasks)
+    try:
+        meta = data.meta()
+    except NoData as e:
+        raise HTTPException(404, str(e)) from e
+    st = data.store
+    m = st.info("fin.stock_main").manifest if st and st.current_version("fin.stock_main") else None
+    return {
+        "meta": meta,
+        "version": m.version if m else None,
+        "imported_at": m.created_at if m else None,
+        "quality": m.quality if m else None,
+        "warnings": m.warnings if m else [],
+    }
+
+
+@router.get("/fin/{view}")
+def fin_view(view: str, tasks: TasksDep) -> dict:
+    if view not in VIEWS:
+        raise HTTPException(404, f"没有这个子视图：{view}")
+    try:
+        return view_payload(_data(tasks), view)
+    except NoData as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.get("/stocks/{code}")
+def stock(code: str, tasks: TasksDep) -> dict:
+    try:
+        return stock_payload(_data(tasks), code)
+    except NoData as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.get("/stocks/{code}/valuation")
+def stock_valuation(code: str, tasks: TasksDep, state: StateDep) -> dict:
+    raw = state.source_path("finance_db")
+    if not raw:
+        return {"ok": False, "reason": "此电脑没有登记财务数据库，不显示历史估值分位"}
+    data = _data(tasks)
+    try:
+        sec = stock_payload(data, code)
+    except NoData:
+        sec = None
+    main = (sec or {}).get("main") or {}
+    a_code = ((sec or {}).get("security") or {}).get("a_code") or code
+    cur = main.get("PB")
+    d = (((sec or {}).get("meta") or {}).get("数据日期") or {}).get("行情快照日")
+    cur_date = dt.date.fromisoformat(d) if d else None
+    res = valuation.pb_history(Path(raw), a_code, cur, cur_date if cur is not None else None)
+    res["current_date"] = d
+    return res
+
+
+@router.get("/search")
+def global_search(q: str, tasks: TasksDep) -> dict:
+    q = (q or "").strip()
+    if not q:
+        return {"stocks": [], "apps": [], "datasets": []}
+    data = _data(tasks)
+    stocks = search_master(data.master(), q, 12)
+    ql = q.lower()
+    apps = [a for a in APPS if q in a["label"] or a["py"].startswith(ql)]
+    datasets = []
+    st = data.store
+    if st:
+        for ds_id in st.dataset_ids():
+            label = DATASET_LABELS.get(ds_id, "")
+            if ql in ds_id.lower() or (label and q in label):
+                datasets.append({"id": ds_id, "label": label or ds_id})
+    return {"stocks": stocks, "apps": apps, "datasets": datasets[:8]}

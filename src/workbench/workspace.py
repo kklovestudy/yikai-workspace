@@ -48,7 +48,7 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
     "wb_results": SourceDecl(
         label="财务工作台结果表",
         kind="dir",
-        hint="wb 导出的 Parquet 结果目录（wb 加上导出步骤后才有，现在可以跳过）",
+        hint="wb 导出的 Parquet 结果目录：财务工作台\\导出\\工作台结果",
     ),
     "finance_db": SourceDecl(label="财务数据库", kind="file", hint="finance.duckdb，工作台只读"),
 }

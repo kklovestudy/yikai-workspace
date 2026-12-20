@@ -17,6 +17,10 @@ dependencies = [
     "python-dotenv>=1.0",
     "openpyxl>=3.1",
     "pyarrow>=18",
+    # 全局搜索的拼音首字母（标的主数据）
+    "pypinyin>=0.55.0",
+    # 只读 finance.duckdb 算 PB 分位：不低于主力机 wb 实际用的版本（技术设计 4.3，2026-12 为 2.0.1）
+    "duckdb>=2.0.1",
 ]
 
 [dependency-groups]

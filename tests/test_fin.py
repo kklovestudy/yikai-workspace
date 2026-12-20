@@ -1,0 +1,287 @@
+"""M2 财务筛选：结果表契约、读取任务与接口、子视图名单和排序、个股页、标的主数据搜索、PB 历史分位、对账比较规则。"""
+
+import datetime as dt
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from fin_sample import write_duckdb, write_results
+
+from workbench.modules.fin import valuation
+from workbench.modules.fin.contract import read_results
+from workbench.modules.fin.master import build_master, search
+from workbench.server import create_app
+
+PORT = 18798
+TOKEN = "test-token"
+H = {"X-Workbench-Token": TOKEN}
+D = dt.date
+
+
+# ---------------------------------------------------------------- 契约
+def test_contract_ok(tmp_path):
+    res = read_results(write_results(tmp_path / "r"))
+    assert not res.blocking
+    assert set(res.tables) >= {
+        "个股主表",
+        "季报跟踪",
+        "兑现率明细",
+        "PB-ROE名单",
+        "PB-ROE漏斗",
+        "财务序列",
+        "筹码主表",
+    }
+    assert res.data_date == "2026-12-04"
+
+
+def test_contract_blocks(tmp_path):
+    r = write_results(tmp_path / "r")
+    (r / "meta.json").unlink()
+    assert "没有 meta.json" in str(read_results(r).blocking[0])
+
+    r = write_results(tmp_path / "r2")
+    meta = json.loads((r / "meta.json").read_text(encoding="utf-8"))
+    meta["tables"]["个股主表"] += 1
+    (r / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert any("行数" in str(i) for i in read_results(r).blocking)
+
+    import pandas as pd
+
+    r = write_results(tmp_path / "r3")
+    df = pd.read_parquet(r / "季报跟踪.parquet").drop(columns=["完成度"])
+    df.to_parquet(r / "季报跟踪.parquet", index=False)
+    assert any("缺少列：完成度" in str(i) for i in read_results(r).blocking)
+
+
+def test_contract_chip_optional(tmp_path):
+    res = read_results(write_results(tmp_path / "r", chip=False))
+    assert not res.blocking
+    assert any(i.level == "info" and i.table == "筹码主表" for i in res.issues)
+
+
+# ---------------------------------------------------------------- 标的主数据
+def test_master_and_search(tmp_path):
+    res = read_results(write_results(tmp_path / "r"))
+    m = build_master(res.tables["个股主表"], res.tables["筹码主表"])
+    rows = {r["code"]: r for r in m.to_dict("records")}
+    assert (
+        rows["1398.HK"]["company_id"] == "601398.SH" and rows["601398.SH"]["hk_code"] == "1398.HK"
+    )
+    assert rows["0700.HK"]["market"] == "HK" and rows["0700.HK"]["company_id"] == "0700.HK"
+    assert rows["600519.SH"]["py"] == "gzmt"
+    assert search(m, "gzmt")[0]["code"] == "600519.SH"
+    assert search(m, "600519")[0]["code"] == "600519.SH"
+    assert search(m, "工商")[0]["name"] == "工商银行"
+    assert search(m, "0700")[0]["code"] == "0700.HK"
+    assert search(m, "") == []
+
+
+# ---------------------------------------------------------------- 任务与接口
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    d = tmp_path / "dist"
+    d.mkdir()
+    (d / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(d))
+    app = create_app(port=PORT, token=TOKEN)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as c:
+        r = c.post(
+            "/api/wizard/workspace",
+            json={"mode": "create", "path": str(tmp_path / "ws"), "name": "测试"},
+            headers=H,
+        )
+        assert r.status_code == 200, r.text
+        yield c
+
+
+def _run(client, timeout=60):
+    r = client.post("/api/tasks/fin.import/run", json={"params": {}}, headers=H)
+    assert r.status_code == 202, r.text
+    rid = r.json()["id"]
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        info = client.get(f"/api/tasks/runs/{rid}").json()
+        if info["status"] in ("succeeded", "failed", "cancelled", "awaiting_confirm"):
+            return info
+        time.sleep(0.05)
+    raise AssertionError("fin.import 超时")
+
+
+def _rows(payload):
+    cols = payload["columns"]
+    return [dict(zip(cols, r)) for r in payload["rows"]]
+
+
+def test_import_task_and_views(client, tmp_path):
+    assert client.get("/api/fin/low").status_code == 404
+    res = write_results(tmp_path / "results")
+    db = write_duckdb(tmp_path / "finance.duckdb")
+    assert (
+        client.put(
+            "/api/env/sources", json={"wb_results": str(res), "finance_db": str(db)}, headers=H
+        ).status_code
+        == 200
+    )
+    info = _run(client)
+    assert info["status"] == "succeeded", info
+    ds = {d["dataset_id"] for d in info["datasets"]}
+    assert {
+        "fin.stock_main",
+        "fin.pbroe_list",
+        "fin.meta",
+        "ref.security_master",
+        "fin.chip_main",
+    } <= ds
+    assert "PB-ROE 调仓日 2026-10-31" in info["summary"]
+
+    meta = client.get("/api/fin/meta").json()
+    assert meta["meta"]["参数"]["pb_max"] == 1.0
+
+    low = _rows(client.get("/api/fin/low").json())
+    # 剔除 ST；按低估命中数↓、净现金/总市值↓（银行净现金为空排在同命中数之后）
+    assert [r["code"] for r in low] == [
+        "000333.SZ",
+        "601398.SH",
+        "600000.SH",
+        "688001.SH",
+        "600519.SH",
+    ]
+    assert low[1]["主导资金"] == "南向"  # 筹码列已联好
+
+    real = client.get("/api/fin/real").json()
+    assert real["years"] == list(range(2019, 2026))
+    rr = _rows(real)
+    assert rr[0]["code"] == "000333.SZ" and rr[0]["兑现率2025"] == pytest.approx(1.04)
+
+    nar = _rows(client.get("/api/fin/narrative").json())
+    assert "688001.SH" not in {r["code"] for r in nar}  # mode_mid 为空不参与
+    assert "000004.SZ" in {r["code"] for r in nar}  # 叙事反算含 ST
+    assert [r["code"] for r in nar][:2] == ["601398.SH", "600519.SH"]  # 总市值↓
+
+    q = _rows(client.get("/api/fin/quarterly").json())
+    assert [r["code"] for r in q] == ["601398.SH", "600519.SH", "600000.SH", "000333.SZ"]
+    assert q[0]["name"] == "工商银行"
+
+    pb = client.get("/api/fin/pbroe").json()
+    assert pb["latest"] == "2026-10-31" and len(pb["funnel"]["rows"]) == 2
+    assert client.get("/api/fin/nope").status_code == 404
+
+    s = client.get("/api/stocks/000333.SZ").json()
+    labels = {(h["label"], h["detail"]) for h in s["hits"]}
+    assert ("低估", "命中 3/4") in labels and ("兑现型", "我的规则") in labels
+    assert any(h["label"] == "PB-ROE" and h["detail"].startswith("B 组") for h in s["hits"])
+    assert any(h["label"] == "季报跟踪" and "超预期" in h["detail"] for h in s["hits"])
+    assert s["annual"]["periods"][-1] == "2025-12-31"
+    assert [i["item"] for i in s["annual"]["items"]] == ["营业总收入", "归母净利润", "毛利率"]
+    assert s["annual"]["items"][2]["pct"] is True
+    assert len(s["quarters"]["periods"]) == 12
+    assert s["chip"] is None
+
+    # A+H：用 H 股代码也能找到，筹码按 A 股代码汇总
+    h = client.get("/api/stocks/1398.HK").json()
+    assert h["security"]["company_id"] == "601398.SH" and h["main"]["name"] == "工商银行"
+    assert h["chip"]["main"]["code"] == "601398.SH" and len(h["chip"]["series"]["rows"]) == 2
+    hk = client.get("/api/stocks/0700.HK").json()
+    assert hk["main"] is None and hk["chip"]["main"]["主导资金"] == "境外/港资（推定）"
+
+    sr = client.get("/api/search", params={"q": "mdjt"}).json()
+    assert sr["stocks"][0]["code"] == "000333.SZ"
+    assert client.get("/api/search", params={"q": "agkb"}).json()["apps"][0]["id"] == "board"
+    assert (
+        client.get("/api/search", params={"q": "个股主表"}).json()["datasets"][0]["id"]
+        == "fin.stock_main"
+    )
+
+    v = client.get("/api/stocks/600519.SH/valuation").json()
+    assert v["ok"] and v["freq"] == "M" and v["windows"]["5y"]["current"] == 7.0
+    v = client.get("/api/stocks/000333.SZ/valuation").json()
+    assert v["ok"] and v["freq"] == "Q"
+
+    # 结果表没重新生成：警告级，等待确认，当前数据不变
+    v0 = client.get("/api/fin/meta").json()["version"]
+    info = _run(client)
+    assert info["status"] == "awaiting_confirm", info
+    assert any("与当前数据相同" in w for w in info["warnings"])
+    assert client.get("/api/fin/meta").json()["version"] == v0
+    assert client.post(f"/api/tasks/runs/{info['id']}/confirm", headers=H).status_code == 200
+    assert client.get("/api/fin/meta").json()["version"] != v0
+
+
+def test_import_blocked_keeps_current(client, tmp_path):
+    res = write_results(tmp_path / "results")
+    client.put("/api/env/sources", json={"wb_results": str(res)}, headers=H)
+    assert _run(client)["status"] == "succeeded"
+    v0 = client.get("/api/fin/meta").json()["version"]
+    (res / "meta.json").unlink()
+    info = _run(client)
+    assert info["status"] == "failed" and "没有读取" in info["error"]
+    assert client.get("/api/fin/meta").json()["version"] == v0
+
+
+def test_valuation_without_db(client, tmp_path):
+    res = write_results(tmp_path / "results")
+    client.put("/api/env/sources", json={"wb_results": str(res)}, headers=H)
+    _run(client)
+    v = client.get("/api/stocks/600519.SH/valuation").json()
+    assert not v["ok"] and "没有登记财务数据库" in v["reason"]
+
+
+# ---------------------------------------------------------------- PB 分位
+def test_disclosure_alignment():
+    assert valuation.disclosure_deadline(D(2025, 12, 31)) == D(2026, 4, 30)
+    assert valuation.disclosure_deadline(D(2026, 6, 30)) == D(2026, 8, 31)
+    mcap = [(D(2026, 3, 31), 100.0), (D(2026, 6, 30), 120.0), (D(2026, 9, 30), 130.0)]
+    eq = [
+        (D(2025, 9, 30), 50.0),
+        (D(2025, 12, 31), 60.0),
+        (D(2026, 3, 31), 65.0),
+        (D(2026, 6, 30), 70.0),
+    ]
+    pb = dict(valuation.quarterly_pb(mcap, eq))
+    # 3/31 时年报还没到截止日，只能用三季报；6/30 用一季报；9/30 用半年报
+    assert pb[D(2026, 3, 31)] == pytest.approx(2.0)
+    assert pb[D(2026, 6, 30)] == pytest.approx(120 / 65)
+    assert pb[D(2026, 9, 30)] == pytest.approx(130 / 70)
+
+
+def test_percentile_window_and_min_points():
+    s = [(D(2010 + i // 12, i % 12 + 1, 28), float(i)) for i in range(120)]
+    w = valuation.summarize(s, "M", 0.0, D(2020, 1, 15), 5)
+    assert w["points"] == 61 and w["percentile"] == pytest.approx(1 / 61)
+    w = valuation.summarize(s[:5], "M", None, None, None)
+    assert w["percentile"] is None and "样本不足" in w["note"]
+    assert valuation.summarize(s[:4], "Q", None, None, None)["percentile"] == 1.0
+
+
+def test_pb_history_reasons(tmp_path):
+    assert "不存在" in valuation.pb_history(tmp_path / "none.duckdb", "600519.SH")["reason"]
+    bad = tmp_path / "bad.duckdb"
+    bad.write_bytes(b"not a duckdb file" * 100)
+    r = valuation.pb_history(bad, "600519.SH")
+    assert not r["ok"] and r["reason"]
+    db = write_duckdb(tmp_path / "f.duckdb")
+    r = valuation.pb_history(db, "999999.SH")
+    assert not r["ok"] and "没有该标的" in r["reason"]
+
+
+# ---------------------------------------------------------------- 对账比较规则
+def _reconcile():
+    p = Path(__file__).resolve().parents[1] / "scripts" / "reconcile_fin.py"
+    spec = importlib.util.spec_from_file_location("reconcile_fin", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_reconcile_same_rules():
+    r = _reconcile()
+    assert r.same("✓", 1, "flag") and r.same("", 0, "flag") and r.same(None, 0, "flag")
+    assert not r.same("✓", 0, "flag")
+    assert r.same(1.0, 1.00005, "num") and not r.same(1.0, 1.01, "num")
+    assert r.same(None, float("nan"), "num") and not r.same(None, 1.0, "num")
+    assert r.same(11.86, 0.1186, "pct100")
+    assert r.same(dt.datetime(2026, 9, 30), D(2026, 9, 30), "date")
+    assert r.same("—", None, "text") and r.same("平台叙事", "平台叙事", "text")
