@@ -51,7 +51,10 @@ yikai-workspace/
 3. 双击 `start.bat`。第一次会自动下载 Python 3.12 和锁定版本的依赖（窗口里能看到进度），之后几秒就能打开。
 4. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、财务工作台结果表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
 
-退出请点网页右上角“退出工作台”。直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
+退出请点网页右上角“退出工作台”，或在程序目录运行 `.venv\Scripts\python.exe -m workbench stop`。
+**更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致 `uv sync` 失败。
+
+直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
 启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
 
 > 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：

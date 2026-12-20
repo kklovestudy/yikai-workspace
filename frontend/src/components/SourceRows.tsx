@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../api/client";
 import { useRefreshStatus } from "../api/hooks";
 import type { SourceStatus } from "../api/types";
+import { baseName } from "../lib/paths";
 import { PathPicker } from "./PathPicker";
 import { SourceBadge } from "./Status";
 
@@ -21,6 +22,16 @@ export function SourceRow({ s }: { s: SourceStatus }) {
     }
   };
 
+  const remove = async () => {
+    setError(null);
+    try {
+      await api.del(`/api/workspace/sources/${encodeURIComponent(s.name)}`);
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   return (
     <div className="wrow">
       <div>
@@ -30,14 +41,19 @@ export function SourceRow({ s }: { s: SourceStatus }) {
       </div>
       <div>
         {s.path && <div style={{ wordBreak: "break-all", fontSize: 13 }}>{s.path}</div>}
-        <SourceBadge state={s.state} />
+        <SourceBadge state={s.state} detail={s.detail} />
         {error && <div className="err-text">{error}</div>}
       </div>
       <div className="row">
         <button onClick={() => setPicking(true)}>浏览…</button>
         {s.path && (
-          <button className="ghost" onClick={() => save(null)} title="取消登记">
+          <button className="ghost" onClick={() => save(null)} title="取消这台电脑上的登记">
             清除
+          </button>
+        )}
+        {s.name.startsWith("obsidian:") && (
+          <button className="ghost" onClick={remove} title="从工作区移除这个库">
+            移除
           </button>
         )}
       </div>
@@ -55,10 +71,6 @@ export function SourceRow({ s }: { s: SourceStatus }) {
       )}
     </div>
   );
-}
-
-function baseName(p: string): string {
-  return p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 }
 
 /** 添加 Obsidian 库：先选库所在的文件夹，库名默认取文件夹名，可以改。 */

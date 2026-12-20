@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+
+def _replace_with_retry(src: str, dst: Path, attempts: int = 6) -> None:
+    """Windows 上目标文件被杀软、云盘客户端或编辑器短暂打开时 os.replace 会报
+    PermissionError，退避重试几次（合计约 0.6 秒）再放弃。"""
+    delay = 0.02
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or i == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay *= 2
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -20,7 +37,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -52,3 +69,20 @@ def nfc(s: str) -> str:
 def to_posix(rel: str) -> str:
     """工作区里保存的相对路径一律用 / 分隔。"""
     return nfc(rel.replace("\\", "/"))
+
+
+_DRIVE_ONLY = re.compile(r"^[A-Za-z]:$")
+
+
+def user_path(raw: str) -> Path:
+    """把用户输入或粘贴的路径整理成 Path：去掉两端空白和引号，展开 ~，
+    盘符 "D:" 补成 "D:\\"（Windows 上 "D:" 是“D 盘当前目录”，不是绝对路径）。"""
+    s = raw.strip().strip('"').strip("'").strip()
+    if _DRIVE_ONLY.match(s):
+        s += "\\"
+    return Path(nfc(s)).expanduser()
+
+
+def is_absolute_user_path(p: Path) -> bool:
+    """Windows 要求带盘符或 UNC；同时接受 POSIX 绝对路径以便在 Mac / Linux 上使用和测试。"""
+    return p.is_absolute() or (os.name != "nt" and str(p).startswith("/"))

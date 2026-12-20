@@ -77,11 +77,13 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="foot">
-          <a onClick={() => setWizardOpen(true)}>首次启动向导</a>
-          <a onClick={() => toggleTheme(systemDark)}>切换{resolved === "dark" ? "浅色" : "深色"}</a>
-          <a onClick={togglePal}>
+          <button className="linkbtn" onClick={() => setWizardOpen(true)}>首次启动向导</button>
+          <button className="linkbtn" onClick={() => toggleTheme(systemDark)}>
+            切换{resolved === "dark" ? "浅色" : "深色"}
+          </button>
+          <button className="linkbtn" onClick={togglePal}>
             色系：{PALETTE_LABEL[pal]} → {PALETTE_LABEL[pal === "red" ? "blue" : "red"]}
-          </a>
+          </button>
           <span>版本 {status?.version ?? "…"}</span>
         </div>
       </aside>

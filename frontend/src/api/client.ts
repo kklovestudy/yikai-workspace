@@ -14,7 +14,12 @@ function readToken(): Promise<string> {
           .then((d: { token?: string }) => d.token ?? "")
           .catch(() => "");
   }
-  return tokenPromise;
+  const p = tokenPromise;
+  // 开发模式下后端还没起来时取到空令牌：不缓存，下次请求再取
+  void p.then((t) => {
+    if (!t && tokenPromise === p) tokenPromise = null;
+  });
+  return p;
 }
 
 export class ApiError extends Error {
@@ -59,4 +64,5 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+  del: <T>(path: string) => request<T>("DELETE", path),
 };

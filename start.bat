@@ -26,6 +26,8 @@ echo Preparing environment ^(uv sync^) ...
 if errorlevel 1 (
   echo.
   echo [ERROR] uv sync failed. See the messages above.
+echo If the workbench is still running ^(e.g. after git pull updated dependencies^),
+echo click the exit button at the top right of the workbench window first, then run start.bat again.
   echo If PyPI or the Python download is slow or blocked, set UV_DEFAULT_INDEX / UV_PYTHON_INSTALL_MIRROR
   echo to a mirror, or use the offline package. See README.
   if not "%WORKBENCH_NO_PAUSE%"=="1" pause

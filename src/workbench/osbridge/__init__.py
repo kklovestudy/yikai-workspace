@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from workbench.utils.fileio import nfc
+from workbench.utils.fileio import is_absolute_user_path, nfc, user_path
 
 
 class Entry(BaseModel):
@@ -29,10 +29,20 @@ class Listing(BaseModel):
     entries: list[Entry]
 
 
+def _windows_drives() -> list[str]:
+    """用 GetLogicalDrives 位掩码枚举盘符：毫秒级返回，不会因为断线的网络盘卡住。"""
+    try:
+        import ctypes
+
+        mask = ctypes.windll.kernel32.GetLogicalDrives()  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        return [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+    return [f"{c}:\\" for i, c in enumerate(string.ascii_uppercase) if mask >> i & 1]
+
+
 def roots() -> list[Entry]:
     if os.name == "nt":
-        drives = [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
-        return [Entry(name=d, path=d, is_dir=True) for d in drives]
+        return [Entry(name=d, path=d, is_dir=True) for d in _windows_drives()]
     home = Path.home()
     return [
         Entry(name="主目录", path=str(home), is_dir=True),
@@ -40,13 +50,23 @@ def roots() -> list[Entry]:
     ]
 
 
+def _fmt_mtime(ts: float) -> str | None:
+    try:
+        return datetime.fromtimestamp(ts).isoformat(timespec="minutes")
+    except (OSError, ValueError, OverflowError):
+        return None  # Windows 上损坏的时间戳
+
+
 def list_dir(path: str | None, show_hidden: bool = False) -> Listing:
-    if not path:
+    if not path or not path.strip():
         return Listing(path=None, parent=None, entries=roots())
-    p = Path(path).expanduser()
-    if not p.is_absolute():
-        raise ValueError("需要完整路径")
-    p = p.resolve()
+    p = user_path(path)
+    if not is_absolute_user_path(p):
+        raise ValueError("需要完整路径，例如 D:\\投研工作区")
+    try:
+        p = p.resolve()
+    except OSError:
+        pass  # 网络路径等解析失败时用原样路径
     if not p.is_dir():
         raise FileNotFoundError(str(p))
     entries: list[Entry] = []
@@ -66,7 +86,7 @@ def list_dir(path: str | None, show_hidden: bool = False) -> Listing:
                     path=nfc(e.path),
                     is_dir=is_dir,
                     size=None if is_dir else st.st_size,
-                    mtime=datetime.fromtimestamp(st.st_mtime).isoformat(timespec="minutes"),
+                    mtime=_fmt_mtime(st.st_mtime),
                 )
             )
     entries.sort(key=lambda x: (not x.is_dir, x.name.lower()))

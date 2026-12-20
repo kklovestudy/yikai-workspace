@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
 
 # 打进发行包的文件（相对仓库根目录）
-TOP_FILES = ["pyproject.toml", "uv.lock", ".python-version", "start.bat", "start.sh"]
+TOP_FILES = ["pyproject.toml", "uv.lock", ".python-version", "start.bat", "start.sh", "README.md"]
 TREES = ["src/workbench", "frontend/dist"]
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
 
@@ -30,7 +30,16 @@ SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
 def run(cmd: list[str], cwd: Path) -> str:
     print("$", " ".join(cmd))
     exe = shutil.which(cmd[0]) or cmd[0]  # Windows 上 npm 是 npm.cmd
-    r = subprocess.run([exe, *cmd[1:]], cwd=cwd, check=True, capture_output=True, text=True)
+    # 中文 Windows 默认 GBK，npm / Vite 输出含 UTF-8 符号（✓），显式按 UTF-8 解码
+    r = subprocess.run(
+        [exe, *cmd[1:]],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     return r.stdout.strip()
 
 
@@ -47,19 +56,32 @@ def build_frontend() -> None:
     run(["npm", "run", "build"], FRONTEND)
 
 
-def iter_files():
+def iter_files(root: Path = ROOT):
     for name in TOP_FILES:
-        p = ROOT / name
+        p = root / name
         if not p.is_file():
             sys.exit(f"缺少 {name}")
         yield p
     for tree in TREES:
-        base = ROOT / tree
+        base = root / tree
         if not base.is_dir():
             sys.exit(f"缺少 {tree}（前端没构建？去掉 --skip-build 重试）")
         for p in sorted(base.rglob("*")):
             if p.is_file() and not SKIP_PARTS.intersection(p.parts) and p.suffix != ".pyc":
                 yield p
+
+
+def build_zip(root: Path, out: Path, ver: str) -> tuple[Path, int]:
+    name = f"invest-workbench-{ver}"
+    out.mkdir(parents=True, exist_ok=True)
+    target = out / f"{name}.zip"
+    count = 0
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in iter_files(root):
+            z.write(p, f"{name}/{p.relative_to(root).as_posix()}")
+            count += 1
+        z.writestr(f"{name}/VERSION", ver + "\n")
+    return target, count
 
 
 def main() -> int:
@@ -70,16 +92,7 @@ def main() -> int:
 
     if not args.skip_build:
         build_frontend()
-    ver = version()
-    name = f"invest-workbench-{ver}"
-    args.out.mkdir(parents=True, exist_ok=True)
-    target = args.out / f"{name}.zip"
-    count = 0
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in iter_files():
-            z.write(p, f"{name}/{p.relative_to(ROOT).as_posix()}")
-            count += 1
-        z.writestr(f"{name}/VERSION", ver + "\n")
+    target, count = build_zip(ROOT, args.out, version())
     size = target.stat().st_size / 1024 / 1024
     print(f"已生成 {target}（{count} 个文件，{size:.1f} MB）")
     return 0

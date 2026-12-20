@@ -13,16 +13,18 @@ import argparse
 import logging
 import logging.handlers
 import os
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import urllib.request
 import webbrowser
 from pathlib import Path
 
 from workbench import PROGRAM_DIR, app_version
-from workbench.env import env_dir, load_env, logs_dir
+from workbench.env import EnvError, env_dir, load_env, logs_dir
 from workbench.runtime import (
     clear_lock,
     pick_port,
@@ -41,21 +43,44 @@ def _truthy(name: str) -> bool:
 
 
 # ---------------------------------------------------------------- serve
-def _setup_logging() -> None:
+class _RedactHome(logging.Filter):
+    """日志路径脱敏：用户目录替换成 ~（技术设计 10.4）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        home = str(Path.home())
+        self._needles = {home, home.replace("\\", "/")} if len(home) > 3 else set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if self._needles:
+            msg = record.getMessage()
+            for n in self._needles:
+                msg = msg.replace(n, "~")
+            record.msg, record.args = msg, None
+        return True
+
+
+def _setup_logging(interactive: bool) -> None:
     d = logs_dir()
     d.mkdir(parents=True, exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    redact = _RedactHome()
     file_h = logging.handlers.TimedRotatingFileHandler(
         d / "app.log", when="midnight", backupCount=14, encoding="utf-8"
     )
     file_h.setFormatter(fmt)
+    file_h.addFilter(redact)
     root = logging.getLogger()
     level = os.environ.get("LOG_LEVEL", "INFO").upper()
     root.setLevel(level if level in logging.getLevelNamesMapping() else "INFO")
     root.addHandler(file_h)
     if sys.stderr is not None:
+        # 前台运行时完整输出到控制台；后台（stderr 重定向到 startup.log）只留警告和错误，
+        # 让启动失败的原因能在 start.bat 里打印出来，又不把 app.log 整份镜像一遍
         err_h = logging.StreamHandler(sys.stderr)
         err_h.setFormatter(fmt)
+        err_h.addFilter(redact)
+        err_h.setLevel(logging.NOTSET if interactive else logging.WARNING)
         root.addHandler(err_h)
 
 
@@ -71,7 +96,8 @@ def serve(port: int | None, dev: bool) -> int:
         sys.stdout = sys.stdout or sink
         sys.stderr = sys.stderr or sink
 
-    _setup_logging()
+    interactive = bool(getattr(sys.stderr, "isatty", lambda: False)())
+    _setup_logging(interactive)
     log = logging.getLogger("workbench")
 
     if not dev:
@@ -79,17 +105,22 @@ def serve(port: int | None, dev: bool) -> int:
         if other:
             print(f"工作台已在运行：http://127.0.0.1:{other}", file=sys.stderr)
             return 3
-    if port is None:
-        port = pick_port(load_env().port)
+    try:
+        if port is None:
+            port = pick_port(load_env().port)
+        token = secrets.token_urlsafe(32)
+        server: uvicorn.Server | None = None
 
-    server: uvicorn.Server | None = None
+        def request_shutdown() -> None:
+            log.info("收到退出请求")
+            if server is not None:
+                server.should_exit = True
 
-    def request_shutdown() -> None:
-        log.info("收到退出请求")
-        if server is not None:
-            server.should_exit = True
+        app = create_app(port=port, dev=dev, token=token, request_shutdown=request_shutdown)
+    except (EnvError, RuntimeError) as e:
+        print(f"启动失败：{e}", file=sys.stderr)
+        return 2
 
-    app = create_app(port=port, dev=dev, request_shutdown=request_shutdown)
     config = uvicorn.Config(
         app,
         host="127.0.0.1",
@@ -98,9 +129,9 @@ def serve(port: int | None, dev: bool) -> int:
         access_log=False,
         server_header=False,
         date_header=False,
+        timeout_graceful_shutdown=5,
     )
-    server = uvicorn.Server(config)
-    write_lock(port)
+    server = _make_server(config, port=port, token=token)
     log.info("工作台 %s 启动于 http://127.0.0.1:%s（开发模式=%s）", app_version(), port, dev)
     try:
         server.run()
@@ -108,6 +139,19 @@ def serve(port: int | None, dev: bool) -> int:
         clear_lock(only_pid=os.getpid())
         log.info("工作台已退出")
     return 0
+
+
+def _make_server(config, port: int, token: str):
+    """端口真正绑定成功后才写 workbench.lock，避免还没监听就被另一次启动当成残留锁。"""
+    import uvicorn
+
+    class LockingServer(uvicorn.Server):
+        async def startup(self, sockets=None):  # type: ignore[override]
+            await super().startup(sockets=sockets)
+            if self.started and not self.should_exit:
+                write_lock(port, token)
+
+    return LockingServer(config)
 
 
 # ---------------------------------------------------------------- start
@@ -176,7 +220,11 @@ def start(no_browser: bool = False) -> int:
         open_window(running)
         return 0
 
-    env = load_env()
+    try:
+        env = load_env()
+    except EnvError as e:
+        print(f"启动失败：{e}")
+        return 1
     try:
         port = pick_port(env.port)
     except RuntimeError as e:
@@ -225,7 +273,31 @@ def start(no_browser: bool = False) -> int:
 
 
 # ---------------------------------------------------------------- stop
+def _request_shutdown(port: int, token: str) -> bool:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/system/shutdown",
+        data=b"{}",
+        method="POST",
+        headers={"Content-Type": "application/json", "X-Workbench-Token": token},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wait_down(port: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not probe_health(port, timeout=0.25):
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def stop() -> int:
+    """先走和“退出工作台”按钮相同的优雅停机；超时才强制结束进程。"""
     lock = read_lock()
     if not lock:
         print("工作台没有在运行")
@@ -235,15 +307,17 @@ def stop() -> int:
         clear_lock()
         print("清理了残留的锁文件")
         return 0
+    token = lock.get("token")
+    if token and _request_shutdown(port, token) and _wait_down(port, 15):
+        print("工作台已退出")
+        return 0
+    print("没能正常退出，强制结束进程")
     try:
-        os.kill(pid, signal.SIGTERM)
+        os.kill(pid, signal.SIGTERM)  # Windows 上等同 TerminateProcess
     except OSError as e:
         print(f"结束进程 {pid} 失败：{e}")
         return 1
-    for _ in range(40):
-        if not probe_health(port, timeout=0.25):
-            break
-        time.sleep(0.25)
+    _wait_down(port, 10)
     clear_lock()
     print("工作台已退出")
     return 0

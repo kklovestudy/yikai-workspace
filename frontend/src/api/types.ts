@@ -1,6 +1,6 @@
 // M0 先手写；接口稳定后改由 scripts/gen_api_types.py 从 OpenAPI 生成（技术设计第 8 节）。
 
-export type SourceState = "ok" | "missing" | "wrong_kind" | "unconfigured";
+export type SourceState = "ok" | "missing" | "wrong_kind" | "unconfigured" | "error";
 export type AppLevel = "full" | "view" | "unavailable";
 
 export interface SourceStatus {
@@ -11,6 +11,7 @@ export interface SourceStatus {
   path: string | null;
   state: SourceState;
   mtime: string | null;
+  detail: string | null;
 }
 
 export interface AppStatus {

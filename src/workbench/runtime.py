@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from workbench.env import env_dir
+from workbench.utils.fileio import atomic_write_text
 
 APP_ID = "invest-workbench"
 PORT_SPAN = 20  # 默认端口被占用时本次运行最多往后顺延几个
@@ -27,7 +28,9 @@ def read_lock() -> dict | None:
         return None
 
 
-def write_lock(port: int) -> None:
+def write_lock(port: int, token: str | None = None) -> None:
+    """token 只写进本机用户目录下的锁文件，供 `python -m workbench stop` 走优雅停机；
+    网页拿不到这个文件，所以不削弱第 11 节的令牌防护。"""
     f = lock_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -35,7 +38,9 @@ def write_lock(port: int) -> None:
         "port": port,
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    f.write_text(json.dumps(payload), encoding="utf-8")
+    if token:
+        payload["token"] = token
+    atomic_write_text(f, json.dumps(payload))
 
 
 def clear_lock(only_pid: int | None = None) -> None:

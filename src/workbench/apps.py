@@ -23,7 +23,7 @@ class AppDecl:
     id: str
     label: str
     requires: tuple[str, ...]  # 逻辑名；"obsidian:*" 表示至少一个 Obsidian 库
-    snapshot: str  # 工作区 snapshots/ 下的子目录
+    domain: str  # 数据集 ID 的领域前缀（技术设计 4.2：board.overview、fin.stock_main …）
 
 
 APPS: tuple[AppDecl, ...] = (
@@ -40,11 +40,16 @@ class AppStatus(BaseModel):
     missing: list[str]
 
 
-def _has_snapshot(workspace: Path | None, sub: str) -> bool:
+def _has_snapshot(workspace: Path | None, domain: str) -> bool:
+    """工作区 snapshots/ 下有任一 <domain>.<名称>/current.json 就算有可查看的快照。"""
     if not workspace:
         return False
-    d = workspace / "snapshots" / sub
-    return d.is_dir() and any(d.iterdir())
+    try:
+        return any(
+            (d / "current.json").is_file() for d in (workspace / "snapshots").glob(f"{domain}.*")
+        )
+    except OSError:
+        return False
 
 
 def app_statuses(sources: list[SourceStatus], workspace: Path | None) -> list[AppStatus]:
@@ -63,7 +68,7 @@ def app_statuses(sources: list[SourceStatus], workspace: Path | None) -> list[Ap
                     missing.append(s.label if s else _default_label(req))
         if not missing:
             level: Level = "full"
-        elif _has_snapshot(workspace, app.snapshot):
+        elif _has_snapshot(workspace, app.domain):
             level = "view"
         else:
             level = "unavailable"

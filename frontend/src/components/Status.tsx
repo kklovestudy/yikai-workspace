@@ -5,14 +5,18 @@ const SOURCE_TEXT: Record<SourceState, [string, string]> = {
   missing: ["e", "路径不存在"],
   wrong_kind: ["e", "类型不对"],
   unconfigured: ["g", "未登记"],
+  error: ["e", "读取失败"],
 };
 
-export function SourceBadge({ state }: { state: SourceState }) {
+export function SourceBadge({ state, detail }: { state: SourceState; detail?: string | null }) {
   const [cls, text] = SOURCE_TEXT[state];
   return (
     <span className="row" style={{ gap: 6 }}>
       <span className={`dot ${cls}`} />
-      <small>{text}</small>
+      <small>
+        {text}
+        {detail ? `（${detail}，可能是网络盘断开或 U 盘未插）` : ""}
+      </small>
     </span>
   );
 }

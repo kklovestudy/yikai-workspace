@@ -98,5 +98,5 @@ def _mount_frontend(app: FastAPI, policy: SecurityPolicy) -> None:
     def api_not_found(rest: str) -> JSONResponse:
         return JSONResponse({"detail": f"接口不存在：/api/{rest}"}, status_code=404)
 
-    if dist.is_dir():
-        app.mount("/", StaticFiles(directory=dist), name="frontend")
+    # check_dir=False：后端先启动、之后才构建前端时，/assets 也能直接取到，不用重启
+    app.mount("/", StaticFiles(directory=dist, check_dir=False), name="frontend")

@@ -42,8 +42,7 @@ def health() -> dict:
 
 @router.get("/system/status", response_model=SystemStatus)
 def system_status(request: Request, st: StateDep) -> SystemStatus:
-    ws = st.workspace
-    sources = st.source_statuses()
+    ws, ws_error, sources = st.snapshot()
     return SystemStatus(
         version=app_version(),
         program_dir=str(PROGRAM_DIR),
@@ -57,7 +56,7 @@ def system_status(request: Request, st: StateDep) -> SystemStatus:
             if ws
             else None
         ),
-        workspace_error=st.workspace_error,
+        workspace_error=ws_error,
         sources=sources,
         apps=app_statuses(sources, ws.path if ws else None),
     )
@@ -65,8 +64,8 @@ def system_status(request: Request, st: StateDep) -> SystemStatus:
 
 @router.get("/system/apps", response_model=list[AppStatus])
 def system_apps(st: StateDep) -> list[AppStatus]:
-    ws = st.workspace
-    return app_statuses(st.source_statuses(), ws.path if ws else None)
+    ws, _, sources = st.snapshot()
+    return app_statuses(sources, ws.path if ws else None)
 
 
 @router.post("/system/shutdown")

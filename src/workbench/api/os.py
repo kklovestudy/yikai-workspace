@@ -17,3 +17,6 @@ def browse(path: str | None = None, show_hidden: bool = False) -> Listing:
         raise HTTPException(403, f"没有权限读取：{path}") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    except OSError as e:
+        # 设备未就绪（U 盘拔出、网络盘断开）等
+        raise HTTPException(503, f"读取失败：{e.strerror or e}") from e

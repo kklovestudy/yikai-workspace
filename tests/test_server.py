@@ -166,8 +166,12 @@ def test_wizard_flow(client, tmp_path):
     assert levels == {"board": "full", "screen": "unavailable", "kb": "unavailable"}
 
     # 有快照时降级为“只能查看”
-    (ws / "snapshots" / "fin").mkdir(parents=True)
-    (ws / "snapshots" / "fin" / "x.parquet").write_bytes(b"x")
+    snap = ws / "snapshots" / "fin.stock_main"
+    snap.mkdir(parents=True)
+    (ws / "snapshots" / "fin_old").mkdir()  # 不是 <领域>.<名称> 的目录不算
+    levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
+    assert levels["screen"] == "unavailable"  # 还没有 current.json
+    (snap / "current.json").write_text('{"version": "20261219_184201"}', encoding="utf-8")
     levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
     assert levels["screen"] == "view"
 
@@ -239,3 +243,78 @@ def test_put_workspace_name(client, tmp_path):
     r = client.put("/api/workspace", json={"name": "新名字"}, headers=auth())
     assert r.status_code == 200
     assert client.get("/api/workspace").json()["name"] == "新名字"
+
+
+def test_frontend_built_after_start(tmp_path, monkeypatch):
+    d = tmp_path / "later"
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(d))
+    c = TestClient(create_app(port=PORT, token=TOKEN), base_url=BASE)
+    assert c.get("/").status_code == 503
+    (d / "assets").mkdir(parents=True)
+    (d / "index.html").write_text("<head></head>", encoding="utf-8")
+    (d / "assets" / "a.js").write_text("1", encoding="utf-8")
+    assert c.get("/").status_code == 200
+    assert c.get("/assets/a.js").text == "1"
+
+
+def test_status_survives_os_errors(client, tmp_path, monkeypatch):
+    client.post(
+        "/api/wizard/workspace",
+        json={"mode": "create", "path": str(tmp_path / "w")},
+        headers=auth(),
+    )
+    client.put("/api/env/sources", json={"board_xlsx": str(tmp_path / "x.xlsx")}, headers=auth())
+    real_exists = __import__("pathlib").Path.exists
+
+    def flaky_exists(self, *a, **k):
+        if self.name == "x.xlsx":
+            raise OSError(21, "设备未就绪")
+        return real_exists(self, *a, **k)
+
+    monkeypatch.setattr("pathlib.Path.exists", flaky_exists)
+    r = client.get("/api/system/status")
+    assert r.status_code == 200
+    src = {s["name"]: s for s in r.json()["sources"]}["board_xlsx"]
+    assert src["state"] == "error" and "设备未就绪" in src["detail"]
+
+
+def test_browse_device_not_ready(client, monkeypatch):
+    def boom(*a, **k):
+        raise OSError(21, "设备未就绪")
+
+    monkeypatch.setattr("workbench.api.os.list_dir", boom)
+    r = client.get("/api/os/browse", params={"path": "/x"}, headers=auth())
+    assert r.status_code == 503
+
+
+def test_sources_reject_relative_path(client, tmp_path):
+    client.post(
+        "/api/wizard/workspace",
+        json={"mode": "create", "path": str(tmp_path / "w")},
+        headers=auth(),
+    )
+    r = client.put("/api/env/sources", json={"board_xlsx": "相对\\a.xlsx"}, headers=auth())
+    assert r.status_code == 400
+    # 粘贴带引号的路径也能识别
+    r = client.put("/api/env/sources", json={"board_xlsx": f'"{tmp_path}/a.xlsx"'}, headers=auth())
+    assert r.status_code == 200
+    assert r.json()["board_xlsx"] == f"{tmp_path}/a.xlsx"
+
+
+def test_remove_obsidian_lib(client, tmp_path):
+    client.post(
+        "/api/wizard/workspace",
+        json={"mode": "create", "path": str(tmp_path / "w")},
+        headers=auth(),
+    )
+    vault = tmp_path / "v"
+    vault.mkdir()
+    client.post("/api/wizard/obsidian", json={"name": "输错", "path": str(vault)}, headers=auth())
+    assert "obsidian:输错" in client.get("/api/workspace").json()["sources"]
+    r = client.delete("/api/workspace/sources/obsidian:输错", headers=auth())
+    assert r.status_code == 200
+    assert "obsidian:输错" not in client.get("/api/workspace").json()["sources"]
+    assert "obsidian:输错" not in client.get("/api/env/sources").json()
+    # 内置数据源不能删
+    assert client.delete("/api/workspace/sources/board_xlsx", headers=auth()).status_code == 400
+    assert client.delete("/api/workspace/sources/obsidian:无", headers=auth()).status_code == 404

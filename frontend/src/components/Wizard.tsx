@@ -94,13 +94,24 @@ export function Wizard() {
               </button>
             </div>
             <div className="row">
-              <input type="text" value={path} placeholder="工作区文件夹的完整路径" onChange={(e) => setPath(e.target.value)} />
+              <input
+                type="text"
+                value={path}
+                placeholder="工作区文件夹的完整路径"
+                onChange={(e) => setPath(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && path.trim() && !busy && submitWorkspace()}
+              />
               <button onClick={() => setPicking(true)}>浏览…</button>
             </div>
             {mode === "create" && (
               <div className="row">
                 <small style={{ width: "6em" }}>工作区名称</small>
-                <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && path.trim() && !busy && submitWorkspace()}
+                />
               </div>
             )}
             {mode === "create" && (

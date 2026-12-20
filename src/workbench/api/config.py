@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from workbench.api.deps import StateDep
 from workbench.state import AppState
+from workbench.utils.fileio import is_absolute_user_path, user_path
 from workbench.workspace import (
     NotAWorkspace,
     SourceDecl,
@@ -54,14 +55,23 @@ def get_env_sources(st: StateDep) -> dict[str, str]:
     return dict(st.env.sources)
 
 
+def _checked_path(raw: str) -> str:
+    p = user_path(raw)
+    if not is_absolute_user_path(p):
+        raise HTTPException(400, f"请填写完整路径（带盘符），例如 D:\\数据\\a.xlsx：{raw}")
+    return str(p)
+
+
 @router.put("/env/sources")
 def put_env_sources(body: dict[str, str | None], st: StateDep) -> dict[str, str]:
     """登记逻辑名 → 本机路径；值为空表示取消登记。"""
     ws = _require_ws(st)
-    for name in body:
+    cleaned: dict[str, str | None] = {}
+    for name, raw in body.items():
         if name not in ws.config.sources:
             raise HTTPException(400, f"工作区里没有声明数据源：{name}")
-    st.set_source_paths(body)
+        cleaned[name] = _checked_path(raw) if raw and raw.strip() else None
+    st.set_source_paths(cleaned)
     return dict(st.env.sources)
 
 
@@ -78,8 +88,8 @@ class WizardResult(BaseModel):
 
 @router.post("/wizard/workspace", response_model=WizardResult)
 def wizard_workspace(body: WizardWorkspace, st: StateDep) -> WizardResult:
-    path = Path(body.path.strip()).expanduser()
-    if not path.is_absolute():
+    path = user_path(body.path)
+    if not is_absolute_user_path(path):
         raise HTTPException(400, "请填写完整路径，例如 D:\\投研工作区")
     try:
         if body.mode == "create":
@@ -109,21 +119,37 @@ class ObsidianResult(BaseModel):
 @router.post("/wizard/obsidian", response_model=ObsidianResult)
 def add_obsidian_lib(body: ObsidianLib, st: StateDep) -> ObsidianResult:
     """在工作区里声明一个 Obsidian 库逻辑名（obsidian:<库名>），可同时登记本机路径。"""
-    ws = _require_ws(st)
+    _require_ws(st)
     lib = body.name.strip()
     key = f"obsidian:{lib}"
     if not lib or not is_valid_logical_name(key):
         raise HTTPException(400, '库名不能为空，也不能包含 / \\ : * ? " < > |')
+    path: str | None = None
     is_vault = None
-    if body.path:
-        p = Path(body.path.strip())
-        if not p.is_dir():
-            raise HTTPException(400, f"文件夹不存在：{p}")
-        is_vault = (p / ".obsidian").is_dir()
-    sources = dict(ws.config.sources)
-    if key not in sources:
-        sources[key] = SourceDecl(label=f"Obsidian · {lib}", kind="dir", hint="Obsidian 库根目录")
-        st.update_workspace(ws.config.model_copy(update={"sources": sources}))
-    if body.path:
-        st.set_source_paths({key: body.path.strip()})
+    if body.path and body.path.strip():
+        path = _checked_path(body.path)
+        try:
+            if not Path(path).is_dir():
+                raise HTTPException(400, f"文件夹不存在：{path}")
+            is_vault = (Path(path) / ".obsidian").is_dir()
+        except OSError as e:
+            raise HTTPException(400, f"读取失败：{e.strerror or e}") from e
+    decl = SourceDecl(label=f"Obsidian · {lib}", kind="dir", hint="Obsidian 库根目录")
+    try:
+        st.add_source(key, decl, path)
+    except WorkspaceError as e:
+        raise HTTPException(400, str(e)) from e
     return ObsidianResult(name=key, is_vault=is_vault)
+
+
+@router.delete("/workspace/sources/{name:path}")
+def remove_source(name: str, st: StateDep) -> dict:
+    """移除误加的 Obsidian 库声明（看板取数表等内置数据源不能删，只能清除本机路径）。"""
+    _require_ws(st)
+    if not name.startswith("obsidian:"):
+        raise HTTPException(400, "只能移除 Obsidian 库；其他数据源请用“清除”取消本机登记")
+    try:
+        st.remove_source(name)
+    except WorkspaceError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"ok": True}

@@ -49,11 +49,23 @@ class EnvConfig(BaseModel):
     sources: dict[str, str] = Field(default_factory=dict)
 
 
+class EnvError(Exception):
+    """env.yaml 读不了：给出文件位置和原因，方便用户自己改或删掉重建。"""
+
+
 def load_env() -> EnvConfig:
     f = env_file()
     if not f.is_file():
         return EnvConfig()
-    return EnvConfig.model_validate(read_yaml(f))
+    try:
+        return EnvConfig.model_validate(read_yaml(f))
+    except Exception as e:
+        first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+        raise EnvError(
+            f"本机配置文件 {f} 格式有误：{first}。"
+            "可以用记事本改正；或者把它删掉，下次启动会重新走首次启动向导"
+            "（工作区里的设置不受影响）。"
+        ) from e
 
 
 def save_env(cfg: EnvConfig) -> None:
