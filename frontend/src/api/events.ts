@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { appendLog, mergeRun } from "../lib/tasks";
+import { BOARD_KEY } from "./board";
 import { DATASETS_KEY, runLogKey, STATUS_KEY, TASKS_KEY } from "./hooks";
 import type { LogLine, RunInfo, TasksOverview } from "./types";
 
@@ -24,6 +25,7 @@ export function useEventStream() {
       refetchTimer = window.setTimeout(() => qc.invalidateQueries({ queryKey: TASKS_KEY }), 300);
     };
     const resync = () => {
+      void qc.invalidateQueries({ queryKey: BOARD_KEY });
       void qc.invalidateQueries({ queryKey: TASKS_KEY });
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
     };
@@ -49,6 +51,7 @@ export function useEventStream() {
     });
     es.addEventListener("dataset", () => {
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
+      void qc.invalidateQueries({ queryKey: BOARD_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY }); // 应用可用级别可能变了
     });
     es.onerror = () => setConnected(false);

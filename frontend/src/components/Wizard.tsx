@@ -6,7 +6,7 @@ import type { WizardResult } from "../api/types";
 import { useUi } from "../store/ui";
 import { PathPicker } from "./PathPicker";
 import { AddObsidianLib, SourceRow } from "./SourceRows";
-import { LevelPill } from "./Status";
+import { AppLevelList } from "./Status";
 
 type Step = 0 | 1 | 2;
 const STEP_NAMES = ["工作区", "数据源", "完成"];
@@ -167,15 +167,7 @@ export function Wizard() {
             <div className="ch">
               <h3>各应用在这台电脑上的可用级别</h3>
             </div>
-            <div className="list">
-              {status.apps.map((a) => (
-                <div key={a.id}>
-                  <b style={{ width: "7em" }}>{a.label}</b>
-                  <LevelPill level={a.level} />
-                  <small>{a.missing.length ? `缺：${a.missing.join("、")}` : ""}</small>
-                </div>
-              ))}
-            </div>
+            <AppLevelList apps={status.apps} />
             <div className="row" style={{ justifyContent: "flex-end" }}>
               <button onClick={() => setStep(1)}>上一步</button>
               <button className="pri" onClick={() => setWizardOpen(false)}>
