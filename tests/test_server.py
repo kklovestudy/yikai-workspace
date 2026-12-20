@@ -199,10 +199,29 @@ def test_wizard_rejects_relative_and_bad_paths(client, tmp_path):
     )
     assert r.status_code == 400
     r = client.post(
-        "/api/wizard/workspace", json={"mode": "open", "path": str(tmp_path)}, headers=auth()
+        "/api/wizard/workspace",
+        json={"mode": "open", "path": str(tmp_path / "无")},
+        headers=auth(),
     )
     assert r.status_code == 400
-    assert "不是工作区" in r.json()["detail"]
+
+
+def test_open_plain_folder_offers_init(client, tmp_path):
+    folder = tmp_path / "已有资料"
+    folder.mkdir()
+    (folder / "a.md").write_text("x", encoding="utf-8")
+    r = client.post(
+        "/api/wizard/workspace", json={"mode": "open", "path": str(folder)}, headers=auth()
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "not_workspace"
+    # 用户确认后前端改用 create 重发
+    r = client.post(
+        "/api/wizard/workspace", json={"mode": "create", "path": str(folder)}, headers=auth()
+    )
+    assert r.status_code == 200
+    assert (folder / "a.md").read_text(encoding="utf-8") == "x"
+    assert client.get("/api/system/status").json()["workspace"]["path"] == str(folder)
 
 
 def test_put_workspace_name(client, tmp_path):

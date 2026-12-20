@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from workbench.api.deps import StateDep
 from workbench.state import AppState
 from workbench.workspace import (
+    NotAWorkspace,
     SourceDecl,
     WorkspaceConfig,
     WorkspaceError,
@@ -86,6 +87,9 @@ def wizard_workspace(body: WizardWorkspace, st: StateDep) -> WizardResult:
             return WizardResult(ok=True, message=f"已新建工作区。{git_msg}")
         st.open_workspace(path)
         return WizardResult(ok=True, message="已打开工作区")
+    except NotAWorkspace as e:
+        # 前端据 code 询问“要在这里初始化吗？”，确认后用 mode=create 重发
+        raise HTTPException(409, {"code": "not_workspace", "message": str(e)}) from e
     except WorkspaceError as e:
         raise HTTPException(400, str(e)) from e
     except OSError as e:

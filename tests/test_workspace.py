@@ -5,6 +5,7 @@ import pytest
 
 from workbench.env import EnvConfig, load_env, save_env
 from workbench.workspace import (
+    NotAWorkspace,
     WorkspaceError,
     create_workspace,
     is_valid_logical_name,
@@ -51,11 +52,49 @@ def test_create_workspace_without_git(tmp_path, monkeypatch):
     assert not (tmp_path / "w" / ".git").exists()
 
 
-def test_create_refuses_non_empty(tmp_path):
-    (tmp_path / "w").mkdir()
-    (tmp_path / "w" / "别的东西.txt").write_text("x", encoding="utf-8")
-    with pytest.raises(WorkspaceError, match="不是空文件夹"):
-        create_workspace(tmp_path / "w")
+def test_create_in_non_empty_folder_keeps_files(tmp_path):
+    ws = tmp_path / "研究资料"
+    (ws / "files").mkdir(parents=True)
+    (ws / "files" / "研报.pdf").write_bytes(b"pdf")
+    (ws / "笔记.md").write_text("原有内容", encoding="utf-8")
+    (ws / ".gitignore").write_text("*.tmp", encoding="utf-8")  # 末尾没有换行
+    create_workspace(ws)
+    assert (ws / "workspace.yaml").is_file()
+    assert (ws / "笔记.md").read_text(encoding="utf-8") == "原有内容"
+    assert (ws / "files" / "研报.pdf").read_bytes() == b"pdf"
+    lines = (ws / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "*.tmp"
+    assert "files/" in lines and "snapshots/" in lines
+
+
+def test_gitignore_not_duplicated(tmp_path):
+    ws = tmp_path / "w"
+    ws.mkdir()
+    (ws / ".gitignore").write_text("files/\nsnapshots/\n", encoding="utf-8")
+    create_workspace(ws)
+    assert (ws / ".gitignore").read_text(encoding="utf-8") == "files/\nsnapshots/\n"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="本机没有 git")
+def test_git_commits_only_own_files_in_non_empty_folder(tmp_path):
+    import subprocess
+
+    ws = tmp_path / "w"
+    ws.mkdir()
+    (ws / "私人资料.xlsx").write_bytes(b"x")
+    res = create_workspace(ws)
+    assert "原有文件没有自动加入" in res.git
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=ws, capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert sorted(tracked) == [".gitignore", "workspace.yaml"]
+
+
+def test_existing_git_repo_untouched(tmp_path):
+    ws = tmp_path / "w"
+    (ws / ".git").mkdir(parents=True)
+    res = create_workspace(ws)
+    assert "已经在 Git 管理下" in res.git
 
 
 def test_create_refuses_existing_workspace(tmp_path):
@@ -65,8 +104,10 @@ def test_create_refuses_existing_workspace(tmp_path):
 
 
 def test_load_non_workspace(tmp_path):
-    with pytest.raises(WorkspaceError, match="不是工作区"):
+    with pytest.raises(NotAWorkspace, match="还不是工作区"):
         load_workspace(tmp_path)
+    with pytest.raises(WorkspaceError, match="文件夹不存在"):
+        load_workspace(tmp_path / "无")
 
 
 @pytest.mark.parametrize(

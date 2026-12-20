@@ -21,6 +21,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message);
   }
@@ -45,6 +46,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = data?.detail;
+    if (detail && typeof detail === "object" && typeof detail.message === "string") {
+      throw new ApiError(res.status, detail.message, detail.code);
+    }
     const msg = typeof detail === "string" ? detail : `请求失败（${res.status}）`;
     throw new ApiError(res.status, msg);
   }

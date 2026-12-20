@@ -1,6 +1,6 @@
 // 首次启动向导：选工作区 → 登记数据源 → 看各应用在本机的可用级别（技术设计 10.3 第 4 步）。
 import { useState } from "react";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { useRefreshStatus, useSystemStatus } from "../api/hooks";
 import type { WizardResult } from "../api/types";
 import { useUi } from "../store/ui";
@@ -23,17 +23,21 @@ export function Wizard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // 打开的文件夹还不是工作区时，询问是否就地初始化
+  const [offerInit, setOfferInit] = useState<string | null>(null);
 
-  const submitWorkspace = async () => {
+  const submitWorkspace = async (asMode: "create" | "open" = mode) => {
     setBusy(true);
     setError(null);
+    setOfferInit(null);
     try {
-      const r = await api.post<WizardResult>("/api/wizard/workspace", { mode, path: path.trim(), name });
+      const r = await api.post<WizardResult>("/api/wizard/workspace", { mode: asMode, path: path.trim(), name });
       setMessage(r.message);
       await refresh();
       setStep(1);
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof ApiError && e.code === "not_workspace") setOfferInit(e.message);
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -78,14 +82,14 @@ export function Wizard() {
                 <div>
                   <b>新建工作区</b>
                   <br />
-                  <small>选一个空文件夹或新文件夹，例如 D:\投研工作区。会自动生成配置并开启本机修改历史（有 Git 时）。</small>
+                  <small>选一个新文件夹，或已经放了资料的文件夹，例如 D:\投研工作区。只补上工作台需要的几个文件，原有文件不动。</small>
                 </div>
               </button>
               <button className={`opt ${mode === "open" ? "on" : ""}`} onClick={() => setMode("open")}>
                 <div>
                   <b>打开已有工作区</b>
                   <br />
-                  <small>从其他电脑复制来的工作区，文件夹里应当有 workspace.yaml。</small>
+                  <small>以前建过、或从其他电脑复制来的工作区（文件夹里有 workspace.yaml）。</small>
                 </div>
               </button>
             </div>
@@ -99,9 +103,26 @@ export function Wizard() {
                 <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
             )}
+            {mode === "create" && (
+              <small>
+                会新增 workspace.yaml、config\pools\、files\、snapshots\，并在 .gitignore 里加上 files/、snapshots/；有 Git
+                时开启本机修改历史，原有文件不会自动提交。
+              </small>
+            )}
             {error && <div className="err-text">{error}</div>}
+            {offerInit && (
+              <div className="banner warn">
+                <span>{offerInit}。要把这个文件夹初始化为工作区吗？原有文件不会被改动。</span>
+                <span className="sp">
+                  <button onClick={() => setOfferInit(null)}>换一个文件夹</button>
+                  <button className="pri" disabled={busy} onClick={() => submitWorkspace("create")}>
+                    在这里初始化
+                  </button>
+                </span>
+              </div>
+            )}
             <div className="row" style={{ justifyContent: "flex-end" }}>
-              <button className="pri" disabled={!path.trim() || busy} onClick={submitWorkspace}>
+              <button className="pri" disabled={!path.trim() || busy} onClick={() => submitWorkspace()}>
                 {mode === "create" ? "新建并继续" : "打开并继续"}
               </button>
             </div>

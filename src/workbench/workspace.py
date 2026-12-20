@@ -46,7 +46,9 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
         label="看板取数表", kind="file", hint="Wind 取数的 Excel，例如 database01.xlsx"
     ),
     "wb_results": SourceDecl(
-        label="财务工作台结果表", kind="dir", hint="wb 导出的 Parquet 结果目录"
+        label="财务工作台结果表",
+        kind="dir",
+        hint="wb 导出的 Parquet 结果目录（wb 加上导出步骤后才有，现在可以跳过）",
     ),
     "finance_db": SourceDecl(label="财务数据库", kind="file", hint="finance.duckdb，工作台只读"),
 }
@@ -72,6 +74,10 @@ class WorkspaceError(Exception):
     pass
 
 
+class NotAWorkspace(WorkspaceError):
+    """文件夹存在但没有 workspace.yaml：向导会询问是否在这里初始化。"""
+
+
 def is_valid_logical_name(name: str) -> bool:
     return bool(_LOGICAL_NAME.match(name))
 
@@ -79,7 +85,9 @@ def is_valid_logical_name(name: str) -> bool:
 def load_workspace(path: Path) -> WorkspaceConfig:
     f = path / WORKSPACE_FILE
     if not f.is_file():
-        raise WorkspaceError(f"{path} 不是工作区：缺少 {WORKSPACE_FILE}")
+        if path.is_dir():
+            raise NotAWorkspace(f"{path} 还不是工作区（没有 {WORKSPACE_FILE}）")
+        raise WorkspaceError(f"文件夹不存在：{path}")
     try:
         return WorkspaceConfig.model_validate(read_yaml(f))
     except Exception as e:
@@ -104,14 +112,16 @@ class CreateResult(BaseModel):
 
 
 def create_workspace(path: Path, name: str = "我的研究") -> CreateResult:
-    """新建工作区。目录必须不存在或为空，避免把别的东西混进来。"""
+    """新建工作区。文件夹可以不存在、为空，也可以已经有东西：
+    只补上缺的 workspace.yaml、config/pools/、files/、snapshots/ 和 .gitignore 条目，
+    原有文件一律不动、不改名、不删除。"""
+    existing = False
     if path.exists():
         if not path.is_dir():
             raise WorkspaceError(f"{path} 已存在且不是文件夹")
         if (path / WORKSPACE_FILE).exists():
             raise WorkspaceError(f"{path} 已经是一个工作区，请选“打开已有工作区”")
-        if any(path.iterdir()):
-            raise WorkspaceError(f"{path} 不是空文件夹，请选一个空文件夹或新文件夹")
+        existing = any(path.iterdir())
     for sub in ("config/pools", "files", "snapshots"):
         (path / sub).mkdir(parents=True, exist_ok=True)
     cfg = WorkspaceConfig(
@@ -120,19 +130,42 @@ def create_workspace(path: Path, name: str = "我的研究") -> CreateResult:
         created_at=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
     save_workspace(path, cfg)
-    (path / ".gitignore").write_text(_GITIGNORE, encoding="utf-8", newline="\n")
+    _ensure_gitignore(path)
     runtime_dir(cfg.workspace_id)
-    return CreateResult(config=cfg, git=try_git_init(path))
+    return CreateResult(config=cfg, git=try_git_init(path, only_own_files=existing))
 
 
-def try_git_init(path: Path) -> str:
-    """尽力而为：没有 Git 或任何一步失败都只返回提示，不阻塞向导。"""
+def _ensure_gitignore(path: Path) -> None:
+    """已有 .gitignore 时只在末尾追加缺的条目。"""
+    gi = path / ".gitignore"
+    if not gi.exists():
+        gi.write_text(_GITIGNORE, encoding="utf-8", newline="\n")
+        return
+    text = gi.read_text(encoding="utf-8", errors="replace")
+    have = {line.strip() for line in text.splitlines()}
+    missing = [e for e in ("files/", "snapshots/") if e not in have]
+    if missing:
+        sep = "" if text.endswith("\n") or not text else "\n"
+        add = sep + "\n# 工作台：研报原文和数据快照不进 Git\n" + "\n".join(missing) + "\n"
+        with open(gi, "a", encoding="utf-8", newline="\n") as f:
+            f.write(add)
+
+
+def try_git_init(path: Path, only_own_files: bool = False) -> str:
+    """尽力而为：没有 Git 或任何一步失败都只返回提示，不阻塞向导。
+
+    only_own_files：文件夹里原本就有东西时，只提交工作台自己生成的文件，
+    不把原有文件（可能有大文件或敏感资料）自动加进 Git。
+    """
+    if (path / ".git").exists():
+        return "文件夹已经在 Git 管理下，没有自动提交，可以自己决定提交哪些文件"
     git = shutil.which("git")
     if not git:
         return "未检测到 Git，修改历史未开启，可以以后再开"
+    add = [git, "add", "--", WORKSPACE_FILE, ".gitignore"] if only_own_files else [git, "add", "-A"]
     cmds = [
         [git, "init", "-q"],
-        [git, "add", "-A"],
+        add,
         [
             git,
             "-c",
@@ -163,4 +196,6 @@ def try_git_init(path: Path) -> str:
         if r.returncode != 0:
             log.warning("git 初始化失败：%s %s", cmd[1:], r.stderr.strip())
             return "Git 初始化没有完成，不影响使用"
+    if only_own_files:
+        return "已开启修改历史（本机 Git），原有文件没有自动加入，可以自己决定提交哪些"
     return "已开启修改历史（本机 Git）"
