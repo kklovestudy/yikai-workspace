@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from workbench.env import EnvConfig, load_env, save_env
+from workbench.sources.excel import EXCEL_SUFFIXES, check_excel_busy
 from workbench.workspace import (
     SourceDecl,
     WorkspaceConfig,
@@ -20,7 +21,7 @@ from workbench.workspace import (
     runtime_dir,
 )
 
-SourceState = Literal["ok", "missing", "wrong_kind", "unconfigured", "error"]
+SourceState = Literal["ok", "busy", "missing", "wrong_kind", "unconfigured", "error"]
 
 
 class SourceStatus(BaseModel):
@@ -31,7 +32,7 @@ class SourceStatus(BaseModel):
     path: str | None = None
     state: SourceState
     mtime: str | None = None
-    detail: str | None = None  # state 为 error 时的原因
+    detail: str | None = None  # state 为 error / busy 时的原因，ok 时可能有提示
 
 
 @dataclass
@@ -153,9 +154,29 @@ class AppState:
     def source_statuses(self) -> list[SourceStatus]:
         return self.snapshot()[2]
 
+    # ---- 给任务框架用的小接口 ----
+    def current_workspace(self) -> tuple[Path, str] | None:
+        with self._lock:
+            ws = self.workspace
+            return (ws.path, ws.config.workspace_id) if ws else None
+
+    def source_path(self, name: str) -> Path | None:
+        with self._lock:
+            raw = self.env.sources.get(name)
+        return Path(raw) if raw else None
+
+    def source_usable(self, name: str) -> bool:
+        """路径登记了且在（被 Excel 占用也算可用，任务里再提示关闭 Excel）。"""
+        with self._lock:
+            decl = self.workspace.config.sources.get(name) if self.workspace else None
+            raw = self.env.sources.get(name)
+        if not decl or not raw:
+            return False
+        return _probe_path(raw, decl.kind)["state"] in ("ok", "busy")
+
 
 def _probe_path(path: str | None, kind: str) -> dict:
-    """M0 只看路径在不在、类型对不对；占用检测和内容校验在各数据源接入时补。"""
+    """路径在不在、类型对不对；Excel 文件再查是否被占用。内容校验在各数据源接入时补。"""
     if not path:
         return {"state": "unconfigured"}
     p = Path(path)
@@ -172,4 +193,13 @@ def _probe_path(path: str | None, kind: str) -> dict:
         mtime = datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
     except (OSError, ValueError, OverflowError):
         mtime = None
+    if kind == "file" and p.suffix.lower() in EXCEL_SUFFIXES:
+        try:
+            busy = check_excel_busy(p)
+        except OSError as e:
+            return {"state": "ok", "mtime": mtime, "detail": f"占用检测失败：{e}"}
+        if busy.busy:
+            return {"state": "busy", "mtime": mtime, "detail": busy.detail}
+        if busy.detail:
+            return {"state": "ok", "mtime": mtime, "detail": busy.detail}
     return {"state": "ok", "mtime": mtime}

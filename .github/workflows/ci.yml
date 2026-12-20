@@ -42,6 +42,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      # 全量测试也在 Windows 上跑：占用检测（只读不共享句柄）、目录改名、路径分隔符都和 Linux 不同
+      - name: Tests on Windows
+        run: uv run pytest -q
       - uses: actions/setup-node@v4
         with:
           node-version: 22

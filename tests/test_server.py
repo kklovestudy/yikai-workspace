@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -173,6 +175,9 @@ def test_wizard_flow(client, tmp_path):
     assert levels["screen"] == "unavailable"  # 还没有 current.json
     (snap / "current.json").write_text('{"version": "20261219_184201"}', encoding="utf-8")
     levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
+    assert levels["screen"] == "unavailable"  # 指向的版本目录不存在
+    (snap / "20261219_184201").mkdir()
+    levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
     assert levels["screen"] == "view"
 
     # Obsidian 库：选文件夹时一并登记路径
@@ -298,7 +303,8 @@ def test_sources_reject_relative_path(client, tmp_path):
     # 粘贴带引号的路径也能识别
     r = client.put("/api/env/sources", json={"board_xlsx": f'"{tmp_path}/a.xlsx"'}, headers=auth())
     assert r.status_code == 200
-    assert r.json()["board_xlsx"] == f"{tmp_path}/a.xlsx"
+    # Windows 上服务端会把 / 规范成 \
+    assert r.json()["board_xlsx"] == str(Path(f"{tmp_path}/a.xlsx"))
 
 
 def test_remove_obsidian_lib(client, tmp_path):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -70,6 +71,15 @@ def system_apps(st: StateDep) -> list[AppStatus]:
 
 @router.post("/system/shutdown")
 def shutdown(request: Request) -> dict:
-    """优雅停机：M0 还没有任务框架，直接通知 uvicorn 退出；任务框架上线后先等写入完成。"""
-    request.app.state.request_shutdown()
-    return {"ok": True}
+    """优雅停机：不再接新任务，取消排队和运行中的任务、等它们在步骤之间退出（最多 30 秒），
+    结束 SSE 连接，再通知 uvicorn 退出。先返回响应，收尾在后台线程里做。"""
+    app = request.app
+    busy = [r.id for r in app.state.tasks.runs(20) if r.status in ("queued", "running")]
+
+    def _bye() -> None:
+        app.state.tasks.shutdown(timeout=30)
+        app.state.bus.close()
+        app.state.request_shutdown()
+
+    threading.Thread(target=_bye, name="shutdown", daemon=True).start()
+    return {"ok": True, "cancelling": busy}

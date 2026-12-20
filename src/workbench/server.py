@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import html
+import logging
 import os
 import secrets
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -15,10 +17,16 @@ from fastapi.staticfiles import StaticFiles
 
 from workbench import PROGRAM_DIR, app_version
 from workbench.api import config as config_api
+from workbench.api import datasets as datasets_api
+from workbench.api import events as events_api
 from workbench.api import os as os_api
 from workbench.api import system as system_api
+from workbench.api import tasks as tasks_api
+from workbench.events import EventBus
 from workbench.security import LocalOnlyMiddleware, SecurityPolicy
 from workbench.state import AppState
+from workbench.tasks import TaskDef, TaskManager
+from workbench.workspace import runtime_dir
 
 TOKEN_META = '<meta name="workbench-token" content="{}">'
 
@@ -42,18 +50,45 @@ def create_app(
     dev: bool = False,
     token: str | None = None,
     request_shutdown: Callable[[], None] | None = None,
+    registry: dict[str, TaskDef] | None = None,
 ) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # 启动时就恢复上次留下的等待确认运行、清理半成品，不等第一次访问数据集
+        try:
+            app.state.tasks.store()
+        except Exception:
+            logging.getLogger(__name__).exception("启动恢复失败")
+        yield
+        # uvicorn 退出时：取消还在跑的任务（等待确认的保留到下次启动），结束 SSE 连接
+        app.state.tasks.shutdown(timeout=10)
+        app.state.bus.close()
+
     app = FastAPI(
         title="个人投研工作台",
         version=app_version(),
         docs_url="/api/docs" if dev else None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
+        lifespan=lifespan,
     )
     policy = SecurityPolicy(port=port, token=token or secrets.token_urlsafe(32), dev=dev)
     app.state.policy = policy
-    app.state.wb = AppState()
+    state = AppState()
+    app.state.wb = state
     app.state.request_shutdown = request_shutdown or (lambda: None)
+    app.state.bus = bus = EventBus()
+    app.state.sse_heartbeat = 15.0
+    if registry is None:
+        from workbench.tasks.builtin import REGISTRY as registry
+    app.state.tasks = TaskManager(
+        bus,
+        registry,
+        workspace=state.current_workspace,
+        logs_dir=lambda wid: runtime_dir(wid) / "logs",
+        source_path=state.source_path,
+        source_ok=state.source_usable,
+    )
 
     # 中间件后加的先执行：先查 Host / 令牌，再压缩
     app.add_middleware(GZipMiddleware, minimum_size=1024)
@@ -62,6 +97,9 @@ def create_app(
     app.include_router(system_api.router)
     app.include_router(config_api.router)
     app.include_router(os_api.router)
+    app.include_router(datasets_api.router)
+    app.include_router(tasks_api.router)
+    app.include_router(events_api.router)
 
     if dev:
 

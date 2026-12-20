@@ -2,6 +2,7 @@ import type { AppLevel, AppStatus, SourceState } from "../api/types";
 
 const SOURCE_TEXT: Record<SourceState, [string, string]> = {
   ok: ["ok", "可用"],
+  busy: ["w", "被 Excel 占用"],
   missing: ["e", "路径不存在"],
   wrong_kind: ["e", "类型不对"],
   unconfigured: ["g", "未登记"],
@@ -15,7 +16,8 @@ export function SourceBadge({ state, detail }: { state: SourceState; detail?: st
       <span className={`dot ${cls}`} />
       <small>
         {text}
-        {detail ? `（${detail}，可能是网络盘断开或 U 盘未插）` : ""}
+        {detail && state === "error" ? `（${detail}，可能是网络盘断开或 U 盘未插）` : ""}
+        {detail && state !== "error" ? `（${detail}）` : ""}
       </small>
     </span>
   );

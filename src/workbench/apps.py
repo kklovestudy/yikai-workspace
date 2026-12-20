@@ -13,9 +13,12 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from workbench.datasets import SNAPSHOTS_DIR, DatasetStore
 from workbench.state import SourceStatus
 
 Level = Literal["full", "view", "unavailable"]
+# 被 Excel 占用只是暂时读不了，应用仍算“数据源齐全”，刷新时再提示关闭 Excel
+USABLE = ("ok", "busy")
 
 
 @dataclass(frozen=True)
@@ -41,15 +44,11 @@ class AppStatus(BaseModel):
 
 
 def _has_snapshot(workspace: Path | None, domain: str) -> bool:
-    """工作区 snapshots/ 下有任一 <domain>.<名称>/current.json 就算有可查看的快照。"""
+    """工作区 snapshots/<domain>.<名称>/ 下有生效版本（current.json 指向的版本目录存在）
+    才算有可查看的快照；命名规则与 datasets/store.py 一致。"""
     if not workspace:
         return False
-    try:
-        return any(
-            (d / "current.json").is_file() for d in (workspace / "snapshots").glob(f"{domain}.*")
-        )
-    except OSError:
-        return False
+    return DatasetStore(workspace / SNAPSHOTS_DIR).has_current(domain)
 
 
 def app_statuses(sources: list[SourceStatus], workspace: Path | None) -> list[AppStatus]:
@@ -60,11 +59,11 @@ def app_statuses(sources: list[SourceStatus], workspace: Path | None) -> list[Ap
         for req in app.requires:
             if req == "obsidian:*":
                 libs = [s for s in sources if s.name.startswith("obsidian:")]
-                if not any(s.state == "ok" for s in libs):
+                if not any(s.state in USABLE for s in libs):
                     missing.append("Obsidian 库")
             else:
                 s = by_name.get(req)
-                if not s or s.state != "ok":
+                if not s or s.state not in USABLE:
                     missing.append(s.label if s else _default_label(req))
         if not missing:
             level: Level = "full"
