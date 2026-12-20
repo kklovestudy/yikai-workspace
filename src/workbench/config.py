@@ -46,7 +46,6 @@ def get_secret(name: str, required: bool = True) -> str | None:
     value = (os.getenv(name) or "").strip()
     if not value and required:
         raise RuntimeError(
-            f"未配置 {name}。请复制 .env.example 为 .env 并填写该项，"
-            "或在系统环境变量中设置。"
+            f"未配置 {name}。请复制 .env.example 为 .env 并填写该项，或在系统环境变量中设置。"
         )
     return value or None

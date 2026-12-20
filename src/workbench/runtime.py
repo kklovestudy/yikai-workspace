@@ -1,0 +1,97 @@
+"""运行态：workbench.lock（单实例与残留锁识别）和端口选择。"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+from workbench.env import env_dir
+from workbench.utils.fileio import atomic_write_text
+
+APP_ID = "invest-workbench"
+PORT_SPAN = 20  # 默认端口被占用时本次运行最多往后顺延几个
+
+
+def lock_file() -> Path:
+    return env_dir() / "workbench.lock"
+
+
+def read_lock() -> dict | None:
+    try:
+        data = json.loads(lock_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and "port" in data else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_lock(port: int, token: str | None = None) -> None:
+    """token 只写进本机用户目录下的锁文件，供 `python -m workbench stop` 走优雅停机；
+    网页拿不到这个文件，所以不削弱第 11 节的令牌防护。"""
+    f = lock_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "pid": os.getpid(),
+        "port": port,
+        "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    if token:
+        payload["token"] = token
+    atomic_write_text(f, json.dumps(payload))
+
+
+def clear_lock(only_pid: int | None = None) -> None:
+    """only_pid 给定时只删自己写的锁，避免误删后来启动的实例的锁。"""
+    if only_pid is not None:
+        cur = read_lock()
+        if cur and cur.get("pid") != only_pid:
+            return
+    try:
+        lock_file().unlink()
+    except FileNotFoundError:
+        pass
+
+
+def probe_health(port: int, timeout: float = 0.5) -> bool:
+    """请求 /api/health，确认端口上跑的就是工作台。"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as r:
+            return r.status == 200 and json.loads(r.read()).get("app") == APP_ID
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def running_instance_port() -> int | None:
+    """锁文件在且探活通过 → 返回端口；锁是断电或强杀留下的残留 → 清掉并返回 None。"""
+    lock = read_lock()
+    if not lock:
+        if lock_file().exists():
+            clear_lock()
+        return None
+    port = int(lock["port"])
+    if probe_health(port):
+        return port
+    clear_lock()
+    return None
+
+
+def port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def pick_port(preferred: int) -> int:
+    """只在本次运行顺延，不改写 env.yaml（端口一变浏览器本地存储的界面偏好就丢了）。"""
+    for p in range(preferred, min(preferred + PORT_SPAN, 65536)):
+        if port_free(p):
+            return p
+    raise RuntimeError(f"端口 {preferred}–{preferred + PORT_SPAN - 1} 都被占用")
