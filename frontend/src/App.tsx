@@ -4,6 +4,7 @@ import { useEventStream } from "./api/events";
 import { useSystemStatus } from "./api/hooks";
 import { Shell } from "./components/Shell";
 import { Wizard } from "./components/Wizard";
+import { Board } from "./pages/Board";
 import { DataCenter } from "./pages/DataCenter";
 import { Home } from "./pages/Home";
 import { Placeholder, StockPage } from "./pages/Placeholder";
@@ -28,7 +29,8 @@ export function App() {
       <Shell>
         <Routes>
           <Route path="/" element={<Home />} />
-          <Route path="/board" element={<Placeholder title="A股看板" milestone="M1" appId="board" note="4 个分页的序列与图表，包装现有 engine.py。" />} />
+          <Route path="/board" element={<Board />} />
+          <Route path="/board/:page" element={<Board />} />
           <Route path="/screen" element={<Placeholder title="财务筛选" milestone="M2" appId="screen" note="低估、兑现型、叙事反算、季报跟踪、PB-ROE，读取 wb 导出的 Parquet。" />} />
           <Route path="/kb" element={<Placeholder title="研究知识库" milestone="M3" appId="kb" note="评级表、公司档案、催化剂与验证点、待补清单，扫描 Obsidian 库。" />} />
           <Route path="/data" element={<DataCenter />} />

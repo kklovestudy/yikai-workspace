@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from workbench import PROGRAM_DIR, app_version
+from workbench.api import board as board_api
 from workbench.api import config as config_api
 from workbench.api import datasets as datasets_api
 from workbench.api import events as events_api
@@ -98,6 +99,7 @@ def create_app(
     app.include_router(config_api.router)
     app.include_router(os_api.router)
     app.include_router(datasets_api.router)
+    app.include_router(board_api.router)
     app.include_router(tasks_api.router)
     app.include_router(events_api.router)
 
