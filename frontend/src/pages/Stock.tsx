@@ -1,11 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// 个股一页通（M2 基础版，不含“研究”标签）：估值与筛选命中、PB 历史分位、财务序列、兑现率、PB-ROE 记录、筹码结构。
-// 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情取数、股票池、评级目标价在后续版本接入。
+// 个股一页通：估值与筛选命中、PB 历史分位、财务序列、兑现率、PB-ROE 记录、筹码结构，
+// “研究”标签是研究知识库的公司档案（M3，Obsidian 一页纸 + 边际变化）。
+// 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情取数、股票池在后续版本接入。
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload, type WindowStat } from "../api/fin";
 import { Chart } from "../board/Chart";
+import { KbCompany } from "../components/KbProfile";
+import { useKbCompany } from "../api/kb";
 import { fmt, type Fmt } from "../lib/fin";
 import { useListCtx } from "../store/listctx";
 
@@ -26,7 +29,10 @@ export function Stock() {
   const nav = useNavigate();
   const ctx = useListCtx((s) => s.ctx);
   const q = useStock(code);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [sp] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (TABS.find(([k]) => k === sp.get("tab"))?.[0] ?? "overview") as Tab);
+  const kb = useKbCompany(code);
+  const kbName = kb.data?.profiles[0]?.company ?? kb.data?.timeline[0]?.company;
   const inCtx = ctx && ctx.codes.includes(code) ? ctx : null;
   const idx = inCtx ? inCtx.codes.indexOf(code) : -1;
   const move = (d: number) => {
@@ -50,7 +56,13 @@ export function Stock() {
 
   if (q.error) {
     const msg = q.error instanceof ApiError && q.error.status === 404 ? q.error.message : (q.error as Error).message;
-    return <div className="fin card"><h2>{code}</h2><div className="banner warn">{msg}</div></div>;
+    // 没读财务结果时，研究档案照常能看
+    return (
+      <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="card"><h2 style={{ margin: 0 }}>{kbName ?? code} <small className="muted">{code}</small></h2><div className="banner warn">{msg}</div></div>
+        <KbCompany code={code} />
+      </div>
+    );
   }
   const d = q.data;
   return (
@@ -67,17 +79,17 @@ export function Stock() {
       )}
       {!d ? <div className="card muted">读取中…</div> : (
         <>
-          <Head d={d} />
+          <Head d={d} kbName={kbName} />
           <div className="tabs">
             {TABS.map(([k, l]) => (
-              <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>{l}{k === "res" ? <small> M3</small> : null}</button>
+              <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>{l}{k === "res" && kb.data?.profiles[0]?.rating ? <small> {kb.data.profiles[0].rating}</small> : null}</button>
             ))}
           </div>
           {tab === "overview" && <Overview d={d} />}
           {tab === "fin" && <Fin d={d} />}
           {tab === "chip" && <Chip d={d} />}
           {tab === "res" && (
-            <div className="card"><h3>研究</h3><p className="muted" style={{ margin: 0 }}>公司一页纸、边际变化时间线、相关纪要与研报在 M3 接入 Obsidian 编目后显示。</p></div>
+            <KbCompany code={code} />
           )}
         </>
       )}
@@ -89,7 +101,7 @@ function Kpi({ v, label }: { v: string; label: string }) {
   return <div className="kpi"><b>{v}</b><span>{label}</span></div>;
 }
 
-function Head({ d }: { d: StockPayload }) {
+function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
   const s = d.security, m = d.main;
   const date = d.meta.数据日期?.行情快照日;
   const pair = s.market === "A" ? s.hk_code : s.a_code;
@@ -97,7 +109,7 @@ function Head({ d }: { d: StockPayload }) {
     <div className="card qhead">
       <div className="kpis">
         <div>
-          <h1>{s.name || s.code}<small>{s.code}</small></h1>
+          <h1>{s.name || kbName || s.code}<small>{s.code}</small></h1>
           <div className="meta" style={{ marginTop: 4 }}>
             {s.sw_l1 && <span>{s.sw_l1}</span>}
             <span>{s.market === "HK" ? "港股 · HKD" : "A股 · CNY"}</span>

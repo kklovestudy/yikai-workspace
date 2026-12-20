@@ -1,0 +1,34 @@
+/* 研究知识库与公司档案（PRD 7）。评级、影响方向是非涨跌语义，不用红涨绿跌。 */
+.pill.rb { background: var(--tint-blue); color: var(--blue); }
+.pill.u { background: transparent; color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); border: 1px dashed var(--line); }
+.kb .onepager { gap: 4px; }
+.kb details { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.kb details:last-child { border-bottom: 0; }
+.kb details > summary { cursor: pointer; font-weight: 700; color: var(--teal); display: flex; gap: 10px; align-items: center; list-style: none; padding: 4px 0; }
+.kb details > summary::before { content: "▸"; color: var(--soft); font-weight: 400; }
+.kb details[open] > summary::before { content: "▾"; }
+.kb .mdv { font-size: 14px; line-height: 1.7; overflow-x: auto; }
+.kb .mdv p { margin: 6px 0; }
+.kb .mdv ul, .kb .mdv ol { margin: 4px 0; padding-left: 1.4em; }
+.kb .mdv h3, .kb .mdv h4 { font-size: 14px; margin: 12px 0 4px; }
+.kb .mdv blockquote { margin: 6px 0; padding: 6px 12px; border-left: 3px solid var(--line); background: var(--quote, var(--hl)); color: var(--ink); }
+.kb .mdv table { border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.kb .mdv th, .kb .mdv td { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; }
+.kb .mdv th { background: var(--chip); }
+.kb .mdv img { max-width: 100%; }
+.kb .mdv code { font-size: 12px; background: var(--chip); padding: 0 3px; }
+.kb ol.tl { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 14px; }
+.kb ol.tl > li { border-left: 2px solid var(--line); padding-left: 14px; display: flex; flex-direction: column; gap: 6px; }
+.kb .tlh { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.kb .tlh b { font-family: var(--font-num); }
+.kb .tlt { font-weight: 600; }
+.kb ol.tl dl.kv2 { grid-template-columns: 9em 1fr; }
+.kb ol.tl dd ul { margin: 0; padding-left: 1.2em; }
+.kb .btnlink { border: 1px solid var(--line); padding: 4px 10px; text-decoration: none; font-size: 13px; }
+.kb td.ev { max-width: 22em; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; }
+.kb td.wrap { white-space: normal; min-width: 18em; }
+.kb td.warnc { color: var(--amber); font-weight: 700; }
+.kb h4.mh { margin: 14px 0 4px; font-size: 13px; color: var(--soft); }
+.kb .mdv > :first-child { margin-top: 0; }
+.kb .mdv > :last-child { margin-bottom: 0; }
+.kb ol.tl dl.kv2 dt { padding-top: 1px; }

@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import type { Catalyst, RatingRow } from "../api/kb";
+import { dirClass, dirText, groupByMonth, sortRatings, upsideText } from "./kb";
+import { preprocess, renderMd } from "./md";
+
+const ctx = { vault: "食饮", folder: "甲公司_600001.SH" };
+
+describe("md", () => {
+  it("双链变普通文字，图片走库内代理", () => {
+    const s = preprocess("见 [[纪要|会议纪要]] 和 [[资料索引#A]]，图 ![[chart.png]]，附件 ![[模型.xlsx]]", ctx);
+    expect(s).toContain("见 会议纪要 和 资料索引");
+    expect(s).toContain("/api/kb/asset?vault=%E9%A3%9F%E9%A5%AE&path=");
+    expect(s).toContain("〔附件：模型.xlsx〕");
+  });
+  it("库里的原始 HTML 和 javascript: 链接不执行", () => {
+    const h = renderMd('<script>alert(1)</script> [x](javascript:alert(1)) ![a](img/a.png)', ctx);
+    expect(h).not.toContain("<script>");
+    expect(h).not.toContain('href="javascript:');
+    expect(h).toContain("/api/kb/asset?vault=");
+  });
+  it("提示框按引用块显示，表格照常渲染", () => {
+    const h = renderMd("> [!note] 注意\n\n| a | b |\n| - | - |\n| 1 | 2 |", ctx);
+    expect(h).toContain("<blockquote>");
+    expect(h).toContain("<strong>note</strong>");
+    expect(h).toContain("<table>");
+  });
+});
+
+describe("kb", () => {
+  it("影响方向：规范值原样，不规范的取短语", () => {
+    expect(dirText("正面", "正面（x）")).toBe("正面");
+    expect(dirText("", "中性偏正面（单季改善），但……")).toBe("中性偏正面");
+    expect(dirClass("")).toBe("u");
+    expect(upsideText(0.123)).toBe("+12.3%");
+    expect(upsideText(null)).toBe("-");
+  });
+  it("评级表排序：空值排最后", () => {
+    const rows = [{ company: "a", upside: null }, { company: "b", upside: 0.2 }, { company: "c", upside: -0.1 }] as RatingRow[];
+    expect(sortRatings(rows, "upside", -1).map((r) => r.company)).toEqual(["b", "c", "a"]);
+    expect(sortRatings(rows, "upside", 1).map((r) => r.company)).toEqual(["c", "b", "a"]);
+  });
+  it("催化剂按截止月分组，读不出日期的放最后", () => {
+    const rows = [{ due: "" }, { due: "2026-12-31" }, { due: "2026-10-31" }] as Catalyst[];
+    expect(groupByMonth(rows).map(([k]) => k)).toEqual(["2026-10 前", "2026-12 前", "日期待定"]);
+  });
+});

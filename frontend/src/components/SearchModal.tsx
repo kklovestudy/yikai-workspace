@@ -10,7 +10,7 @@ interface Item {
   go: string;
 }
 
-/** 全局搜索（Ctrl K）：股票（代码、名称、拼音首字母）、应用、数据集。 */
+/** 全局搜索（Ctrl K）：股票（代码、名称、拼音首字母）、研究知识库里的公司、应用、数据集。 */
 export function SearchModal({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -32,6 +32,15 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
         sub: [s.market === "HK" ? "港股" : "A股", s.sw_l1].filter(Boolean).join(" · "),
         go: `/stock/${encodeURIComponent(s.code)}`,
       })),
+      ...(data.research ?? [])
+        .filter((r) => !data.stocks.some((s) => s.code === r.code))
+        .map((r) => ({
+          key: `r:${r.vault}:${r.code}`,
+          group: "研究",
+          label: `${r.company}  ${r.code ?? ""}`,
+          sub: [r.vault, r.industry, r.rating].filter(Boolean).join(" · "),
+          go: `/stock/${encodeURIComponent(r.code ?? "")}?tab=res`,
+        })),
       ...data.apps.map((a) => ({ key: `a:${a.id}`, group: "应用", label: a.label, go: a.path })),
       ...data.datasets.map((d) => ({ key: `d:${d.id}`, group: "数据集", label: d.label, sub: d.id, go: "/data" })),
     ];

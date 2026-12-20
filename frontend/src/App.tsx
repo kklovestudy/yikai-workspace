@@ -7,6 +7,7 @@ import { Wizard } from "./components/Wizard";
 import { Board } from "./pages/Board";
 import { DataCenter } from "./pages/DataCenter";
 import { Home } from "./pages/Home";
+import { Kb } from "./pages/Kb";
 import { Placeholder } from "./pages/Placeholder";
 import { Screen } from "./pages/Screen";
 import { Stock } from "./pages/Stock";
@@ -34,7 +35,7 @@ export function App() {
           <Route path="/board" element={<Board />} />
           <Route path="/board/:page" element={<Board />} />
           <Route path="/screen" element={<Screen />} />
-          <Route path="/kb" element={<Placeholder title="研究知识库" milestone="M3" appId="kb" note="评级表、公司档案、催化剂与验证点、待补清单，扫描 Obsidian 库。" />} />
+          <Route path="/kb" element={<Kb />} />
           <Route path="/data" element={<DataCenter />} />
           <Route path="/tasks" element={<TaskCenter />} />
           <Route path="/stock/:code" element={<Stock />} />

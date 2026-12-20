@@ -88,6 +88,7 @@ export interface SearchResult {
   stocks: Security[];
   apps: { id: string; label: string; path: string }[];
   datasets: { id: string; label: string }[];
+  research?: { company: string; code: string | null; vault: string; industry: string; rating: string }[];
 }
 
 export function rowsOf(f: Frame | null | undefined): Row[] {
