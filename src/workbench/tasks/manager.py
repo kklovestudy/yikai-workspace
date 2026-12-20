@@ -131,6 +131,11 @@ class TaskContext:
         self.staged: list[tuple[StagedVersion, Manifest | None]] = []
 
     @property
+    def workspace_id(self) -> str | None:
+        ws = self._mgr._workspace()
+        return ws[1] if ws and ws[0] == self.workspace else None
+
+    @property
     def run_id(self) -> str:
         return self._run.info.id
 
@@ -163,6 +168,9 @@ class TaskContext:
 
     def source_path(self, name: str) -> Path | None:
         return self._mgr._source_path(name)
+
+    def source_names(self, prefix: str = "") -> list[str]:
+        return [n for n in self._mgr._source_names() if n.startswith(prefix)]
 
     def stage(self, dataset_id: str) -> StagedVersion:
         if not self.store:
@@ -207,6 +215,7 @@ class TaskManager:
         logs_dir: Callable[[str], Path],
         source_path: Callable[[str], Path | None] = lambda name: None,
         source_ok: Callable[[str], bool] = lambda name: True,
+        source_names: Callable[[], list[str]] = list,
     ) -> None:
         self.bus = bus
         self.registry = registry
@@ -214,6 +223,7 @@ class TaskManager:
         self._logs_dir = logs_dir  # workspace_id -> 本机环境目录下的 logs/
         self._source_path_fn = source_path
         self._source_ok = source_ok
+        self._source_names = source_names
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._runs: dict[str, _Run] = {}

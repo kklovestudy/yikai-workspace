@@ -7,7 +7,10 @@ import { Wizard } from "./components/Wizard";
 import { Board } from "./pages/Board";
 import { DataCenter } from "./pages/DataCenter";
 import { Home } from "./pages/Home";
-import { Placeholder, StockPage } from "./pages/Placeholder";
+import { Kb } from "./pages/Kb";
+import { Placeholder } from "./pages/Placeholder";
+import { Screen } from "./pages/Screen";
+import { Stock } from "./pages/Stock";
 import { TaskCenter } from "./pages/TaskCenter";
 import { useUi } from "./store/ui";
 
@@ -31,11 +34,11 @@ export function App() {
           <Route path="/" element={<Home />} />
           <Route path="/board" element={<Board />} />
           <Route path="/board/:page" element={<Board />} />
-          <Route path="/screen" element={<Placeholder title="财务筛选" milestone="M2" appId="screen" note="低估、兑现型、叙事反算、季报跟踪、PB-ROE，读取 wb 导出的 Parquet。" />} />
-          <Route path="/kb" element={<Placeholder title="研究知识库" milestone="M3" appId="kb" note="评级表、公司档案、催化剂与验证点、待补清单，扫描 Obsidian 库。" />} />
+          <Route path="/screen" element={<Screen />} />
+          <Route path="/kb" element={<Kb />} />
           <Route path="/data" element={<DataCenter />} />
           <Route path="/tasks" element={<TaskCenter />} />
-          <Route path="/stock/:code" element={<StockPage />} />
+          <Route path="/stock/:code" element={<Stock />} />
           <Route path="*" element={<Placeholder title="页面不存在" milestone="—" note="请从左侧导航进入。" />} />
         </Routes>
       </Shell>

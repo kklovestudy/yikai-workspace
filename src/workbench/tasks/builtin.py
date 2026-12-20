@@ -1,7 +1,11 @@
-"""内置任务。财务结果读取等管道在 M2 加进 REGISTRY。
+"""内置任务。
 
 - board.build：生成A股看板（M1），占用检测 → 整份读取 → 契约校验 → engine.py 计算 →
   写 board.overview / rotation / style / topic 四个分页数据集，见 modules/board/pipeline.py；
+- fin.import：读取财务结果（M2），按契约读 wb 导出的 Parquet 结果表 → 写 fin.* 数据集和
+  标的主数据 ref.security_master，见 modules/fin/pipeline.py；
+- kb.scan：扫描研究知识库（M3），只读各 Obsidian 库第一层公司目录的公司主页和边际变化 →
+  写 kb.* 数据集（公司档案、边际变化、催化剂、待补清单），见 modules/kb/pipeline.py；
 - board.contract_check：看板取数表契约校验（占用检测 → 整份读取 → 17 张表的表头与关键列核对），
   不写数据集，结果在任务中心看；生成看板时同样的检查是前置步骤；
 - demo.sample：演示任务，分步写一个小数据集 demo.sample，可模拟警告级，用来走通
@@ -14,6 +18,8 @@ import datetime as dt
 import random
 
 from workbench.modules.board.pipeline import board_build
+from workbench.modules.fin.pipeline import fin_import
+from workbench.modules.kb.pipeline import kb_scan
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -108,6 +114,25 @@ REGISTRY: dict[str, TaskDef] = {
             run=board_contract_check,
             description="检查 database01.xlsx 是否被 Excel 占用，核对 17 张分表的表头位置和关键列，有错误值就列出位置",
             requires=("board_xlsx",),
+        ),
+        TaskDef(
+            type="fin.import",
+            label="读取财务结果",
+            group="fin",
+            run=fin_import,
+            description="读 wb 导出的 Parquet 结果表（个股主表、季报跟踪、兑现率、PB-ROE、财务序列、筹码），"
+            "按列名校验后写入财务筛选和个股一页通用的数据集，并更新标的主数据",
+            requires=("wb_results",),
+        ),
+        TaskDef(
+            type="kb.scan",
+            label="扫描研究知识库",
+            group="kb",
+            run=kb_scan,
+            description="只读各 Obsidian 库第一层公司目录里的公司主页和边际变化，生成公司档案、评级表、"
+            "催化剂与验证点、待补清单；文件没变时不写新版本",
+            requires=("obsidian:*",),
+            params={"full": "全量重扫（忽略解析缓存）"},
         ),
         TaskDef(
             type="demo.sample",

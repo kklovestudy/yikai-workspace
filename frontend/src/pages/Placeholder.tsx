@@ -1,4 +1,3 @@
-import { useParams } from "react-router-dom";
 import { useSystemStatus } from "../api/hooks";
 import { DegradeBanner } from "../components/Status";
 
@@ -26,9 +25,4 @@ export function Placeholder({ title, milestone, appId, note }: Props) {
       </div>
     </>
   );
-}
-
-export function StockPage() {
-  const { code } = useParams();
-  return <Placeholder title={`个股一页通 · ${code ?? ""}`} milestone="M2" note="行情估值、估值分位、财务序列、筛选命中、股票池、评级目标价、筹码、研究。" />;
 }

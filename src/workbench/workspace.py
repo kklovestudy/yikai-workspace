@@ -48,10 +48,18 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
     "wb_results": SourceDecl(
         label="财务工作台结果表",
         kind="dir",
-        hint="wb 导出的 Parquet 结果目录（wb 加上导出步骤后才有，现在可以跳过）",
+        hint="wb 导出的 Parquet 结果目录：财务工作台\\导出\\工作台结果",
     ),
     "finance_db": SourceDecl(label="财务数据库", kind="file", hint="finance.duckdb，工作台只读"),
 }
+
+
+class KbConfig(BaseModel):
+    """研究知识库编目设置（技术设计 6.4）：排除清单追加在默认清单之后，支持 * 通配。"""
+
+    exclude: list[str] = Field(default_factory=list)
+    stale_days: int = Field(default=90, ge=1, le=3650)
+    pending_levels: list[str] = Field(default_factory=lambda: ["L1"])
 
 
 class WorkspaceConfig(BaseModel):
@@ -60,6 +68,7 @@ class WorkspaceConfig(BaseModel):
     name: str = "我的研究"
     created_at: str = ""
     sources: dict[str, SourceDecl] = Field(default_factory=lambda: dict(DEFAULT_SOURCES))
+    kb: KbConfig = Field(default_factory=KbConfig)
 
     @field_validator("sources")
     @classmethod

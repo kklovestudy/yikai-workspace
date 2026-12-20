@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { useSystemStatus } from "../api/hooks";
 import { PALETTE_LABEL, resolveTheme, useUi } from "../store/ui";
 import { Icons } from "./Icons";
+import { SearchModal } from "./SearchModal";
 
 const NAV = [
   { to: "/", label: "首页", icon: Icons.home, end: true },
@@ -33,6 +34,18 @@ export function Shell({ children }: { children: ReactNode }) {
   const { data: status } = useSystemStatus();
   const [confirmExit, setConfirmExit] = useState(false);
   const [exited, setExited] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -92,9 +105,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <button className="ghost" onClick={toggleCollapsed} aria-label="收起或展开侧边栏" title="收起/展开侧边栏" style={{ padding: "6px 8px" }}>
             {Icons.sidebar}
           </button>
-          <div className="sbox" title="全局搜索在 M2 接入">
-            {Icons.search}搜索股票、文档、数据集、应用（M2 接入）<kbd>Ctrl K</kbd>
-          </div>
+          <button className="sbox" onClick={() => setSearchOpen(true)} title="全局搜索">
+            {Icons.search}搜索股票、数据集、应用<kbd>Ctrl K</kbd>
+          </button>
           <div className="env">
             {status?.dev && <span className="pill a" style={{ marginRight: 6 }}>开发模式</span>}
             127.0.0.1:{status?.port ?? "…"}
@@ -103,6 +116,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         <main className="page">{children}</main>
       </div>
+      {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}
       {confirmExit && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirmExit(false)}>
           <div className="modal" role="dialog" aria-label="退出工作台">

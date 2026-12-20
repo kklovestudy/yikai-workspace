@@ -5,6 +5,8 @@ import { App } from "./App";
 import "./styles/theme.css";
 import "./styles/base.css";
 import "./styles/board.css";
+import "./styles/fin.css";
+import "./styles/kb.css";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 5_000 } },
