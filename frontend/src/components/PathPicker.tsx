@@ -79,7 +79,7 @@ export function PathPicker({ mode, title, initialPath, onPick, onClose }: Props)
           <input
             type="text"
             value={input}
-            placeholder="输入完整路径后回车，例如 D:\\投研工作区"
+            placeholder="输入完整路径后回车，例如 D:\投研工作区"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && go(input.trim() || null)}
           />

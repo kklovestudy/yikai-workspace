@@ -98,20 +98,32 @@ def wizard_workspace(body: WizardWorkspace, st: StateDep) -> WizardResult:
 
 class ObsidianLib(BaseModel):
     name: str = Field(min_length=1, max_length=40)
+    path: str | None = None  # 给了就顺便登记本机路径
 
 
-@router.post("/wizard/obsidian", response_model=WorkspaceConfig)
-def add_obsidian_lib(body: ObsidianLib, st: StateDep) -> WorkspaceConfig:
-    """在工作区里声明一个 Obsidian 库逻辑名（obsidian:<库名>），路径随后在本机登记。"""
+class ObsidianResult(BaseModel):
+    name: str  # 逻辑名 obsidian:<库名>
+    is_vault: bool | None  # 路径下有没有 .obsidian 文件夹；没给路径时为 None
+
+
+@router.post("/wizard/obsidian", response_model=ObsidianResult)
+def add_obsidian_lib(body: ObsidianLib, st: StateDep) -> ObsidianResult:
+    """在工作区里声明一个 Obsidian 库逻辑名（obsidian:<库名>），可同时登记本机路径。"""
     ws = _require_ws(st)
-    key = f"obsidian:{body.name.strip()}"
-    if not is_valid_logical_name(key):
-        raise HTTPException(400, '库名不能包含 / \\ : * ? " < > |')
+    lib = body.name.strip()
+    key = f"obsidian:{lib}"
+    if not lib or not is_valid_logical_name(key):
+        raise HTTPException(400, '库名不能为空，也不能包含 / \\ : * ? " < > |')
+    is_vault = None
+    if body.path:
+        p = Path(body.path.strip())
+        if not p.is_dir():
+            raise HTTPException(400, f"文件夹不存在：{p}")
+        is_vault = (p / ".obsidian").is_dir()
     sources = dict(ws.config.sources)
-    sources.setdefault(
-        key,
-        SourceDecl(label=f"Obsidian · {body.name.strip()}", kind="dir", hint="Obsidian 库根目录"),
-    )
-    cfg = ws.config.model_copy(update={"sources": sources})
-    st.update_workspace(cfg)
-    return cfg
+    if key not in sources:
+        sources[key] = SourceDecl(label=f"Obsidian · {lib}", kind="dir", hint="Obsidian 库根目录")
+        st.update_workspace(ws.config.model_copy(update={"sources": sources}))
+    if body.path:
+        st.set_source_paths({key: body.path.strip()})
+    return ObsidianResult(name=key, is_vault=is_vault)

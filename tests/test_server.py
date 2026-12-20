@@ -171,12 +171,18 @@ def test_wizard_flow(client, tmp_path):
     levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
     assert levels["screen"] == "view"
 
-    # Obsidian 库
-    r = client.post("/api/wizard/obsidian", json={"name": "食饮库"}, headers=auth())
-    assert r.status_code == 200
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    client.put("/api/env/sources", json={"obsidian:食饮库": str(vault)}, headers=auth())
+    # Obsidian 库：选文件夹时一并登记路径
+    vault = tmp_path / "食饮 库"
+    (vault / ".obsidian").mkdir(parents=True)
+    r = client.post(
+        "/api/wizard/obsidian", json={"name": "食饮 库", "path": str(vault)}, headers=auth()
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"name": "obsidian:食饮 库", "is_vault": True}
+    r = client.post(
+        "/api/wizard/obsidian", json={"name": "无库", "path": str(tmp_path / "无")}, headers=auth()
+    )
+    assert r.status_code == 400
     levels = {a["id"]: a["level"] for a in client.get("/api/system/apps").json()}
     assert levels["kb"] == "full"
 

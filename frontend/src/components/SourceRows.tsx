@@ -57,27 +57,80 @@ export function SourceRow({ s }: { s: SourceStatus }) {
   );
 }
 
+function baseName(p: string): string {
+  return p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+}
+
+/** 添加 Obsidian 库：先选库所在的文件夹，库名默认取文件夹名，可以改。 */
 export function AddObsidianLib() {
   const refresh = useRefreshStatus();
+  const [picking, setPicking] = useState(false);
+  const [path, setPath] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
   const add = async () => {
+    if (!path || !name.trim()) return;
+    setBusy(true);
     setError(null);
     try {
-      await api.post("/api/wizard/obsidian", { name: name.trim() });
+      const r = await api.post<{ name: string; is_vault: boolean | null }>("/api/wizard/obsidian", {
+        name: name.trim(),
+        path,
+      });
+      setNote(r.is_vault === false ? `已添加。提示：${path} 里没有 .obsidian 文件夹，请确认选的是库的根目录。` : "已添加");
+      setPath(null);
       setName("");
       await refresh();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
+
   return (
-    <div className="row" style={{ paddingTop: 10 }}>
-      <input type="text" value={name} placeholder="Obsidian 库名，例如 食饮库" onChange={(e) => setName(e.target.value)} />
-      <button disabled={!name.trim()} onClick={add}>
-        添加 Obsidian 库
-      </button>
-      {error && <span className="err-text">{error}</span>}
+    <div style={{ paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      {path ? (
+        <div className="row">
+          <small style={{ wordBreak: "break-all", flex: "1 1 100%" }}>库文件夹：{path}</small>
+          <small>库名</small>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            autoFocus
+          />
+          <button onClick={() => setPath(null)}>取消</button>
+          <button className="pri" disabled={!name.trim() || busy} onClick={add}>
+            添加
+          </button>
+        </div>
+      ) : (
+        <div className="row">
+          <button onClick={() => setPicking(true)}>+ 添加 Obsidian 库…</button>
+          <small>可以添加多个库，例如食饮库、医药库</small>
+        </div>
+      )}
+      {error && <div className="err-text">{error}</div>}
+      {note && !error && <small>{note}</small>}
+      {picking && (
+        <PathPicker
+          mode="dir"
+          title="选择 Obsidian 库的根目录（里面有 .obsidian 文件夹）"
+          onClose={() => setPicking(false)}
+          onPick={(p) => {
+            setPicking(false);
+            setPath(p);
+            setName(baseName(p).slice(0, 40));
+            setNote(null);
+            setError(null);
+          }}
+        />
+      )}
     </div>
   );
 }
