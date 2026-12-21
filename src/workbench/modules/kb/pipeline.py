@@ -5,6 +5,7 @@
 - 指纹和当前 kb.meta 相同、又不是全量重扫时不写新版本，任务摘要写“没有变化”，避免每次启动
   都多一份快照。
 - 解析缓存放本机环境目录（可重建，不复制），全量重扫忽略缓存。
+- 某个库读不到时沿用它上次编目的数据，并在扫描摘要和知识库页写明；全部读不到时任务失败、数据不变。
 - 只读库，不改库里的任何文件。
 """
 
@@ -13,10 +14,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from workbench.modules.kb.catalog import (
     CatalogResult,
     KbSettings,
     Vault,
+    counts,
     fingerprint,
     scan,
 )
@@ -91,9 +95,48 @@ def _master(store):
     p = store.current_path(MASTER_DATASET) if store else None
     if not p:
         return None
-    import pandas as pd
-
     return pd.read_parquet(p / DATA_FILE)
+
+
+def keep_unreadable(res: CatalogResult, store, prev: dict | None) -> list[str]:
+    """读不到的库沿用上次编目的数据，返回沿用说明（就地改 res）。
+
+    库断开（网盘没挂载、移动硬盘没插）时扫描结果里没有它的公司，直接生效会让这些公司从评级表、覆盖池和
+    自动取数范围里无声消失。目录还在、但一个公司目录都没有，而上次有，也按读不到处理（网盘没同步下来）。
+    确实不要的库，到数据中心取消登记后就不再沿用。
+    """
+    old_vaults = {v["lib"]: v for v in (prev or {}).get("vaults", [])}
+    notes: list[str] = []
+    keep: list[str] = []
+    for i, v in enumerate(res.summary["vaults"]):
+        old = old_vaults.get(v["lib"])
+        if not old or not old.get("folders"):
+            continue
+        if not v["error"] and v["folders"]:
+            continue
+        since = old.get("kept_from") or prev.get("scanned_at", "")
+        reason = v["error"] or "库目录是空的，可能还没同步下来"
+        n = old.get("profiles", 0)
+        res.summary["vaults"][i] = {
+            **old, "root": v["root"], "kept_from": since,
+            "error": f"{reason}；沿用 {since[:16].replace('T', ' ')} 扫描的 {n} 家公司",
+        }
+        keep.append(v["lib"])
+        notes.append(f"{v['lib']}库读不到，沿用上次的 {n} 家公司")
+    if not keep:
+        return notes
+    for attr, ds in (("companies", "kb.company_profile"), ("changes", "kb.marginal_change"),
+                     ("catalysts", "kb.catalysts"), ("pending", "kb.pending")):
+        p = store.current_path(ds)
+        if not p:
+            continue
+        new = getattr(res, attr)
+        old_rows = pd.read_parquet(p / DATA_FILE).reindex(columns=new.columns)
+        old_rows = old_rows[old_rows["vault"].isin(keep)]
+        if len(old_rows):
+            setattr(res, attr, pd.concat([new, old_rows], ignore_index=True) if len(new) else old_rows)
+    res.summary.update(counts(res.companies, res.changes, res.catalysts, res.pending))
+    return notes
 
 
 def compute_fingerprint(vaults: list[Vault], settings: KbSettings, store) -> str:
@@ -139,6 +182,11 @@ def kb_scan(ctx) -> None:
     ctx.log(f"解析 {res.parsed} 个文件，沿用缓存 {res.reused} 个")
     if all(v["error"] for v in res.summary["vaults"]):
         raise TaskBlocked("登记的 Obsidian 库都打不开，编目没有更新", [f"{v['lib']}：{v['error']}" for v in res.summary["vaults"]])
+    kept = keep_unreadable(res, store, prev)
+    if len(kept) == len(vaults):
+        raise TaskBlocked("登记的 Obsidian 库都读不到内容，编目没有更新，当前数据不变", kept)
+    for n in kept:
+        ctx.log(n, "warn")
     ctx.check_cancel()
 
     source = {"logical_names": [f"obsidian:{v.lib}" for v in vaults], "roots": [str(v.root) for v in vaults]}
@@ -167,7 +215,8 @@ def kb_scan(ctx) -> None:
             ctx.log(f"解析缓存没写成（下次会重新解析）：{e}", "warn")
     s = res.summary
     ctx.set_summary(
-        f"{s['companies']} 家公司 · 边际变化 {s['changes']} 条 · 催化剂 {s['catalysts']} 条（待核查 {s['overdue']}）"
+        "".join(f"{n} · " for n in kept)
+        + f"{s['companies']} 家公司 · 边际变化 {s['changes']} 条 · 催化剂 {s['catalysts']} 条（待核查 {s['overdue']}）"
         f" · 待补 {s['pending_companies']} 家 {s['pending_items']} 项"
     )
     ctx.progress(100, "完成")

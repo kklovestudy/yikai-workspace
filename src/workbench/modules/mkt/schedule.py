@@ -2,7 +2,8 @@
 
 判断：日线数据集记录的应取数日（manifest.extra.targets）落后于现在的应取数日，就触发 mkt.fetch。
 同一个应取数日失败后 30 分钟再试，一天最多试 3 次，避免接口出问题时反复请求。
-同一个应取数日已经成功跑过一次（哪怕没有新数据、日线没有新版本）就不再触发，除非取数范围变大。
+同一个应取数日已经成功跑过一次（哪怕没有新数据、日线没有新版本）就不再触发，除非取数范围变大，
+或者其中有证券取数失败（日线 manifest 的 extra.failed），这时同样按 30 分钟、最多 3 次补取。
 工作区 mkt.auto 关掉时不自动运行。新电脑首次运行会回补最近 3 年日线。
 """
 
@@ -45,7 +46,9 @@ class MktScheduler:
         m = store.info(QUOTE).manifest if store and store.current_version(QUOTE) else None
         have = (m.extra.get("targets") or {}) if m else {}
         uni = universe(store, ws[0])
-        if (m and all(have.get(k, "") >= v for k, v in want.items())
+        # 上次任务虽然成功、但其中几只没取到：还欠着，不算最新
+        owed = set((m.extra.get("failed") or {}) if m else {}) & set(uni)
+        if (m and not owed and all(have.get(k, "") >= v for k, v in want.items())
                 and set(uni) <= set(m.extra.get("universe") or {})):
             return "up-to-date"
         if not uni and m:
@@ -66,7 +69,7 @@ class MktScheduler:
                 return "busy"
             else:
                 del self._started[key]
-        if key in self._done and set(uni) <= self._done[key]:
+        if not owed and key in self._done and set(uni) <= self._done[key]:
             return "up-to-date"
         self._done = {k: v for k, v in self._done.items() if k == key}
         self._tries = {k: v for k, v in self._tries.items() if k == key}

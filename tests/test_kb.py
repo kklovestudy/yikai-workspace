@@ -373,6 +373,95 @@ def test_kb_scan_task_and_api(vault: Path, tmp_path: Path, monkeypatch):
         assert c.post("/api/kb/reveal", json={"vault": "食饮", "path": "../../etc/passwd"}, headers=H).status_code == 403
 
 
+# ---------------------------------------------------------------- 单个库读不到时沿用旧数据
+@pytest.fixture
+def two_vaults(vault: Path, tmp_path: Path, monkeypatch):
+    from workbench.server import create_app
+
+    other = tmp_path / "电新库"
+    _write(other / "己公司_300001.SZ" / "公司主页.md", PROFILE.replace("600001.SH", "300001.SZ").replace("甲公司", "己公司"))
+    _write(other / "己公司_300001.SZ" / "边际变化.md", MARGINAL)
+    monkeypatch.setenv("WORKBENCH_HOME", str(tmp_path / "home"))
+    app = create_app(port=PORT, token=TOKEN, kb_watch=False)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as c:
+        c.post("/api/wizard/workspace", json={"mode": "create", "path": str(tmp_path / "ws"), "name": "x"}, headers=H)
+        for n, p in (("食饮", vault), ("电新", other)):
+            assert c.post("/api/wizard/obsidian", json={"name": n, "path": str(p)}, headers=H).status_code == 200
+        c.scan = lambda: _wait(c, c.post("/api/tasks/kb.scan/run", json={"params": {}}, headers=H).json()["id"])
+        c.other = other
+        assert c.scan()["status"] == "succeeded"
+        yield c
+
+
+def _companies(c):
+    return {x["company"] for x in c.get("/api/kb/ratings").json()["rows"]}
+
+
+@pytest.mark.parametrize("how", ["gone", "empty"])
+def test_unreadable_vault_keeps_old_rows(two_vaults, how):
+    c = two_vaults
+    n_cat = len(c.get("/api/kb/catalysts").json()["rows"])
+    away = c.other.with_name("移走")
+    c.other.rename(away)
+    if how == "empty":  # 网盘没同步下来：目录在，里面是空的
+        c.other.mkdir()
+    info = c.scan()
+    assert info["status"] == "succeeded"
+    assert "电新" in info["summary"] and "沿用" in info["summary"]
+    assert _companies(c) == {"甲公司", "丁公司", "己公司"}
+    assert len(c.get("/api/kb/catalysts").json()["rows"]) == n_cat
+    meta = c.get("/api/kb/ratings").json()["meta"]
+    v = {x["lib"]: x for x in meta["vaults"]}["电新"]
+    assert "沿用" in v["error"] and meta["companies"] == 3
+    first = v["error"]
+    # 断开期间另一库有变化：仍沿用，且写明的是最初那次扫描的时间
+    p = two_vaults.other.parent / "食饮库" / "甲公司_600001.SH" / "边际变化.md"
+    p.write_text(MARGINAL + "\n", encoding="utf-8")
+    c.scan()
+    assert _companies(c) == {"甲公司", "丁公司", "己公司"}
+    v = {x["lib"]: x for x in c.get("/api/kb/ratings").json()["meta"]["vaults"]}["电新"]
+    assert v["error"] == first
+    # 重新连上后恢复正常
+    if how == "empty":
+        c.other.rmdir()
+    away.rename(c.other)
+    c.scan()
+    assert _companies(c) == {"甲公司", "丁公司", "己公司"}
+    assert all(not x["error"] for x in c.get("/api/kb/ratings").json()["meta"]["vaults"])
+
+
+def test_ratings_hide_upside_after_exright(two_vaults):
+    """评级日 2026-11-06 之后股价因 10 转 10 减半：不给出虚高的空间，写明原因。"""
+    c = two_vaults
+    store = c.app.state.tasks.store()
+
+    def quote(rows):
+        df = pd.DataFrame([{"code": k, "date": d, "close": x, "source": "eastmoney", "currency": "CNY"}
+                           for k, d, x in rows])
+        sv = store.begin("mkt.daily_quote")
+        df.to_parquet(sv.path / "data.parquet", index=False)
+        store.finalize(sv, rows=len(df))
+        store.publish("mkt.daily_quote", sv.version)
+
+    row = lambda: next(x for x in c.get("/api/kb/ratings").json()["rows"] if x["company"] == "甲公司")
+    quote([("600001.SH", "2026-12-17", 26.0), ("600001.SH", "2026-12-18", 25.0)])
+    assert row()["upside"] == pytest.approx(32.5 / 25 - 1)
+    quote([("600001.SH", "2026-12-17", 26.0), ("600001.SH", "2026-12-18", 13.0)])
+    r = row()
+    assert r["price"] == 13.0 and r["upside"] is None
+    assert "2026-12-18" in r["upside_note"] and "除权" in r["upside_note"]
+
+
+def test_all_vaults_empty_blocks(two_vaults):
+    c = two_vaults
+    for p in (c.other, c.other.parent / "食饮库"):
+        p.rename(p.with_name(p.name + "_移走"))
+        p.mkdir()
+    info = c.scan()
+    assert info["status"] == "failed" and "当前数据不变" in info["message"]
+    assert _companies(c) == {"甲公司", "丁公司", "己公司"}
+
+
 def test_watch_check_once(vault: Path, tmp_path: Path, monkeypatch):
     from workbench.modules.kb.watch import check_once
     from workbench.server import create_app

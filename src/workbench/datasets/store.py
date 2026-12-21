@@ -341,8 +341,11 @@ class DatasetStore:
         atomic_write_text(sv.path / MANIFEST, m.model_dump_json(indent=2))
         return m
 
-    def publish(self, dataset_id: str, version: str) -> None:
-        """暂存版本生效：改名进版本目录，再原子切换 current.json，最后清理多余的旧版本。"""
+    def publish(self, dataset_id: str, version: str, prune: bool = True) -> None:
+        """暂存版本生效：改名进版本目录，再原子切换 current.json，最后清理多余的旧版本。
+
+        一次运行写多张表时先传 prune=False，整批都成功后再逐个 prune()，中途失败才能用 unpublish() 退回。
+        """
         with self._lock:
             d = self._dir(dataset_id)
             src = d / STAGING / version
@@ -350,9 +353,30 @@ class DatasetStore:
                 raise DatasetError(f"{dataset_id} 没有可生效的暂存版本 {version}")
             _rename_with_retry(src, d / version)
             prev = self.current_version(dataset_id)
-            self._switch(dataset_id, version, previous=prev, action="publish")
-            self._prune(dataset_id)
+            try:
+                self._switch(dataset_id, version, previous=prev, action="publish")
+            except Exception:
+                _rename_with_retry(d / version, src)  # 没切换成功就放回暂存，不冒充最新版本
+                raise
+            if prune:
+                self._prune(dataset_id)
         self._emit("published", dataset_id, version)
+
+    def prune(self, dataset_id: str) -> None:
+        with self._lock:
+            self._prune(dataset_id)
+
+    def unpublish(self, dataset_id: str, version: str, previous: str | None) -> None:
+        """撤销刚才的 publish：指针切回 previous（原来没有就删掉指针），版本放回暂存。"""
+        with self._lock:
+            d = self._dir(dataset_id)
+            if self.current_version(dataset_id) == version:
+                if previous:
+                    self._switch(dataset_id, previous, previous=None, action="unpublish")
+                else:
+                    (d / CURRENT).unlink(missing_ok=True)
+            _rename_with_retry(d / version, d / STAGING / version)
+        self._emit("rolled_back", dataset_id, previous)
 
     def discard(self, dataset_id: str, version: str) -> None:
         """取消暂存版本：删掉，current.json 不动。"""

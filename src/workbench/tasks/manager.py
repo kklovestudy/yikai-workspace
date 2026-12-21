@@ -599,11 +599,33 @@ class TaskManager:
         self._finish(run, "succeeded", message="完成")
 
     def _publish_staged(self, run: _Run) -> None:
-        for d in run.info.datasets:
-            if not d.published and run.store:
-                run.store.publish(d.dataset_id, d.version)
+        """一次运行写出的表整批生效：任何一张失败，已经切换的都退回原版本，不留新旧混用的数据。"""
+        store = run.store
+        if not store:
+            return
+        done: list[tuple[RunDataset, str | None]] = []
+        try:
+            for d in run.info.datasets:
+                if d.published:
+                    continue
+                prev = store.current_version(d.dataset_id)
+                store.publish(d.dataset_id, d.version, prune=False)
                 d.published = True
-                self._log(run, f"{d.dataset_id} 生效：{d.version}")
+                done.append((d, prev))
+        except Exception:
+            for d, prev in reversed(done):
+                try:
+                    store.unpublish(d.dataset_id, d.version, prev)
+                    d.published = False
+                except Exception as e:  # noqa: BLE001  继续退回其余的表
+                    self._log(run, f"{d.dataset_id} 没能退回原版本，请到数据中心回滚：{e}", "error")
+            raise
+        for d, _ in done:
+            self._log(run, f"{d.dataset_id} 生效：{d.version}")
+            try:
+                store.prune(d.dataset_id)
+            except OSError as e:
+                self._log(run, f"{d.dataset_id} 清理旧版本失败，下次再清理：{e}", "warn")
 
     def _discard_staged(self, run: _Run) -> None:
         for d in run.info.datasets:

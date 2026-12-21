@@ -9,7 +9,8 @@ A+H 两个代码都取）；“临时拉取”只取传入的代码。
    东方财富 → 腾讯 → 新浪自动换源，记录来源；当天没取到新日期按停牌或休市记，不报错；
 3. 当日估值：东方财富主源（PE-TTM、PB-MRQ），失败的用腾讯兜底并标为换源；
 4. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
-5. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出。
+5. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
+   并记在日线 manifest 的 extra.failed，由定时检查补取（schedule.py）。
    全部来源都失败、一行新数据都没有时任务失败（旧数据不动）。
 """
 
@@ -22,9 +23,10 @@ from pathlib import Path
 
 import pandas as pd
 
+from workbench.calendar import expiry_notice
 from workbench.modules.mkt.codes import CodeError, Sec, parse
 from workbench.modules.mkt.sources import Sources
-from workbench.modules.mkt.timing import now_cn, target_date
+from workbench.modules.mkt.timing import CAL, now_cn, target_date
 
 log = logging.getLogger(__name__)
 TASK_TYPE = "mkt.fetch"
@@ -118,6 +120,18 @@ def _merge(old: pd.DataFrame, new: list[dict], keys: list[str], cols: list[str])
     return both.sort_values(keys).reset_index(drop=True)
 
 
+def _merge_valuation(old: pd.DataFrame, new: list[dict]) -> pd.DataFrame:
+    """同一只同一天只留一条：收盘后的胜过盘中的，再是主源胜过备用源，最后才看先后。"""
+    if not new:
+        return _merge(old, new, ["code", "date"], VAL_COLS)
+    both = pd.concat([old[VAL_COLS], pd.DataFrame(new).reindex(columns=VAL_COLS)], ignore_index=True) \
+        if len(old) else pd.DataFrame(new).reindex(columns=VAL_COLS)
+    rank = both["intraday"].eq(False) * 2 + both["primary"].eq(True) * 1
+    both = both.assign(_r=rank).sort_values("_r", kind="stable").drop(columns="_r")
+    both = both.drop_duplicates(["code", "date"], keep="last")
+    return both.sort_values(["code", "date"]).reset_index(drop=True)
+
+
 def make_sources() -> Sources:
     """按本机 env.yaml 的代理设置建来源；测试里替换这个函数即可离线跑。"""
     from workbench.env import load_env
@@ -155,6 +169,10 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
     now = now_cn()
     fetched_at = now.strftime("%Y-%m-%d %H:%M:%S")
     targets = {m: target_date(m, now) for m in ("A", "HK")}
+    notices = [n for n in (expiry_notice(now.date(), CAL[m]) for m in targets) if n]
+    for n in notices:
+        ctx.log(n, "warn")
+    notice = "".join(f" · {n}" for n in notices)
     secs: list[Sec] = [parse(c) for c in sorted(want)]
     ctx.log(f"本次 {len(secs)} 只证券；应取数日 A 股 {targets['A']}、港股 {targets['HK']}")
 
@@ -239,35 +257,41 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                 except Exception as e2:  # noqa: BLE001
                     ctx.log(f"即期汇率也失败：{str(e2)[:120]}", "warn")
 
+    # 失败标记：哪些证券的日线还欠着，定时检查据此补取。临时拉取只更新拉取的那几只
+    pm = store.info(QUOTE).manifest if store.current_version(QUOTE) else None
+    prev_failed = (pm.extra.get("failed") if pm else None) or {}
+    owed = {**{c: e for c, e in prev_failed.items() if c not in want}, **failed} if pull else failed
+    owed_changed = set(owed) != set(prev_failed)
+
     if not new_bars and not new_vals and not new_fx:
         if failed or val_fail or fx_note:
             raise TaskBlocked(
                 "行情与汇率都没有取到，保留上次数据",
                 [f"{c}：{e}" for c, e in list(failed.items())[:20]] + ([fx_note] if fx_note else []),
             )
-        ctx.set_summary(f"没有新数据（已是最新：A 股 {targets['A']}、港股 {targets['HK']}）")
-        ctx.progress(100, "没有新数据")
-        return
+        if not owed_changed:
+            ctx.set_summary(f"没有新数据（已是最新：A 股 {targets['A']}、港股 {targets['HK']}）" + notice)
+            ctx.progress(100, "没有新数据")
+            return
 
     ctx.progress(92, "写入数据集")
     source_extra = {"targets": {k: v.isoformat() for k, v in targets.items()}, "pull": pull,
                     "universe": dict(want)}
     if pull:  # 临时拉取不算一次日常取数：沿用上次日常取数的应取数日和范围，定时检查照常判断
-        pm = store.info(QUOTE).manifest if store.current_version(QUOTE) else None
         source_extra.update(targets=(pm.extra.get("targets") if pm else None) or {},
                             universe=(pm.extra.get("universe") if pm else None) or {},
                             pulled=list(want))
-    if new_bars:
+    if new_bars or owed_changed:  # 没有新日线、只是失败标记变了，也要写一版，否则会反复补取
         q = _merge(q_old, new_bars, ["code", "date"], QUOTE_COLS)
         sv = ctx.stage(QUOTE)
         q.to_parquet(sv.path / DATA_FILE, index=False)
-        ctx.finish(sv, rows=len(q), data_date=q["date"].max(),
+        ctx.finish(sv, rows=len(q), data_date=q["date"].max() if len(q) else None,
                    summary=f"{q['code'].nunique()} 只证券日线，本次新增 {len(new_bars):,} 行",
-                   extra={"label": DATASETS[QUOTE], **source_extra, "failed": failed, "sources": used,
+                   extra={"label": DATASETS[QUOTE], **source_extra, "failed": owed, "sources": used,
                           "columns": QUOTE_COLS})
     if new_vals:
         v_old = read_table(store, VALUATION, VAL_COLS)
-        v = _merge(v_old, new_vals, ["code", "date"], VAL_COLS)
+        v = _merge_valuation(v_old, new_vals)
         sv = ctx.stage(VALUATION)
         v.to_parquet(sv.path / DATA_FILE, index=False)
         n_backup = sum(1 for r in new_vals if not r["primary"])
@@ -294,5 +318,5 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         parts.append("汇率已更新" + (f"（{fx_note}）" if fx_note else ""))
     elif fx_note:
         parts.append(fx_note)
-    ctx.set_summary(" · ".join(parts))
+    ctx.set_summary(" · ".join(parts) + notice)
     ctx.progress(100, "完成")

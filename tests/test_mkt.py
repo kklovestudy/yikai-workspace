@@ -424,3 +424,142 @@ def test_scheduler_no_rerun_after_success_without_new_data(app_client, monkeypat
         if run:
             _wait(c, run.info.id)
     assert starts == 1, "同一个应取数日成功一次后不应再空跑"
+
+
+# ---------------------------------------------------------------- 部分失败补取、主源优先、除权识别
+class OneFails(FakeHttp):
+    """只有腾讯控股（港股）的日线取不到，其他正常。"""
+
+    broken = True
+
+    def get(self, url, params=None, headers=None, data=None, encoding=None):
+        p = params or {}
+        if self.broken and ("00700" in p.get("secid", "") or "hk00700" in p.get("param", "")):
+            raise sources.SourceError("连接超时")
+        return super().get(url, params, headers, data, encoding)
+
+
+def _tick(c, sch, now):
+    r = sch.check_once(now)
+    run = c.app_.state.tasks._active_run("mkt.fetch")
+    if run:
+        _wait(c, run.info.id)
+    return r
+
+
+def test_scheduler_refetches_failed_codes(app_client, monkeypatch):
+    from workbench.modules.mkt import pipeline, schedule
+
+    c = app_client
+    http = OneFails()
+    monkeypatch.setattr(pipeline, "make_sources", lambda: sources.Sources(http))
+    monkeypatch.setattr(schedule, "RETRY_AFTER", 0.0)
+    c.put("/api/mkt/settings", json={"watchlist": ["600519.SH", "0700.HK"]}, headers=H)
+    sch = schedule.MktScheduler(c.app_.state.wb, c.app_.state.tasks)
+    now = dt.datetime(2026, 12, 21, 17, 0, tzinfo=timing.TZ)
+    assert _tick(c, sch, now) == "started"
+    failed = lambda: c.app_.state.tasks.store().info("mkt.daily_quote").manifest.extra["failed"]
+    assert list(failed()) == ["0700.HK"]
+    http.broken = False
+    assert _tick(c, sch, now) == "started"  # 任务虽然成功，失败的那只还要补
+    assert failed() == {}
+    assert _tick(c, sch, now) == "up-to-date"
+    # 重启后同样不再空跑
+    assert _tick(c, schedule.MktScheduler(c.app_.state.wb, c.app_.state.tasks), now) == "up-to-date"
+
+
+def test_scheduler_stops_after_max_tries_and_ignores_removed_codes(app_client, monkeypatch):
+    from workbench.modules.mkt import pipeline, schedule
+
+    c = app_client
+    monkeypatch.setattr(pipeline, "make_sources", lambda: sources.Sources(OneFails()))
+    monkeypatch.setattr(schedule, "RETRY_AFTER", 0.0)
+    c.put("/api/mkt/settings", json={"watchlist": ["600519.SH", "0700.HK"]}, headers=H)
+    sch = schedule.MktScheduler(c.app_.state.wb, c.app_.state.tasks)
+    now = dt.datetime(2026, 12, 21, 17, 0, tzinfo=timing.TZ)
+    got = [_tick(c, sch, now) for _ in range(5)]
+    assert got == ["started"] * 3 + ["waiting"] * 2
+    c.put("/api/mkt/settings", json={"watchlist": ["600519.SH"]}, headers=H)
+    assert _tick(c, sch, now) == "up-to-date"  # 移出范围的不再追
+
+
+def test_failed_mark_cleared_when_retry_has_no_new_bar(app_client, monkeypatch):
+    """补取成功但没有新日期（停牌）时，也要把失败标记清掉。"""
+    from workbench.modules.mkt import pipeline
+
+    c = app_client
+    http = OneFails()
+    http.broken = False
+    monkeypatch.setattr(pipeline, "make_sources", lambda: sources.Sources(http))
+    c.put("/api/mkt/settings", json={"watchlist": ["600519.SH", "0700.HK"]}, headers=H)
+    run = lambda: _wait(c, c.post("/api/tasks/mkt.fetch/run", json={"params": {}}, headers=H).json()["id"])
+    man = lambda: c.app_.state.tasks.store().info("mkt.daily_quote").manifest
+    run()
+    http.broken = True
+    run()
+    assert list(man().extra["failed"]) == ["0700.HK"]
+    http.broken = False
+    run()
+    assert man().extra["failed"] == {} and man().rows == 5
+
+
+def test_pull_keeps_failed_marks_of_other_codes(app_client, monkeypatch):
+    from workbench.modules.mkt import pipeline
+
+    c = app_client
+    monkeypatch.setattr(pipeline, "make_sources", lambda: sources.Sources(OneFails()))
+    c.put("/api/mkt/settings", json={"watchlist": ["0700.HK"]}, headers=H)
+    c.put("/api/mkt/settings", json={"watchlist": ["600519.SH", "0700.HK"]}, headers=H)
+    _wait(c, c.post("/api/tasks/mkt.fetch/run", json={"params": {}}, headers=H).json()["id"])
+    _wait(c, c.post("/api/stocks/000333.SZ/pull", headers=H).json()["id"])
+    m = c.app_.state.tasks.store().info("mkt.daily_quote").manifest
+    assert "0700.HK" in m.extra["failed"]
+
+
+def _val(**kw):
+    base = {"code": "600519.SH", "date": "2026-12-21", "price": 100.0, "pe_ttm": 20.0, "primary": True,
+            "intraday": False, "source": "eastmoney", "fetched_at": "2026-12-21 16:00:00"}
+    return base | kw
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "pe"),
+    [
+        (_val(), _val(primary=False, pe_ttm=19.0), 20.0),  # 主源已有，备用源不覆盖
+        (_val(primary=False, pe_ttm=19.0), _val(), 20.0),  # 主源后到，覆盖备用源
+        (_val(), _val(pe_ttm=21.0), 21.0),  # 同为主源，后取的为准
+        (_val(intraday=True), _val(primary=False, pe_ttm=19.0), 19.0),  # 收盘后的备用源胜过盘中主源
+    ],
+)
+def test_valuation_merge_prefers_primary(old, new, pe):
+    from workbench.modules.mkt.pipeline import VAL_COLS, _merge_valuation
+
+    o = pd.DataFrame([old]).reindex(columns=VAL_COLS)
+    v = _merge_valuation(o, [new])
+    assert len(v) == 1 and v.iloc[0]["pe_ttm"] == pe and list(v.columns) == VAL_COLS
+
+
+def _q(code, closes):
+    return [{"code": code, "date": f"2026-12-{i + 1:02d}", "close": x} for i, x in enumerate(closes)]
+
+
+def test_exright_detection():
+    from workbench.modules.mkt.exright import find_events, since
+
+    q = pd.DataFrame(
+        _q("600001.SH", [100, 50, 51])  # 10 转 10
+        + _q("600002.SH", [100, 90, 81])  # 连续跌停
+        + _q("300001.SZ", [100, 80.0])  # 创业板跌停 20%
+        + _q("300002.SZ", [100, 76.9])  # 创业板 10 送 3
+        + _q("920001.BJ", [100, 70.0])  # 北交所跌停 30%
+        + _q("0700.HK", [100, 60.0])  # 港股没有涨跌停，大跌不算
+        + _q("0001.HK", [100, 20.0])  # 1 拆 5
+        + _q("0002.HK", [1, 10.0])  # 10 合 1
+    )
+    ev = find_events(q)
+    assert set(ev) == {"600001.SH", "300002.SZ", "0001.HK", "0002.HK"}
+    assert ev["600001.SH"] == [{"date": "2026-12-02", "prev_close": 100.0, "close": 50.0}]
+    assert since(ev, "600001.SH", "2026-12-01")["date"] == "2026-12-02"
+    assert since(ev, "600001.SH", "2026-12-02") is None  # 除权当天或之后给的目标价，已是新口径
+    assert since(ev, "600001.SH", "") is None and since(ev, "600002.SH", "2026-01-01") is None
+    assert find_events(None) == {} and find_events(q.iloc[:0]) == {}
