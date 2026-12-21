@@ -7,6 +7,7 @@ import { appendLog, mergeRun } from "../lib/tasks";
 import { BOARD_KEY } from "./board";
 import { DOCS_KEY } from "./docs";
 import { FIN_KEY, STOCK_KEY } from "./fin";
+import { HOME_KEY } from "./home";
 import { KB_KEY } from "./kb";
 import { DATASETS_KEY, runLogKey, STATUS_KEY, TASKS_KEY } from "./hooks";
 import type { LogLine, RunInfo, TasksOverview } from "./types";
@@ -34,6 +35,8 @@ export function useEventStream() {
       void qc.invalidateQueries({ queryKey: TASKS_KEY });
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
       void qc.invalidateQueries({ queryKey: DOCS_KEY });
+      void qc.invalidateQueries({ queryKey: HOME_KEY });
+      void qc.invalidateQueries({ queryKey: STOCK_KEY });
     };
 
     es.addEventListener("ready", () => {
@@ -66,6 +69,7 @@ export function useEventStream() {
       void qc.invalidateQueries({ queryKey: FIN_KEY });
       void qc.invalidateQueries({ queryKey: STOCK_KEY });
       void qc.invalidateQueries({ queryKey: KB_KEY });
+      void qc.invalidateQueries({ queryKey: HOME_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY }); // 应用可用级别可能变了
     });
     es.onerror = () => setConnected(false);

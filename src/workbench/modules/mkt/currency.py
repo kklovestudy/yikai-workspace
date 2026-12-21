@@ -114,3 +114,47 @@ def hk_pe(
     out["pe"] = price / eps_px
     out["process"] += f"；PE = {price:.3f} ÷ {eps_px:.4f} = {out['pe']:.1f} 倍"
     return out
+
+
+# ---------------------------------------------------------------- 统一投资语言（评级 ↔ 空间）
+BUY_MIN = 0.15  # 空间 ≥ +15% 对应 Buy
+SELL_MAX = -0.10  # 空间 < −10% 对应 Sell
+NEAR_TARGET = 0.05  # Buy / Hold 剩余空间 ≤ 5% 记“接近或超过目标价”
+
+
+def implied_rating(up: float | None, buy_min: float = BUY_MIN, sell_max: float = SELL_MAX) -> str:
+    """按统一投资语言由空间推出的评级：≥ buy_min 为 Buy，< sell_max 为 Sell，其余 Hold；没有空间返回空串。"""
+    if up is None:
+        return ""
+    if up >= buy_min:
+        return "Buy"
+    if up < sell_max:
+        return "Sell"
+    return "Hold"
+
+
+def rating_signal(rating: str | None, up: float | None, buy_min: float = BUY_MIN,
+                  sell_max: float = SELL_MAX) -> dict[str, Any]:
+    """评级与当前空间的轻量偏离提示（只提示，不改评级）：
+
+    - implied：按空间推出的评级；
+    - deviation：评级与 implied 不一致时的一句话，如“给 Buy，但空间只剩 +8.0%（< +15%）”；
+    - near_target：Buy / Hold 的剩余空间 ≤ 5%（含已超过目标价）。
+    """
+    imp = implied_rating(up, buy_min, sell_max)
+    out: dict[str, Any] = {"implied": imp, "deviation": "", "near_target": False}
+    if up is None or rating not in ("Buy", "Hold", "Sell"):
+        return out
+    pct = f"{up * 100:+.1f}%"
+    if rating in ("Buy", "Hold") and up <= NEAR_TARGET:
+        out["near_target"] = True
+    if imp and imp != rating:
+        if rating == "Buy":
+            out["deviation"] = f"给 Buy，但空间只剩 {pct}（< {buy_min * 100:+.0f}%）"
+        elif rating == "Sell":
+            out["deviation"] = f"给 Sell，但空间 {pct}（≥ {sell_max * 100:+.0f}%）"
+        elif imp == "Buy":
+            out["deviation"] = f"给 Hold，空间已到 {pct}（≥ {buy_min * 100:+.0f}%），可复核是否上调"
+        else:
+            out["deviation"] = f"给 Hold，空间已是 {pct}（< {sell_max * 100:+.0f}%），可复核是否下调"
+    return out
