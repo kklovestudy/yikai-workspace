@@ -389,3 +389,32 @@ def test_watch_check_once(vault: Path, tmp_path: Path, monkeypatch):
         if run:
             _wait(c, run.info.id)
         assert check_once(state, tasks) == "unchanged"
+        # 首页驾驶舱、财务筛选的覆盖列、数据中心分组与样例
+        b = c.get("/api/home/brief").json()
+        assert b["kb_reason"] is None
+        assert {x["company"] for x in b["coverage"]["rows"]} == {"甲公司", "丁公司"}
+        assert b["finance_db"]["status"] == "none"
+        cov = c.get("/api/kb/coverage").json()["rows"]
+        assert cov["600001.SH"]["company"] == "甲公司"
+        rat = c.get("/api/kb/ratings").json()
+        jia = next(x for x in rat["rows"] if x["company"] == "甲公司")
+        assert rat["fin_ready"] is False and jia["a_code"] == "600001.SH"
+        cats = c.get("/api/kb/catalysts").json()["rows"]
+        assert cats[0]["vault_dir"] == vault.name
+        g = c.get("/api/datasets/groups").json()
+        kbg = next(x for x in g["groups"] if x["key"] == "kb")
+        assert set(kbg["last_ids"]) >= {"kb.company_profile", "kb.marginal_change", "kb.meta"}
+        assert kbg["can_rollback"] is False
+        smp = c.get("/api/datasets/kb.company_profile/sample", params={"n": 1}).json()
+        assert smp["total"] == 2 and len(smp["rows"]) == 1 and "company" in smp["columns"]
+        assert c.post("/api/datasets/groups/kb/rollback", headers=H).status_code == 409
+        # 改一下库再扫：整组回滚把同一次扫描写出的表一起指回上一份
+        p = vault / "甲公司_600001.SH" / "边际变化.md"
+        p.write_text(p.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        info3 = _wait(c, c.post("/api/tasks/kb.scan/run", json={"params": {}}, headers=H).json()["id"])
+        assert info3["status"] == "succeeded"
+        g = c.get("/api/datasets/groups").json()
+        kbg = next(x for x in g["groups"] if x["key"] == "kb")
+        if kbg["can_rollback"]:
+            r = c.post("/api/datasets/groups/kb/rollback", headers=H).json()
+            assert set(r["rolled_back"]) == set(kbg["last_ids"])

@@ -69,3 +69,50 @@ export function useRollback() {
     },
   });
 }
+
+export interface DataGroup {
+  key: string;
+  label: string;
+  action: string;
+  where: "workspace" | "local";
+  datasets: DatasetInfo[];
+  last_run: string | null;
+  last_ids: string[];
+  can_rollback: boolean;
+}
+
+export function useDataGroups() {
+  return useQuery({
+    queryKey: [...DATASETS_KEY, "groups"],
+    queryFn: () => api.get<{ groups: DataGroup[]; legacy: string[] }>("/api/datasets/groups"),
+  });
+}
+
+export function useGroupRollback() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => api.post<{ rolled_back: Record<string, string> }>(`/api/datasets/groups/${encodeURIComponent(key)}/rollback`),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: DATASETS_KEY });
+      void qc.invalidateQueries({ queryKey: STATUS_KEY });
+    },
+  });
+}
+
+export interface DatasetSample {
+  files: string[];
+  file: string | null;
+  total: number | null;
+  dtypes?: Record<string, string>;
+  columns: string[];
+  rows: (string | number | null)[][];
+}
+
+export function useDatasetSample(id: string | null) {
+  return useQuery({
+    queryKey: [...DATASETS_KEY, "sample", id],
+    queryFn: () => api.get<DatasetSample>(`/api/datasets/${encodeURIComponent(id!)}/sample?n=20`),
+    enabled: !!id,
+    retry: false,
+  });
+}

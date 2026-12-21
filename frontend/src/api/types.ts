@@ -130,6 +130,7 @@ export interface Manifest {
   warnings: string[];
   summary: string;
   files: string[];
+  extra?: Record<string, unknown>;
 }
 
 export interface VersionInfo {

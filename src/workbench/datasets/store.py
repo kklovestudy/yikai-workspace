@@ -385,15 +385,7 @@ class DatasetStore:
         return older[0] if older else None
 
     def _switch(self, dataset_id: str, version: str, previous: str | None, action: str) -> None:
-        body = {
-            "version": version,
-            "previous": previous,
-            "action": action,
-            "switched_at": _now().isoformat(timespec="seconds"),
-        }
-        atomic_write_text(
-            self._dir(dataset_id) / CURRENT, json.dumps(body, ensure_ascii=False) + "\n"
-        )
+        atomic_write_text(self._dir(dataset_id) / CURRENT, _switch_body(version, previous, action))
 
     def _prune(self, dataset_id: str) -> None:
         """只留最近 keep 份；当前版本无论新旧都保留（回滚后再生效新版本时可能比较旧）。"""
@@ -453,6 +445,16 @@ class DatasetStore:
                 self.on_change(action, dataset_id, version)
             except Exception:
                 log.exception("数据集变更通知失败")
+
+
+def _switch_body(version: str, previous: str | None, action: str) -> str:
+    body = {
+        "version": version,
+        "previous": previous,
+        "action": action,
+        "switched_at": _now().isoformat(timespec="seconds"),
+    }
+    return json.dumps(body, ensure_ascii=False) + "\n"
 
 
 def _rename_with_retry(src: Path, dst: Path, attempts: int = 6) -> None:
