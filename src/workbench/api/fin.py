@@ -22,6 +22,7 @@ from workbench.modules.fin.views import VIEWS, FinData, NoData, stock_payload, v
 from workbench.modules.kb.pipeline import DATASETS as KB_DATASETS
 from workbench.modules.kb.views import KbData
 from workbench.modules.kb.views import search as kb_search
+from workbench.modules.mkt.pipeline import DATASETS as MKT_DATASETS
 
 router = APIRouter(prefix="/api")
 
@@ -96,10 +97,10 @@ def stock_valuation(code: str, tasks: TasksDep, state: StateDep) -> dict:
 
 
 @router.get("/search")
-def global_search(q: str, tasks: TasksDep) -> dict:
+def global_search(q: str, tasks: TasksDep, state: StateDep) -> dict:
     q = (q or "").strip()
     if not q:
-        return {"stocks": [], "apps": [], "datasets": [], "research": []}
+        return {"stocks": [], "apps": [], "datasets": [], "research": [], "docs": []}
     data = _data(tasks)
     stocks = search_master(data.master(), q, 12)
     ql = q.lower()
@@ -108,8 +109,27 @@ def global_search(q: str, tasks: TasksDep) -> dict:
     st = data.store
     if st:
         for ds_id in st.dataset_ids():
-            label = DATASET_LABELS.get(ds_id) or KB_DATASETS.get(ds_id, "")
+            label = DATASET_LABELS.get(ds_id) or KB_DATASETS.get(ds_id) or MKT_DATASETS.get(ds_id, "")
             if ql in ds_id.lower() or (label and q in label):
                 datasets.append({"id": ds_id, "label": label or ds_id})
     research = kb_search(KbData(st), q, 8) if st else []
-    return {"stocks": stocks, "apps": apps, "datasets": datasets[:8], "research": research}
+    return {"stocks": stocks, "apps": apps, "datasets": datasets[:8], "research": research,
+            "docs": _doc_hits(state, q)}
+
+
+def _doc_hits(state, q: str, limit: int = 8) -> list[dict]:
+    """文档按标题、公司、代码、行业、类型匹配（MVP 只按元数据，不做全文）。"""
+    from workbench.modules.docs.library import DocError, list_docs
+
+    ws = state.current_workspace()
+    if not ws:
+        return []
+    try:
+        docs = list_docs(ws[0])
+    except DocError:
+        return []
+    ql = q.lower()
+    keys = ("title", "company_name", "company_code", "industry", "type")
+    hits = [d for d in docs if any(ql in str(d.get(k) or "").lower() for k in keys)]
+    return [{k: d.get(k) for k in ("id", "title", "type", "company_name", "company_code", "industry", "date",
+                                   "missing")} for d in hits[:limit]]
