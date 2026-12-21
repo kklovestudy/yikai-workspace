@@ -62,6 +62,15 @@ class KbConfig(BaseModel):
     pending_levels: list[str] = Field(default_factory=lambda: ["L1"])
 
 
+class MktConfig(BaseModel):
+    """行情取数设置（技术设计 6.5）：自选池在这里维护；覆盖池（研究知识库 L1）自动并入。"""
+
+    watchlist: list[str] = Field(default_factory=list)
+    auto: bool = True  # 交易日收盘后自动取数、启动时补跑
+    include_kb: bool = True  # 并入研究知识库里 kb.pending_levels 档位的覆盖公司
+    backfill_years: int = Field(default=3, ge=1, le=10)
+
+
 class WorkspaceConfig(BaseModel):
     schema_version: int = 1
     workspace_id: str
@@ -69,6 +78,7 @@ class WorkspaceConfig(BaseModel):
     created_at: str = ""
     sources: dict[str, SourceDecl] = Field(default_factory=lambda: dict(DEFAULT_SOURCES))
     kb: KbConfig = Field(default_factory=KbConfig)
+    mkt: MktConfig = Field(default_factory=MktConfig)
 
     @field_validator("sources")
     @classmethod
