@@ -142,7 +142,11 @@ def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | No
 
 def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None, last: dict | None,
              fx: dict[str, float], fxinfo: dict[str, dict]) -> dict[str, Any]:
-    """港股估值换算：EPS（人民币）由 wb 个股主表的 E1 ÷ 总股本得到，总股本 = 总市值 ÷ 行情快照日 A 股收盘价。"""
+    """港股估值换算：EPS（人民币）由 wb 个股主表的 E1 ÷ 总股本得到，总股本 = 总市值 ÷ 行情快照日 A 股收盘价。
+
+    wb 的 market_cap 取自 Wind「总市值2」= A 股股价 × 当日总股本（含 H 股，人民币计），
+    所以除以同一天的 A 股收盘价得到的是全部股本，不是只有 A 股。
+    """
     out: dict[str, Any] = {"ok": False}
     a_code = sec.get("a_code")
     rate = fx.get("HKD/CNY")
