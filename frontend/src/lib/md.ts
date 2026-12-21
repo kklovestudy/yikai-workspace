@@ -43,11 +43,26 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   t.attrSet("loading", "lazy");
   return defaultImage(tokens, idx, options, env, self);
 };
+// 正文里的链接只保留 http(s) 和 obsidian://。相对链接（含 /api/kb/asset?...svg）会按工作台同源打开，
+// 指到库里带脚本的 SVG 就能读到页面令牌，所以去掉链接只留文字。图片 src 不走这里，仍可用相对路径。
+const okHref = /^(https?:|obsidian:)/i;
 md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
-  tokens[idx].attrSet("target", "_blank");
-  tokens[idx].attrSet("rel", "noreferrer");
+  const t = tokens[idx];
+  if (!okHref.test((t.attrGet("href") || "").trim())) {
+    for (let j = idx + 1; j < tokens.length; j++) {
+      if (tokens[j].type === "link_close") {
+        tokens[j].hidden = true;
+        break;
+      }
+    }
+    return "";
+  }
+  t.attrSet("target", "_blank");
+  t.attrSet("rel", "noopener noreferrer");
   return self.renderToken(tokens, idx, options);
 };
+md.renderer.rules.link_close = (tokens, idx, options, _env, self) =>
+  tokens[idx].hidden ? "" : self.renderToken(tokens, idx, options);
 
 export function renderMd(src: string, ctx: MdCtx): string {
   current = ctx;
