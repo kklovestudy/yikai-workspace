@@ -112,12 +112,13 @@ class MktData:
         return _rec(x.sort_values(["date", "fetched_at"]).iloc[-1])
 
 
-def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -> dict[str, Any]:
+def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
+                bars: int = 260) -> dict[str, Any]:
     """个股页“行情与当日估值”：最新收盘、涨跌、PE-TTM / PB-MRQ（标主源或换源）、汇率，
     港股另给 EPS 换算成港元后的 PE 和 A/H 溢价（A+H 才有）。"""
     code = sec["code"]
     ccy = price_currency(code)
-    bars = data.bars(code)
+    bars = data.bars(code, bars)
     out: dict[str, Any] = {"code": code, "currency": ccy, "bars": bars, "last": None, "valuation": None,
                            "fx": None, "hk": None}
     qm = data.manifest(QUOTE)
@@ -247,3 +248,34 @@ def price_lookup(data: MktData) -> dict[str, dict]:
     return data.latest_closes()
 
 
+
+
+def a_live(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -> dict[str, Any] | None:
+    """A 股估值按最新收盘联动（个股页页头）：wb 的总市值、PB、动态 PE、预测股息率都按行情快照日的价格算，
+    快照可能已经过了一两周。这里假设快照日以来总股本不变，按 最新收盘 ÷ 快照日收盘 同比例缩放：
+
+    总市值、PB、动态PE × 比例；预测股息率 ÷ 比例。快照日没有 A 股收盘时用此前最近一天，并写明。
+    只对 wb 个股主表里有的 A 股（含 A+H 公司的港股页，数字仍是 A 股口径）给出；缺行情时返回 None。
+    """
+    a_code = sec.get("a_code") or ("" if (sec.get("code") or "").endswith(".HK") else sec.get("code"))
+    snap = ((fin_meta or {}).get("数据日期") or {}).get("行情快照日")
+    if not a_code or not main or not snap:
+        return None
+    last = data.latest_closes().get(a_code)
+    s_px, s_date = data.close_on(a_code, snap)
+    if not last or not s_px or s_px <= 0 or not last.get("price"):
+        return None
+    ratio = last["price"] / s_px
+    scale = lambda k, inv=False: (None if main.get(k) is None else (main[k] / ratio if inv else main[k] * ratio))
+    notes = []
+    if s_date != snap:
+        notes.append(f"快照日 {snap} 没有 A 股收盘，按此前最近的 {s_date} 收盘对齐")
+    return {
+        "a_code": a_code, "date": last["date"], "close": last["price"], "snap_date": snap, "snap_close": s_px,
+        "snap_close_date": s_date, "ratio": ratio, "same_day": last["date"] <= snap,
+        "market_cap": scale("market_cap"), "PB": scale("PB"), "动态PE": scale("动态PE"),
+        "预测股息率": scale("预测股息率", inv=True),
+        "process": (f"按 {last['date']} 收盘 {last['price']:.2f} ÷ 快照日 {s_date} 收盘 {s_px:.2f} = {ratio:.4f} "
+                    "同比例调整（假设总股本不变）：总市值、PB、动态PE × 比例，预测股息率 ÷ 比例"),
+        "notes": notes,
+    }

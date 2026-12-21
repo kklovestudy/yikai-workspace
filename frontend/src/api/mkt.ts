@@ -97,10 +97,10 @@ export interface MktStatus {
   settings: MktSettings;
 }
 
-export function useQuote(code: string) {
+export function useQuote(code: string, years = 1) {
   return useQuery({
-    queryKey: [...STOCK_KEY, code, "quote"],
-    queryFn: () => api.get<QuotePayload>(`/api/stocks/${encodeURIComponent(code)}/quote`),
+    queryKey: [...STOCK_KEY, code, "quote", years],
+    queryFn: () => api.get<QuotePayload>(`/api/stocks/${encodeURIComponent(code)}/quote${years > 1 ? `?years=${years}` : ""}`),
     enabled: !!code,
     retry: false,
     staleTime: 60_000,

@@ -65,6 +65,25 @@ export interface StockPayload {
   annual: Pivot;
   quarters: Pivot;
   chip: { main: Row; series: Frame | null; holders: Frame | null } | null;
+  /** A 股估值按最新收盘联动（后端算好；缺行情时为 null） */
+  live?: LiveValuation | null;
+}
+
+export interface LiveValuation {
+  a_code: string;
+  date: string;
+  close: number;
+  snap_date: string;
+  snap_close: number;
+  snap_close_date: string;
+  ratio: number;
+  same_day: boolean;
+  market_cap: number | null;
+  PB: number | null;
+  动态PE: number | null;
+  预测股息率: number | null;
+  process: string;
+  notes: string[];
 }
 
 export interface WindowStat {
