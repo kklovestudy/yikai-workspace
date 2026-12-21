@@ -147,6 +147,34 @@ def _file(state, doc_id: str):
     return p
 
 
+PREVIEW_MD_MAX = 2 * 1024 * 1024
+
+
+@router.get("/{doc_id}/raw")
+def docs_raw(doc_id: str, state: StateDep):
+    """页内预览 PDF：只放行 .pdf，inline 交给浏览器自带的 PDF 查看器；nosniff 防止按内容猜成别的类型。
+    （PDF 查看器不支持 CSP sandbox，所以这里不加 sandbox；文档都是用户自己导入的。）"""
+    from fastapi.responses import FileResponse
+
+    p = _file(state, doc_id)
+    if p.suffix.lower() != ".pdf":
+        raise HTTPException(415, "只有 PDF 能在页内预览，其他格式请用“打开”")
+    return FileResponse(p, media_type="application/pdf", content_disposition_type="inline",
+                        filename=p.name, headers={"X-Content-Type-Options": "nosniff",
+                                                  "Cache-Control": "no-store"})
+
+
+@router.get("/{doc_id}/text")
+def docs_text(doc_id: str, state: StateDep) -> dict:
+    """页内预览 Markdown：返回原文，前端用和知识库一样的渲染（不放行 HTML）。"""
+    p = _file(state, doc_id)
+    if p.suffix.lower() != ".md":
+        raise HTTPException(415, "只有 Markdown 能按文本预览")
+    if p.stat().st_size > PREVIEW_MD_MAX:
+        raise HTTPException(413, "文件太大，不在页内预览，请用“打开”")
+    return {"text": p.read_text(encoding="utf-8", errors="replace")}
+
+
 @router.post("/{doc_id}/open")
 def docs_open(doc_id: str, state: StateDep) -> dict:
     from workbench.utils.osopen import open_file
