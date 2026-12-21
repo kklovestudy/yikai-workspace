@@ -8,6 +8,7 @@
   写 kb.* 数据集（公司档案、边际变化、催化剂、待补清单），见 modules/kb/pipeline.py；
 - mkt.fetch：行情与汇率取数（6.5），自选 ∪ 覆盖池的日线、当日估值和 HKD/CNY、USD/CNY，
   多源换源、缺几天补几天，见 modules/mkt/pipeline.py；个股页“临时拉取”也走它；
+- fin.import、kb.scan、mkt.fetch 生效后都会更新当天的评级快照，见 modules/kb/history.py；
 - docs.import：文档导入（6.6），把上传暂存区里的文件按 SHA-256 去重后复制进工作区 files/，
   写 config/docs_index.json，见 modules/docs/pipeline.py；
 - board.contract_check：看板取数表契约校验（占用检测 → 整份读取 → 17 张表的表头与关键列核对），
@@ -24,6 +25,7 @@ import random
 from workbench.modules.board.pipeline import board_build
 from workbench.modules.docs.pipeline import docs_import
 from workbench.modules.fin.pipeline import fin_import
+from workbench.modules.kb import history
 from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
@@ -126,6 +128,7 @@ REGISTRY: dict[str, TaskDef] = {
             label="读取财务结果",
             group="fin",
             run=fin_import,
+            after=history.capture,
             description="读 wb 导出的 Parquet 结果表（个股主表、季报跟踪、兑现率、PB-ROE、财务序列、筹码），"
             "按列名校验后写入财务筛选和个股一页通用的数据集，并更新标的主数据",
             requires=("wb_results",),
@@ -135,6 +138,7 @@ REGISTRY: dict[str, TaskDef] = {
             label="扫描研究知识库",
             group="kb",
             run=kb_scan,
+            after=history.capture,
             description="只读各 Obsidian 库第一层公司目录里的公司主页和边际变化，生成公司档案、评级表、"
             "催化剂与验证点、待补清单；文件没变时不写新版本",
             requires=("obsidian:*",),
@@ -145,6 +149,7 @@ REGISTRY: dict[str, TaskDef] = {
             label="行情与汇率取数",
             group="mkt",
             run=mkt_fetch,
+            after=history.capture,
             description="自选池和研究知识库覆盖池的日行情（东财 → 腾讯 → 新浪换源）、当日 PE-TTM / PB-MRQ"
             "（东财主源，换源打标）和 HKD/CNY、USD/CNY 中间价；缺几天补几天，新电脑回补 3 年",
             params={"codes": "只取这些代码（临时拉取，逗号分隔）", "fx": "是否取汇率（默认是）"},

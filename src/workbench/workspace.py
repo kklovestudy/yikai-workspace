@@ -5,6 +5,7 @@ my-research-workspace/
 ├── config/pools/    # 股票池
 ├── files/           # 手工导入的文档原文（不进 Git）
 ├── snapshots/       # 最近一份 Parquet 快照（不进 Git）
+├── history/ratings/ # 每日评级快照，长期保留、补不回来（不进 Git）
 └── .gitignore
 """
 

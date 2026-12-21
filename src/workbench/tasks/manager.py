@@ -117,6 +117,7 @@ class TaskDef:
     description: str = ""
     requires: tuple[str, ...] = ()  # 依赖的数据源逻辑名；不可用时置灰，不排队
     params: dict[str, str] = field(default_factory=dict)
+    after: Callable[[TaskContext], None] | None = None  # 产出生效后的收尾步骤，失败只记日志
 
 
 class TaskContext:
@@ -483,6 +484,7 @@ class TaskManager:
             self._emit_run(run)
             raise TaskError(f"生效失败：{e}") from e
         self._log(run, "已确认，暂存版本生效（未重跑）")
+        self._after(run)
         self._finish(run, "succeeded", message="已确认生效")
         return self.get(run_id)
 
@@ -596,7 +598,17 @@ class TaskManager:
             self._log(run, f"生效失败：{e}", "error")
             self._finish(run, "failed", message=f"生效失败：{e}", error=str(e))
             return
+        self._after(run)
         self._finish(run, "succeeded", message="完成")
+
+    def _after(self, run: _Run) -> None:
+        if not run.defn or not run.defn.after:
+            return
+        try:
+            run.defn.after(TaskContext(self, run, run.store))
+        except Exception as e:
+            log.exception("%s 收尾步骤失败", run.info.task)
+            self._log(run, f"收尾步骤失败，不影响本次结果：{e}", "warn")
 
     def _publish_staged(self, run: _Run) -> None:
         """一次运行写出的表整批生效：任何一张失败，已经切换的都退回原版本，不留新旧混用的数据。"""
