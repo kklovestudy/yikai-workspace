@@ -355,6 +355,19 @@ def test_kb_scan_task_and_api(vault: Path, tmp_path: Path, monkeypatch):
         (vault / "甲公司_600001.SH" / "assets" / "chart.png").write_bytes(b"\x89PNG\r\n")
         ok = c.get("/api/kb/asset", params={"vault": "食饮", "path": "甲公司_600001.SH/chart.png"})
         assert ok.status_code == 200
+        assert ok.headers["x-content-type-options"] == "nosniff"
+        assert "sandbox" in ok.headers["content-security-policy"]
+        # 库里的 SVG 可能带脚本：沙箱 CSP 禁用脚本，直接打开时作为下载
+        (vault / "甲公司_600001.SH" / "evil.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', encoding="utf-8"
+        )
+        svg = c.get("/api/kb/asset", params={"vault": "食饮", "path": "甲公司_600001.SH/evil.svg"})
+        assert svg.status_code == 200
+        assert svg.headers["content-type"].startswith("image/svg+xml")
+        csp = svg.headers["content-security-policy"]
+        assert "sandbox" in csp and "default-src 'none'" in csp and "script-src" not in csp
+        assert svg.headers["content-disposition"] == "attachment"
+        assert svg.headers["x-content-type-options"] == "nosniff"
         assert c.get("/api/kb/asset", params={"vault": "食饮", "path": "../x.png"}).status_code == 403
         assert c.get("/api/kb/asset", params={"vault": "食饮", "path": "甲公司_600001.SH/公司主页.md"}).status_code == 403
         assert c.post("/api/kb/reveal", json={"vault": "食饮", "path": "../../etc/passwd"}, headers=H).status_code == 403

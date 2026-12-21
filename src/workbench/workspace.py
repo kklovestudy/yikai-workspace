@@ -33,6 +33,9 @@ _HEADER = "# 工作区配置：只写数据源逻辑名，本机路径登记在�
 _GITIGNORE = "# 研报原文和数据快照体量大或含授权数据，不进 Git\nfiles/\nsnapshots/\n"
 # 逻辑名：小写字母数字下划线，或 obsidian:<库名>
 _LOGICAL_NAME = re.compile(r"^(?:[a-z][a-z0-9_]*|obsidian:[^/\\:*?\"<>|]{1,40})$")
+# workspace_id 会拼进本机环境目录路径（runtime_dir），只允许新建时生成的 UUID 这类安全字符，
+# 防止 workspace.yaml 被改成 "../../x" 之类后把缓存、备份、日志写到环境目录外面
+_WORKSPACE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
 class SourceDecl(BaseModel):
@@ -80,6 +83,13 @@ class WorkspaceConfig(BaseModel):
     kb: KbConfig = Field(default_factory=KbConfig)
     mkt: MktConfig = Field(default_factory=MktConfig)
 
+    @field_validator("workspace_id")
+    @classmethod
+    def _check_id(cls, v: str) -> str:
+        if not is_valid_workspace_id(v):
+            raise ValueError(f"workspace_id 不合法：{v!r}（只能是字母、数字、- 和 _，最长 64 位）")
+        return v
+
     @field_validator("sources")
     @classmethod
     def _check_names(cls, v: dict[str, SourceDecl]) -> dict[str, SourceDecl]:
@@ -101,6 +111,10 @@ def is_valid_logical_name(name: str) -> bool:
     return bool(_LOGICAL_NAME.match(name))
 
 
+def is_valid_workspace_id(workspace_id: object) -> bool:
+    return isinstance(workspace_id, str) and bool(_WORKSPACE_ID.fullmatch(workspace_id))
+
+
 def load_workspace(path: Path) -> WorkspaceConfig:
     f = path / WORKSPACE_FILE
     if not f.is_file():
@@ -119,6 +133,9 @@ def save_workspace(path: Path, cfg: WorkspaceConfig) -> None:
 
 def runtime_dir(workspace_id: str) -> Path:
     """本机环境目录下按 workspace_id 隔离的缓存、备份、日志。"""
+    # 配置校验之外再兜一层：调用方即使绕过 WorkspaceConfig 也不能逃出 workspaces/
+    if not is_valid_workspace_id(workspace_id):
+        raise WorkspaceError(f"workspace_id 不合法：{workspace_id!r}")
     d = env_dir() / "workspaces" / workspace_id
     for sub in ("cache", "backups", "logs"):
         (d / sub).mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,7 @@
 - GET /api/kb/catalysts、/api/kb/followups、/api/kb/pending；
 - GET /api/kb/company/{code}：公司档案（个股页“研究”标签）；
 - GET /api/kb/asset?vault=&path=：正文里的本地图片，只读，限制在库根目录内、只放行图片扩展名；
+  响应一律带沙箱 CSP 和 nosniff：库里的 SVG 可能内嵌脚本，在新标签页直接打开时也不能执行；
 - POST /api/kb/reveal：在资源管理器 / 访达里定位原文（Obsidian 打不开时的退路）。
 """
 
@@ -23,6 +24,14 @@ from workbench.modules.kb.views import KbData, NoKb
 router = APIRouter(prefix="/api/kb")
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
+# 库内文件不可信：SVG 是可以带 <script> 的文档，和工作台同源打开就能读到页面里的令牌。
+# sandbox 让浏览器把它当成不同源且禁用脚本；default-src 'none' 禁止它再去拉任何东西。
+# 当 <img> 显示时这些头不影响渲染（img 里的 SVG 本来就不跑脚本）。
+ASSET_HEADERS = {
+    "Cache-Control": "max-age=300",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 def _data(tasks) -> KbData:
@@ -115,7 +124,12 @@ def kb_asset(vault: str, path: str, state: StateDep) -> FileResponse:
                 break
     if not p.is_file() or p.suffix.lower() not in IMAGE_EXT:
         raise HTTPException(403, "只放行库内图片")
-    return FileResponse(p, headers={"Cache-Control": "max-age=300"})
+    headers = dict(ASSET_HEADERS)
+    if p.suffix.lower() == ".svg":
+        # 直接导航过来时作为下载而不是页面打开；<img> 显示不受 Content-Disposition 影响
+        headers["Content-Disposition"] = "attachment"
+        return FileResponse(p, media_type="image/svg+xml", headers=headers)
+    return FileResponse(p, headers=headers)
 
 
 class RevealBody(BaseModel):

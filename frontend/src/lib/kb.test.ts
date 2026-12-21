@@ -18,6 +18,23 @@ describe("md", () => {
     expect(h).not.toContain('href="javascript:');
     expect(h).toContain("/api/kb/asset?vault=");
   });
+  it("相对链接和指向库内资源的链接去掉，只留文字（防同源打开带脚本的 SVG）", () => {
+    const h = renderMd(
+      "[恶意](/api/kb/asset?vault=x&path=evil.svg) [相对](evil.svg) [上级](../a.svg) [协议相对](//evil.com/a.svg) [外链](https://example.com) [库](obsidian://open?vault=x)",
+      ctx,
+    );
+    expect(h).not.toContain('href="/api/kb/asset');
+    expect(h).not.toContain('href="evil.svg"');
+    expect(h).not.toContain('href="../a.svg"');
+    expect(h).not.toContain('href="//evil.com');
+    expect(h).toContain("恶意");
+    expect(h).toContain("相对");
+    expect(h).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
+    expect(h).toContain('href="obsidian://open?vault=x"');
+    expect((h.match(/<a /g) || []).length).toBe((h.match(/<\/a>/g) || []).length);
+    // 图片仍可用相对路径，改走只读代理
+    expect(renderMd("![图](assets/a.svg)", ctx)).toContain('src="/api/kb/asset?vault=');
+  });
   it("提示框按引用块显示，表格照常渲染", () => {
     const h = renderMd("> [!note] 注意\n\n| a | b |\n| - | - |\n| 1 | 2 |", ctx);
     expect(h).toContain("<blockquote>");

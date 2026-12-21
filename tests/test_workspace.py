@@ -9,7 +9,9 @@ from workbench.workspace import (
     WorkspaceError,
     create_workspace,
     is_valid_logical_name,
+    is_valid_workspace_id,
     load_workspace,
+    runtime_dir,
 )
 
 
@@ -122,3 +124,40 @@ def test_load_non_workspace(tmp_path):
 )
 def test_logical_names(name, ok):
     assert is_valid_logical_name(name) is ok
+
+
+@pytest.mark.parametrize(
+    ("wid", "ok"),
+    [
+        (str(uuid.uuid4()), True),
+        ("my_ws-01", True),
+        ("../../evil", False),
+        ("..", False),
+        ("a/b", False),
+        ("a\\b", False),
+        ("C:evil", False),
+        ("/abs", False),
+        ("", False),
+        (".hidden", False),
+        ("x" * 65, False),
+        ("ok\n", False),
+    ],
+)
+def test_workspace_id_format(wid, ok):
+    assert is_valid_workspace_id(wid) is ok
+
+
+def test_tampered_workspace_id_rejected(tmp_path, isolated_env):
+    """workspace.yaml 里的 workspace_id 被改成路径穿越：读取失败，环境目录外不留任何东西。"""
+    ws = tmp_path / "w"
+    create_workspace(ws)
+    f = ws / "workspace.yaml"
+    text = f.read_text(encoding="utf-8")
+    cfg = load_workspace(ws)
+    f.write_text(text.replace(cfg.workspace_id, "../../escaped"), encoding="utf-8")
+    with pytest.raises(WorkspaceError, match="workspace_id 不合法"):
+        load_workspace(ws)
+    with pytest.raises(WorkspaceError, match="workspace_id 不合法"):
+        runtime_dir("../../escaped")
+    assert not (isolated_env.parent / "escaped").exists()
+    assert not (isolated_env / "escaped").exists()
