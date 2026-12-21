@@ -10,6 +10,7 @@ meta.json（最后写，记有每张表的行数）。这里按列名读取和�
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -184,13 +185,37 @@ def read_results(folder: Path, load: bool = True) -> Results:
     return res
 
 
+def _when(v: Any) -> dt.datetime | None:
+    try:
+        t = dt.datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+    return t.astimezone()  # 没写时区的按本机时间
+
+
+def _regressions(meta: dict, prev: dict) -> list[str]:
+    """新读到的结果比当前数据更旧的地方，常见于从另一台电脑拷来旧的结果目录。"""
+    out = []
+    new_t, old_t = _when(meta.get("generated_at")), _when(prev.get("generated_at"))
+    if new_t and old_t and new_t < old_t:
+        out.append(f"结果表生成于 {meta['generated_at']}，比当前数据（{prev['generated_at']}）更旧，确认后会用旧结果覆盖")
+    nd, od = meta.get("数据日期") or {}, prev.get("数据日期") or {}
+    for k in ("行情快照日", "财务最新报告期"):
+        new, old = _when(nd.get(k)), _when(od.get(k))
+        if new and old and new < old:
+            out.append(f"{k} {nd[k]} 比当前数据的 {od[k]} 更旧，请确认 wb 取数是否正常")
+    return out
+
+
 def quality_warnings(res: Results, prev_meta: dict | None, prev_rows: int | None) -> list[str]:
-    """警告级（等待确认）：结果表和上次相同、个股数量变化过大。"""
+    """警告级（等待确认）：结果表和上次相同或更旧、个股数量变化过大。"""
     out: list[str] = []
     if prev_meta and prev_meta.get("generated_at") == res.generated_at:
         out.append(
             f"结果表生成时间 {res.generated_at} 与当前数据相同，wb 可能还没重新生成；确认后照样重新读取"
         )
+    if prev_meta:
+        out += _regressions(res.meta, prev_meta)
     main = res.tables.get("个股主表")
     if main is not None and prev_rows:
         chg = len(main) / prev_rows - 1

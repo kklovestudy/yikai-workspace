@@ -3,7 +3,7 @@
 现价：优先取行情取数（技术设计 6.5）的最新收盘，A 股、港股都有；行情里没有的 A 股退回财务数据库
 `mkt_snap` 最近一个快照日的收盘价（只读打开、查完关闭、按天缓存）。每行写明价格日期和来源。
 空间只在目标价币种与现价币种相同时计算（PRD 数据对象：A+H 公司的空间只按评级所挂代码的现价算，
-不跨币种比）；目标价是区间时按中值算。
+不跨币种比）；目标价是区间时按中值算。评级日之后出现疑似除权的不计算，见 mkt/exright.py。
 """
 
 from __future__ import annotations
@@ -131,11 +131,13 @@ RATING_COLS = [
 
 def ratings(data: KbData, db_path: Path | None) -> dict:
     """现价优先取行情取数的最新收盘（A 股、港股都有）；行情里没有的 A 股退回财务数据库快照。"""
+    from workbench.modules.mkt import exright
     from workbench.modules.mkt.currency import upside
     from workbench.modules.mkt.views import MktData
 
     comp = data.table("kb.company_profile")
-    mkt = MktData(data.store).latest_closes()
+    md = MktData(data.store)
+    mkt, exrights = md.latest_closes(), md.exrights()
     need_db = any((c or "") and not (c or "").endswith(".HK") and c not in mkt for c in comp["code"].tolist())
     pdate, prices, reason = latest_close(db_path) if need_db else (None, {}, None)
     rows = records(comp, RATING_COLS)
@@ -155,6 +157,9 @@ def ratings(data: KbData, db_path: Path | None) -> dict:
         r["price_currency"] = price_currency(code) if px is not None else None
         r["upside"], r["upside_note"] = upside(r["target_mid"], r["currency"], px, r["price_currency"],
                                                bool(r["target_is_range"]))
+        ex = exright.since(exrights, code, r["rating_date"] or r["last_updated"] or "")
+        if ex and r["upside"] is not None:
+            r["upside"], r["upside_note"] = None, exright.note(ex)
         if px is None:
             r["upside_note"] = "没有现价：加入自选或扫描覆盖池后运行“行情与汇率取数”"
     if not mkt and not prices and reason:

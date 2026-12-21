@@ -302,16 +302,22 @@ def scan(
         "today": today.isoformat(),
         "settings": asdict(settings),
         "vaults": vault_summ,
-        "companies": len(comp_df),
-        "changes": len(chg_df),
-        "catalysts": len(cat_df),
-        "overdue": int(cat_df["overdue"].sum()) if len(cat_df) else 0,
-        "pending_companies": int(pen_df[["vault", "folder"]].drop_duplicates().shape[0]) if len(pen_df) else 0,
-        "pending_items": len(pen_df),
+        **counts(comp_df, chg_df, cat_df, pen_df),
         "parsed": counter[0],
         "reused": counter[1],
     }
     return CatalogResult(comp_df, chg_df, cat_df, pen_df, summary, new_cache, counter[0], counter[1])
+
+
+def counts(comp: pd.DataFrame, chg: pd.DataFrame, cat: pd.DataFrame, pen: pd.DataFrame) -> dict[str, int]:
+    return {
+        "companies": len(comp),
+        "changes": len(chg),
+        "catalysts": len(cat),
+        "overdue": int(cat["overdue"].sum()) if len(cat) else 0,
+        "pending_companies": int(pen[["vault", "folder"]].drop_duplicates().shape[0]) if len(pen) else 0,
+        "pending_items": len(pen),
+    }
 
 
 COMPANY_COLUMNS = [

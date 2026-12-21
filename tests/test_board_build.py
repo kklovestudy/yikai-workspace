@@ -205,3 +205,25 @@ def test_build_engine_check_blocks(client, tmp_path):
     info = _run(client)
     assert info["status"] == "failed"
     assert "engine.py 自检没通过" in info["message"] and "盈利预测" in info["message"]
+
+
+def test_calendar_2027_matches_official_notice():
+    """国办发明电〔2026〕10 号、上期所 2027 年休市公告：工作日里只有这些天休市。"""
+    closed = {"2027-01-01", *(f"2027-02-{d:02d}" for d in (5, 8, 9, 10, 11, 12)), "2027-04-05",
+              "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15",
+              *(f"2027-10-{d:02d}" for d in (1, 4, 5, 6, 7))}
+    d, got = dt.date(2027, 1, 1), set()
+    while d.year == 2027:
+        if d.weekday() < 5 and not is_trading_day(d):
+            got.add(d.isoformat())
+        d += dt.timedelta(days=1)
+    assert got == closed
+
+
+def test_calendar_expiry_notice():
+    from workbench.calendar import expiry_notice
+
+    assert expiry_notice(dt.date(2026, 12, 21)) == ""  # 2027 已有表
+    assert expiry_notice(dt.date(2027, 11, 30)) == ""
+    assert "2028" in expiry_notice(dt.date(2027, 12, 1))
+    assert "2028" in expiry_notice(dt.date(2028, 3, 1))

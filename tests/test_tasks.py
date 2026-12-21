@@ -404,3 +404,91 @@ def test_restart_recovery_over_http_without_touching_datasets(tmp_path, monkeypa
         r = c3.post(f"/api/tasks/runs/{run['id']}/cancel", headers=H)
         assert r.status_code == 200 and r.json()["status"] == "cancelled"
         assert c3.get("/api/datasets").json()[0]["staged"] == []
+
+
+# ---------------------------------------------------------------- 多表整批生效
+def _batch_mgr(ws, bus, tmp_path):
+    def batch(ctx):
+        for ds in ("demo.a", "demo.b", "demo.c"):
+            sv = ctx.stage(ds)
+            (sv.path / "data.txt").write_text(ctx.params["value"], encoding="utf-8")
+            ctx.finish(sv, rows=1, warnings=["看一眼"] if ctx.params.get("warn") else [])
+
+    reg = {"batch": TaskDef("batch", "三张表", "g", batch, params={"value": "", "warn": ""})}
+    return make_mgr(ws, bus, reg, tmp_path / "logs")
+
+
+def _values(m):
+    st = m.store()
+    return [(st.current_path(ds) / "data.txt").read_text(encoding="utf-8") if st.current_path(ds) else None
+            for ds in ("demo.a", "demo.b", "demo.c")]
+
+
+def _break_publish_of(monkeypatch, dataset_id):
+    from workbench.datasets import DatasetStore
+
+    real = DatasetStore.publish
+
+    def publish(self, ds, *a, **kw):
+        if ds == dataset_id:
+            raise OSError("文件被占用")
+        return real(self, ds, *a, **kw)
+
+    monkeypatch.setattr(DatasetStore, "publish", publish)
+
+
+def test_publish_failure_restores_whole_batch(ws, bus, tmp_path, monkeypatch):
+    m = _batch_mgr(ws, bus, tmp_path)
+    # 先跑满保留份数，再整批失败：旧版本也不能因为清理而丢
+    for v in ("v1", "v2", "v3"):
+        wait_status(m, m.start("batch", {"value": v}).id, "succeeded")
+    before = [m.store().versions(ds) for ds in ("demo.a", "demo.b", "demo.c")]
+    with monkeypatch.context() as mp:
+        _break_publish_of(mp, "demo.c")
+        r = wait_status(m, m.start("batch", {"value": "v4"}).id, "failed")
+    assert _values(m) == ["v3", "v3", "v3"]
+    assert [m.store().versions(ds) for ds in ("demo.a", "demo.b", "demo.c")] == before
+    assert not any(m.store().staged(ds) for ds in ("demo.a", "demo.b", "demo.c"))
+    assert "生效失败" in r.message and not any(d.published for d in r.datasets)
+    wait_status(m, m.start("batch", {"value": "v5"}).id, "succeeded")
+    assert _values(m) == ["v5", "v5", "v5"]
+    assert all(len(m.store().versions(ds)) == 3 for ds in ("demo.a", "demo.b", "demo.c"))
+
+
+def test_first_publish_failure_leaves_no_current(ws, bus, tmp_path, monkeypatch):
+    m = _batch_mgr(ws, bus, tmp_path)
+    _break_publish_of(monkeypatch, "demo.b")
+    wait_status(m, m.start("batch", {"value": "v1"}).id, "failed")
+    assert _values(m) == [None, None, None]
+
+
+def test_confirm_failure_restores_batch_and_can_retry(ws, bus, tmp_path, monkeypatch):
+    from workbench.tasks import TaskError
+
+    m = _batch_mgr(ws, bus, tmp_path)
+    wait_status(m, m.start("batch", {"value": "v1"}).id, "succeeded")
+    run = wait_status(m, m.start("batch", {"value": "v2", "warn": "1"}).id, "awaiting_confirm")
+    with monkeypatch.context() as mp:
+        _break_publish_of(mp, "demo.c")
+        with pytest.raises(TaskError):
+            m.confirm(run.id)
+    assert _values(m) == ["v1", "v1", "v1"]
+    assert m.confirm(run.id).status == "succeeded"
+    assert _values(m) == ["v2", "v2", "v2"]
+
+
+def test_publish_switch_failure_keeps_version_staged(tmp_path, monkeypatch):
+    """改名成功、切换 current.json 失败时，新版本不能留在正式目录里冒充最新一份。"""
+    from workbench.datasets import DatasetStore
+
+    st = DatasetStore(tmp_path / "s")
+    sv = st.begin("demo.a")
+    st.finalize(sv)
+
+    def bad(*a, **kw):
+        raise OSError("磁盘满")
+
+    monkeypatch.setattr(st, "_switch", bad)
+    with pytest.raises(OSError):
+        st.publish("demo.a", sv.version)
+    assert st.versions("demo.a") == [] and st.staged("demo.a") == [sv.version]

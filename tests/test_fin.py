@@ -285,3 +285,35 @@ def test_reconcile_same_rules():
     assert r.same(11.86, 0.1186, "pct100")
     assert r.same(dt.datetime(2026, 9, 30), D(2026, 9, 30), "date")
     assert r.same("—", None, "text") and r.same("平台叙事", "平台叙事", "text")
+
+
+def test_import_older_results_need_confirm(client, tmp_path):
+    folder = tmp_path / "结果"
+    write_results(folder, generated_at="2026-12-18T21:00:00+08:00")
+    r = client.put("/api/env/sources", json={"wb_results": str(folder)}, headers=H)
+    assert r.status_code == 200, r.text
+    assert _run(client)["status"] == "succeeded"
+    write_results(folder, generated_at="2026-09-01T21:00:00+08:00")
+    info = _run(client)
+    assert info["status"] == "awaiting_confirm"
+    assert any("更旧" in w and "2026-09-01" in w for w in info["warnings"])
+
+
+def test_quality_warnings_date_regression():
+    from pathlib import Path
+
+    from workbench.modules.fin.contract import Results, quality_warnings
+
+    def meta(gen, snap, rep):
+        return {"generated_at": gen, "数据日期": {"行情快照日": snap, "财务最新报告期": rep}}
+
+    prev = meta("2026-12-18T21:00:00+08:00", "2026-12-18", "2026-09-30")
+    # 生成时间更新，但里面的行情和财报倒退
+    w = quality_warnings(Results(Path(), meta("2026-12-20T21:00:00+08:00", "2026-12-04", "2026-06-30")), prev, None)
+    assert len(w) == 2 and "行情快照日" in w[0] and "财务最新报告期" in w[1]
+    ok = meta("2026-12-20T21:00:00+08:00", "2026-12-18", "2026-09-30")
+    assert quality_warnings(Results(Path(), ok), prev, None) == []
+    # 时区写法不同不能误判；读不出的时间不比较
+    same_later = meta("2026-12-18T14:00:00+00:00", "2026-12-18", "2026-09-30")
+    assert quality_warnings(Results(Path(), same_later), prev, None) == []
+    assert quality_warnings(Results(Path(), meta(None, None, None)), prev, None) == []

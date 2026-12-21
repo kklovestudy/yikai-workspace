@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from workbench.modules.mkt import exright
 from workbench.modules.mkt.currency import hk_pe, price_currency
 from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION
 
@@ -17,6 +18,11 @@ PAIRS = ("HKD/CNY", "USD/CNY")
 @lru_cache(maxsize=8)
 def _read(path: str) -> pd.DataFrame:
     return pd.read_parquet(path)
+
+
+@lru_cache(maxsize=4)
+def _exrights(path: str) -> dict[str, list[dict]]:
+    return exright.find_events(_read(path))
 
 
 def _clean(v: Any) -> Any:
@@ -75,6 +81,13 @@ class MktData:
         return {p: v["rate"] for p, v in info.items() if v}, {p: v for p, v in info.items() if v}
 
     # ------------------------------------------------ 价格
+    def exrights(self) -> dict[str, list[dict]]:
+        """疑似除权（见 exright.py），按日线版本缓存。"""
+        p = self.store.current_path(QUOTE) if self.store else None
+        if not p or not (p / DATA_FILE).is_file():
+            return {}
+        return _exrights(str(p / DATA_FILE))
+
     def latest_closes(self) -> dict[str, dict]:
         """{代码: {price, date, source, currency}}，取日线最新收盘。"""
         q = self.table(QUOTE)
