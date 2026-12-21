@@ -89,6 +89,7 @@ export interface SearchResult {
   apps: { id: string; label: string; path: string }[];
   datasets: { id: string; label: string }[];
   research?: { company: string; code: string | null; vault: string; industry: string; rating: string }[];
+  docs?: { id: string; title: string; type: string; company_name: string; company_code: string; industry: string; date: string; missing: boolean }[];
 }
 
 export function rowsOf(f: Frame | null | undefined): Row[] {

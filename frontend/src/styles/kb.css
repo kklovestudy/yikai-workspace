@@ -32,3 +32,13 @@
 .kb .mdv > :first-child { margin-top: 0; }
 .kb .mdv > :last-child { margin-bottom: 0; }
 .kb ol.tl dl.kv2 dt { padding-top: 1px; }
+
+/* 文档库 */
+.dropzone { border: 2px dashed var(--line); padding: 28px 16px; text-align: center; color: var(--soft); cursor: pointer; }
+.dropzone.on { border-color: var(--teal); color: var(--ink); background: var(--chip); }
+.docitems { display: flex; flex-direction: column; gap: 10px; max-height: 56vh; overflow: auto; }
+.docitem { border: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.docform { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+.docform label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--soft); }
+.docform label.w2 { grid-column: span 2; }
+.docform input, .docform select { font-size: 13px; }

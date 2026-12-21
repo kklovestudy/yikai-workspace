@@ -1,13 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // 个股一页通：估值与筛选命中、PB 历史分位、财务序列、兑现率、PB-ROE 记录、筹码结构，
 // “研究”标签是研究知识库的公司档案（M3，Obsidian 一页纸 + 边际变化）。
-// 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情取数、股票池在后续版本接入。
+// 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情与当日估值来自公网取数（mkt.*），
+// 港股按 HKD/CNY 把人民币 EPS 换成港元算 PE；“研究”标签下面列出文档库里这家公司的纪要与研报。股票池在后续版本接入。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload, type WindowStat } from "../api/fin";
 import { Chart } from "../board/Chart";
 import { KbCompany } from "../components/KbProfile";
+import { CompanyDocs } from "../components/Docs";
+import { QuoteCard } from "../components/Quote";
 import { useKbCompany } from "../api/kb";
 import { fmt, type Fmt } from "../lib/fin";
 import { useListCtx } from "../store/listctx";
@@ -60,7 +63,9 @@ export function Stock() {
     return (
       <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card"><h2 style={{ margin: 0 }}>{kbName ?? code} <small className="muted">{code}</small></h2><div className="banner warn">{msg}</div></div>
+        <QuoteCard code={code} />
         <KbCompany code={code} />
+        <CompanyDocs code={code} name={kbName} />
       </div>
     );
   }
@@ -89,7 +94,10 @@ export function Stock() {
           {tab === "fin" && <Fin d={d} />}
           {tab === "chip" && <Chip d={d} />}
           {tab === "res" && (
-            <KbCompany code={code} />
+            <>
+              <KbCompany code={code} />
+              <CompanyDocs code={code} name={d.security.name || kbName} industry={d.security.sw_l1 ?? undefined} />
+            </>
           )}
         </>
       )}
@@ -136,7 +144,7 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
           ))}
         </div>
       )}
-      <small className="muted">行情与当日 PE 的公网取数、股票池、评级与目标价在后续版本接入；现在的估值来自 wb 最近一次行情快照（{date ?? "-"}）。</small>
+      <small className="muted">这一栏的总市值、PB、动态PE 来自 wb 最近一次行情快照（{date ?? "-"}），和财务筛选页一致；每日行情与当日 PE-TTM / PB-MRQ 见下面“行情与当日估值”。</small>
     </div>
   );
 }
@@ -205,6 +213,7 @@ function Overview({ d }: { d: StockPayload }) {
   const kv = (label: string, v: unknown, f: Fmt) => <><dt>{label}</dt><dd>{fmt(v as any, f)}</dd></>;
   return (
     <div className="grid g2">
+      <QuoteCard code={d.security.code} />
       {d.security.market === "A" || d.security.a_code ? <Valuation code={d.security.a_code || d.security.code} /> : (
         <div className="card"><h3>历史估值分位</h3><div className="banner info"><span>财务数据库里没有港股，只显示 A 股的估值分位。</span></div></div>
       )}

@@ -41,6 +41,13 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
           sub: [r.vault, r.industry, r.rating].filter(Boolean).join(" · "),
           go: `/stock/${encodeURIComponent(r.code ?? "")}?tab=res`,
         })),
+      ...(data.docs ?? []).map((d) => ({
+        key: `doc:${d.id}`,
+        group: "文档",
+        label: d.title,
+        sub: [d.type, d.company_name || d.industry, d.date, d.missing ? "缺原文" : ""].filter(Boolean).join(" · "),
+        go: `/kb?tab=docs&q=${encodeURIComponent(d.title)}`,
+      })),
       ...data.apps.map((a) => ({ key: `a:${a.id}`, group: "应用", label: a.label, go: a.path })),
       ...data.datasets.map((d) => ({ key: `d:${d.id}`, group: "数据集", label: d.label, sub: d.id, go: "/data" })),
     ];
