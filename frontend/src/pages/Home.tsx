@@ -181,8 +181,14 @@ function CatalystCard({ b }: { b: Brief }) {
       <div className="list">
         {c.overdue.map((x, i) => <CatRow key={`o${i}`} c={x} />)}
         {c.upcoming.map((x, i) => <CatRow key={`u${i}`} c={x} />)}
-        {!c.overdue.length && !c.upcoming.length && <div className="muted">近 {c.days} 天没有催化剂，也没有逾期待核查的。</div>}
+        {!c.overdue.length && !c.upcoming.length && <div className="muted">近 {c.days} 天没有日期明确的催化剂，也没有逾期待核查的。</div>}
       </div>
+      {(c.broad?.length ?? 0) > 0 && (
+        <details>
+          <summary><small className="muted">另有 {c.broad!.length} 条日期宽泛（如“2026H2”“2027年”）、区间覆盖今天的催化剂</small></summary>
+          <div className="list">{c.broad!.map((x, i) => <CatRow key={`b${i}`} c={x} />)}</div>
+        </details>
+      )}
       {c.overdue.length > 0 && <small className="muted">“待核查”是过了截止日、验证状态仍是“待 / 未”的；核完到 Obsidian 公司主页里更新状态后重扫。</small>}
     </div>
   );

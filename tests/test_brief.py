@@ -183,3 +183,100 @@ def test_doc_multi_company(tmp_path: Path):
     g = lib.guess("20261201_乳制品行业深度_伊利股份 蒙牛乳业 光明乳业对比.pdf", master)
     assert {c["code"] for c in g["companies"]} == {"600887.SH", "2319.HK", "600597.SH"}
     assert g["companies"][0]["code"] == g["company_code"]
+
+
+# ---------------------------------------------------------------- 送转 / 拆股后的估值联动
+class _LiveData:
+    """a_live 用到的 MktData 接口：latest_closes / close_on / closes / valuation_on。"""
+
+    def __init__(self, closes, vals=()):
+        self._c = sorted(closes)
+        self._v = sorted(vals, key=lambda v: v["date"])
+
+    def latest_closes(self):
+        d, p = self._c[-1]
+        return {"600001.SH": {"price": p, "date": d}}
+
+    def close_on(self, code, date):
+        xs = [x for x in self._c if x[0] <= date]
+        return (xs[-1][1], xs[-1][0]) if xs else (None, None)
+
+    def closes(self, code, since):
+        return [x for x in self._c if x[0] >= since]
+
+    def valuation_on(self, code, date):
+        xs = [v for v in self._v if v["date"] <= date]
+        return xs[-1] if xs else None
+
+
+MAIN = {"market_cap": 1000.0, "PB": 4.0, "动态PE": 20.0, "预测股息率": 0.03}
+SNAP = {"数据日期": {"行情快照日": "2026-12-18"}}
+SEC = {"code": "600001.SH"}
+
+
+def test_live_10for10_uses_share_change():
+    """10 转 10 后股价 100 → 52：总市值应是 1000 × 1.04，而不是腰斩到 520；PB、股息率同理。"""
+    from workbench.modules.mkt.views import a_live
+
+    data = _LiveData([("2026-12-18", 100.0), ("2026-12-21", 52.0)],
+                     [{"date": "2026-12-18", "price": 100.0, "mcap": 1000.0},
+                      {"date": "2026-12-21", "price": 52.0, "mcap": 1040.0}])
+    lv = a_live(data, SEC, MAIN, SNAP)
+    assert lv["share_ratio"] == pytest.approx(2.0)
+    assert lv["market_cap"] == pytest.approx(1040.0)
+    assert lv["PB"] == pytest.approx(4.16)
+    assert lv["动态PE"] == pytest.approx(20.8)
+    assert lv["预测股息率"] == pytest.approx(0.03 / 1.04)
+    assert not lv["fallback"] and lv["ex_rights"][0]["date"] == "2026-12-21"
+    assert any("总股本变化" in n for n in lv["notes"])
+
+
+def test_live_ex_rights_without_mcap_falls_back_to_snapshot():
+    from workbench.modules.mkt.views import a_live
+
+    data = _LiveData([("2026-12-18", 100.0), ("2026-12-21", 52.0)])
+    lv = a_live(data, SEC, MAIN, SNAP)
+    assert lv["fallback"] and lv["ratio"] is None
+    assert (lv["market_cap"], lv["PB"], lv["预测股息率"]) == (1000.0, 4.0, 0.03)
+    assert "疑似送转" in lv["notes"][-1]
+
+
+def test_live_normal_move_scales_by_price():
+    from workbench.modules.mkt.views import a_live
+
+    # 无东财估值：假设股本不变
+    lv = a_live(_LiveData([("2026-12-18", 100.0), ("2026-12-21", 105.0)]), SEC, MAIN, SNAP)
+    assert lv["market_cap"] == pytest.approx(1050.0) and lv["share_ratio"] is None
+    # 有东财估值、股本没变
+    data = _LiveData([("2026-12-18", 100.0), ("2026-12-21", 105.0)],
+                     [{"date": "2026-12-17", "price": 99.0, "mcap": 990.0},
+                      {"date": "2026-12-21", "price": 105.0, "mcap": 1050.0}])
+    lv = a_live(data, SEC, MAIN, SNAP)
+    assert lv["share_ratio"] == pytest.approx(1.0) and lv["PB"] == pytest.approx(4.2)
+    assert "总股本未变" in lv["process"]
+
+
+def test_limit_breaks_by_board():
+    from workbench.modules.mkt.views import limit_breaks, price_limit
+
+    assert price_limit("600001.SH") == 0.10 and price_limit("688001.SH") == 0.20
+    assert price_limit("300001.SZ") == 0.20 and price_limit("830001.BJ") == 0.30
+    assert price_limit("0700.HK") is None
+    bars = [("2026-12-17", 100.0), ("2026-12-18", 85.0)]
+    assert limit_breaks("600001.SH", bars)[0]["date"] == "2026-12-18"
+    assert limit_breaks("688001.SH", bars) == []  # 科创板跌 15% 在涨跌停内
+    assert limit_breaks("600001.SH", [("a", 100.0), ("b", 90.0)]) == []  # 跌停不算
+    assert limit_breaks("0700.HK", [("a", 100.0), ("b", 50.0)]) == []
+
+
+def test_home_lagging_and_broad_catalysts():
+    import pandas as pd
+
+    from workbench.modules.home import _lagging, _span_days
+
+    last_by = pd.Series({"600001.SH": "2026-12-18", "600002.SH": "2026-12-21", "0700.HK": "2026-12-10"})
+    failed = {"600001.SH": "超时", "600002.SH": "超时", "0700.HK": "超时", "600003.SH": "无数据"}
+    assert _lagging(failed, last_by, "A", "2026-12-21") == {"600001.SH": "2026-12-18", "600003.SH": None}
+    assert _lagging(failed, last_by, "HK", "2026-12-21") == {"0700.HK": "2026-12-10"}
+    assert _span_days("2026-07-01", "2026-12-31") > 14
+    assert _span_days("2026-12-22", "2026-12-22") == 0

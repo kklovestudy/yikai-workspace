@@ -57,6 +57,8 @@ export interface QuotePayload {
   valuation: QuoteValuation | null;
   fx: Record<string, FxInfo> | null;
   hk: HkBlock | null;
+  /** 不复权日线里单日跌幅超过涨跌停的日子（疑似送转、拆股除权） */
+  ex_rights?: { date: string; prev_date: string; change: number }[];
   fetched: { version: string | null; created_at: string | null; failed: string | null; in_universe: boolean };
 }
 

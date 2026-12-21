@@ -138,7 +138,7 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
   // 有最新收盘就按收盘联动，悬停看 wb 快照原值；没有行情时仍显示快照
   const pick = (k: "market_cap" | "PB" | "动态PE" | "预测股息率") => (lv && lv[k] != null ? lv[k] : (m?.[k] as number | null));
   const snapTip = (k: string, f: Fmt) => (lv ? `wb 快照 ${date ?? "-"}：${fmt(m?.[k] as any, f)}` : "");
-  const basis = lv ? `${lv.date} 收盘联动` : `快照 ${date ?? "-"}`;
+  const basis = lv && !lv.fallback ? `${lv.date} 收盘联动` : `快照 ${date ?? "-"}`;
   const pair = s.market === "A" ? s.hk_code : s.a_code;
   return (
     <div className="card qhead">
@@ -172,9 +172,17 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
         </div>
       )}
       {m && (lv ? (
-        <small className="muted" title={lv.process}>
-          总市值、PB、动态PE、预测股息率按 {lv.date} 收盘相对 wb 行情快照（{date ?? "-"}）的涨跌 {((lv.ratio - 1) * 100).toFixed(1)}% 同比例调整（假设总股本不变），和下面“行情与当日估值”同一天；悬停数字看快照原值。财务筛选名单仍按快照。{lv.notes.join("；")}
-        </small>
+        lv.fallback || lv.ratio == null ? (
+          <small style={{ color: "var(--amber)" }} title={lv.process}>
+            这一栏沿用 wb 行情快照（{date ?? "-"}），没有按最新收盘联动：{lv.notes.join("；")}
+          </small>
+        ) : (
+          <small className="muted" title={lv.process}>
+            总市值、PB、动态PE、预测股息率按 {lv.date} 收盘相对 wb 行情快照（{date ?? "-"}）调整，总市值变化 {((lv.ratio - 1) * 100).toFixed(1)}%
+            {lv.share_ratio == null ? "（假设总股本不变）" : Math.abs(lv.share_ratio - 1) < 0.005 ? "（已核对总股本未变）" : "（含总股本变化）"}
+            ，和下面“行情与当日估值”同一天；悬停数字看快照原值，悬停这行看算法。财务筛选名单仍按快照。{lv.notes.join("；")}
+          </small>
+        )
       ) : (
         <small className="muted">这一栏来自 wb 最近一次行情快照（{date ?? "-"}），和财务筛选页一致；还没有{s.a_code && s.market === "HK" ? ` A 股 ${s.a_code} ` : "这只股票"}的每日行情，取数后会按最新收盘联动。</small>
       ))}

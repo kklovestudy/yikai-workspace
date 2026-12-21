@@ -76,7 +76,12 @@ export interface LiveValuation {
   snap_date: string;
   snap_close: number;
   snap_close_date: string;
-  ratio: number;
+  /** 总市值比例 = 价格比例 × 股本比例；疑似除权又无法确认股本时为 null，数字沿用快照 */
+  ratio: number | null;
+  price_ratio: number;
+  share_ratio: number | null;
+  fallback: boolean;
+  ex_rights: { date: string; prev_date: string; change: number }[];
   same_day: boolean;
   market_cap: number | null;
   PB: number | null;

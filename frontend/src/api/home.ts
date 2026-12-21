@@ -79,7 +79,8 @@ export interface Brief {
   today: string;
   freshness: Freshness[];
   coverage: { rows: CoverageRow[]; price_date: string | null; levels: string[]; buy_min: number; sell_max: number } | null;
-  catalysts: { upcoming: BriefCatalyst[]; overdue: BriefCatalyst[]; days: number } | null;
+  /** broad：日期宽泛（季度、半年、全年等跨度超过 days 天）且区间覆盖今天的，单独一栏 */
+  catalysts: { upcoming: BriefCatalyst[]; broad?: BriefCatalyst[]; overdue: BriefCatalyst[]; days: number } | null;
   changes: { rows: BriefChange[]; days: number; since: string } | null;
   kb_reason: string | null;
   finance_db: DbGuard;

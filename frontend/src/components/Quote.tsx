@@ -33,6 +33,7 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
   const d = q.data;
   const option = useMemo(() => (d && d.bars.length > 1 ? priceOption(d, overlay) : null), [d, overlay]);
   const tgtSkip = overlay?.target?.mid != null && d && overlay.target.currency && overlay.target.currency !== d.currency;
+  const exAfter = d && overlay?.target?.mid != null ? exAfterRating(d, overlay) : undefined;
   const pullBtn = (
     <button disabled={running || pull.isPending} onClick={() => pull.mutate(code)} title="只取这一只的日线和当日估值，不改自选池">
       {running ? "取数中…" : "临时拉取"}
@@ -84,10 +85,11 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
                 </div>
                 {overlay && (
                   <small className="muted">
-                    {overlay.target?.mid != null && !tgtSkip ? `虚线：目标价 ${overlay.target.raw}` : ""}
+                    {overlay.target?.mid != null && !tgtSkip && !exAfter ? `虚线：目标价 ${overlay.target.raw}` : ""}
                     {overlay.ratingDate ? ` · 竖线：评级日 ${overlay.ratingDate}` : ""}
                     {overlay.changes.length ? ` · 圆点：边际变化（蓝正面 / 橙负面）` : ""}
                     {tgtSkip ? ` · 目标价是 ${overlay.target!.currency}，与本页股价币种不同，不画` : ""}
+                    {!tgtSkip && exAfter ? ` · ${exAfter.date} 单日跌 ${(-exAfter.change * 100).toFixed(0)}%，疑似送转/拆股除权，评级时的目标价 ${overlay.target!.raw} 没有复权，不画` : ""}
                   </small>
                 )}
               </div>
@@ -139,13 +141,22 @@ function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
   );
 }
 
+/** 评级日之后（评级日未知时看整段）出现的最后一次疑似除权：目标价是除权前的口径，和之后的不复权股价不可比。 */
+function exAfterRating(d: QuotePayload, ov: PriceOverlay) {
+  const xs = (d.ex_rights ?? []).filter((e) => !ov.ratingDate || e.date > ov.ratingDate);
+  return xs.length ? xs[xs.length - 1] : undefined;
+}
+
 function priceOption(d: QuotePayload, ov?: PriceOverlay) {
   const soft = css("--soft"), line = css("--line");
   const dates = d.bars.map((b) => b[0]);
   const closes = d.bars.map((b) => b[4]);
   const at = (day: string) => dates.find((x) => x >= day);
-  const tgt = ov?.target && ov.target.mid != null && (!ov.target.currency || ov.target.currency === d.currency) ? ov.target : null;
+  const tgt = ov?.target && ov.target.mid != null && (!ov.target.currency || ov.target.currency === d.currency) && !exAfterRating(d, ov) ? ov.target : null;
   const marks: any[] = [];
+  for (const e of d.ex_rights ?? []) {
+    marks.push({ xAxis: e.date, lineStyle: { color: css("--amber"), type: "dotted", width: 1 }, label: { formatter: "除权?", color: css("--amber"), position: "end", fontSize: 11 } });
+  }
   const ys = [...closes];
   if (tgt) {
     marks.push({ yAxis: tgt.mid, name: "目标价", lineStyle: { color: css("--blue"), type: "dashed", width: 1.4 }, label: { formatter: `目标价 ${tgt.raw}`, color: css("--blue"), position: "insideEndTop" } });
@@ -167,7 +178,7 @@ function priceOption(d: QuotePayload, ov?: PriceOverlay) {
   });
   const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo) * 0.06 || hi * 0.05;
   return {
-    grid: { left: 48, right: 12, top: rd ? 26 : 16, bottom: 24 },
+    grid: { left: 48, right: 12, top: rd || d.ex_rights?.length ? 26 : 16, bottom: 24 },
     tooltip: {
       trigger: "axis",
       formatter: (ps: any[]) => {
