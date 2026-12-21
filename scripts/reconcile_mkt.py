@@ -36,6 +36,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--codes", default=DEFAULT_CODES)
     ap.add_argument("--out")
+    ap.add_argument("--wb-results", help="财务工作台结果表目录（正式 env.yaml 里没登记时手动给）")
     a = ap.parse_args()
 
     from workbench.env import load_env
@@ -69,6 +70,9 @@ def main() -> int:
 
         c.post("/api/wizard/workspace", json={"mode": "create", "path": str(tmp / "ws"), "name": "核对"}, headers=hdr)
         src = real_env.sources
+        src = dict(src)
+        if a.wb_results:
+            src["wb_results"] = a.wb_results
         paths = {k: v for k, v in src.items() if k in ("wb_results", "finance_db") and v}
         if paths:
             c.put("/api/env/sources", json=paths, headers=hdr)

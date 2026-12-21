@@ -296,6 +296,16 @@ def _wait_down(port: int, seconds: float) -> bool:
     return False
 
 
+def _wait_lock_cleared(pid: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        lock = read_lock()
+        if not lock or int(lock.get("pid", 0)) != pid:
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def stop() -> int:
     """先走和“退出工作台”按钮相同的优雅停机；超时才强制结束进程。"""
     lock = read_lock()
@@ -308,7 +318,9 @@ def stop() -> int:
         print("清理了残留的锁文件")
         return 0
     token = lock.get("token")
-    if token and _request_shutdown(port, token) and _wait_down(port, 15):
+    # 端口关闭后服务进程还要跑完停机收尾（结束后台线程、取消任务），最后才删 workbench.lock；
+    # 等它删掉再返回，否则紧接着的启动或检查会看到还没删的锁。超时就按没能正常退出处理。
+    if token and _request_shutdown(port, token) and _wait_down(port, 15) and _wait_lock_cleared(pid, 15):
         print("工作台已退出")
         return 0
     print("没能正常退出，强制结束进程")
