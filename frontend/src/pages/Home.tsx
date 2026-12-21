@@ -140,7 +140,7 @@ function SpaceBoard({ b }: { b: Brief }) {
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                   <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
                   <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
-                  <td className={r.upside == null ? "" : r.upside >= cov.buy_min ? "up" : r.upside < cov.sell_max ? "dn" : ""}>{upsideText(r.upside)}</td>
+                  <td title={r.upside_note || undefined} className={r.upside == null ? "" : r.upside >= cov.buy_min ? "up" : r.upside < cov.sell_max ? "dn" : ""}>{upsideText(r.upside, r.upside_note)}</td>
                   <td className="l">
                     {tab === "dev" ? <small>{r.deviation}</small> : r.latest_change_date ? (
                       <>{r.latest_change_date} <span className={`pill ${dirClass(r.latest_change_direction)}`}>{dirText(r.latest_change_direction, "")}</span></>

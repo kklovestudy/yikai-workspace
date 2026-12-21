@@ -258,7 +258,7 @@ function Ratings() {
                 <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
                 <td>{r.rating_date || "-"}</td>
                 <td title={r.price_date ? `${r.price_date} · ${r.price_source ?? ""}` : r.upside_note}>{priceText(r.price, r.price_currency)}</td>
-                <td title={r.upside_note}>{upsideText(r.upside)}</td>
+                <td title={r.upside_note}>{upsideText(r.upside, r.upside_note)}</td>
                 <FinCells r={r} pbpct={pbOf(r)} />
                 <td title={fmtDays(r.days_since_update)} className={r.days_since_update != null && data && r.days_since_update > data.meta.settings.stale_days ? "warnc" : ""}>
                   {r.last_updated || "-"}
