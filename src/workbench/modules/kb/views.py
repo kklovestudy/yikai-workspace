@@ -125,8 +125,32 @@ RATING_COLS = [
     "rating", "rating_raw", "rating_legacy", "target_raw", "target_mid", "target_is_range", "currency",
     "currency_inferred", "rating_date", "last_updated", "days_since_update", "evidence_status",
     "latest_change_date", "latest_change_direction", "latest_change_direction_raw", "latest_change_title",
-    "n_changes", "n_catalysts", "n_overdue", "path_profile",
+    "n_changes", "n_catalysts", "n_overdue", "path_profile", "secondary_code",
 ]
+
+
+def a_code_of(r: dict) -> str:
+    """评级行对应的 A 股代码（财务筛选只有 A 股）：代码本身是 A 股就用它，港股取第二代码里的 A 股。"""
+    for c in (r.get("code"), r.get("secondary_code")):
+        if c and not str(c).upper().endswith(".HK"):
+            return str(c)
+    return ""
+
+
+def coverage_map(data: KbData) -> dict[str, dict]:
+    """财务筛选用：{代码: 覆盖摘要}，A 股代码、港股代码、公司 ID 都能查到。同一公司多个库时取有评级的那份。"""
+    comp = data.table("kb.company_profile")
+    out: dict[str, dict] = {}
+    for r in records(comp, [c for c in RATING_COLS if c in comp.columns]):
+        brief = {k: r.get(k) for k in ("company", "code", "vault", "coverage_level", "rating", "rating_raw",
+                                       "target_raw", "currency", "rating_date", "latest_change_date",
+                                       "latest_change_direction", "latest_change_title")}
+        for k in {r.get("code"), r.get("secondary_code"), r.get("company_id")}:
+            if not k:
+                continue
+            if k not in out or (not out[k].get("rating") and brief.get("rating")):
+                out[k] = brief
+    return out
 
 
 def ratings(data: KbData, db_path: Path | None) -> dict:
@@ -176,6 +200,8 @@ def _meta_brief(data: KbData) -> dict:
 
 def catalysts(data: KbData) -> dict:
     c = data.table("kb.catalysts").copy()
+    roots = {v["lib"]: Path(v["root"]).name for v in data.meta().get("vaults", [])}
+    c["vault_dir"] = c["vault"].map(roots).fillna("")
     c["_k"] = c["start"].where(c["start"] != "", "9999")
     c = c.sort_values(["_k", "company"]).drop(columns="_k")
     return {"rows": records(c), "meta": _meta_brief(data)}
@@ -184,7 +210,9 @@ def catalysts(data: KbData) -> dict:
 def followups(data: KbData) -> dict:
     ch = data.table("kb.marginal_change")
     rows = []
+    roots = {v["lib"]: Path(v["root"]).name for v in data.meta().get("vaults", [])}
     for r in records(ch, ["vault", "folder", "company", "code", "date", "title", "event_id", "followups_json", "path"]):
+        r["vault_dir"] = roots.get(r["vault"], "")
         for i, f in enumerate(json.loads(r.pop("followups_json") or "[]")):
             rows.append({**r, "n": i + 1, "point": f})
     rows.sort(key=lambda x: (x["date"] or "", -x["n"]), reverse=True)

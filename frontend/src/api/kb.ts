@@ -61,6 +61,9 @@ export interface RatingRow {
   upside_note: string;
   price_date?: string | null;
   price_source?: string | null;
+  secondary_code?: string | null;
+  a_code?: string;
+  fin?: FinCross | null;
 }
 
 export interface Section {
@@ -82,6 +85,7 @@ export interface Catalyst {
   status: string;
   overdue: boolean;
   path: string;
+  vault_dir?: string;
 }
 
 export interface Change {
@@ -154,6 +158,7 @@ export interface FollowupRow {
   path: string;
   n: number;
   point: string;
+  vault_dir?: string;
 }
 
 const opt = { retry: false, staleTime: 60_000 } as const;
@@ -161,7 +166,7 @@ const opt = { retry: false, staleTime: 60_000 } as const;
 export function useKbRatings() {
   return useQuery({
     queryKey: [...KB_KEY, "ratings"],
-    queryFn: () => api.get<{ rows: RatingRow[]; price_date: string | null; price_reason: string | null; meta: KbMetaBrief }>("/api/kb/ratings"),
+    queryFn: () => api.get<{ rows: RatingRow[]; price_date: string | null; price_reason: string | null; meta: KbMetaBrief; fin_ready?: boolean }>("/api/kb/ratings"),
     ...opt,
   });
 }
@@ -199,4 +204,47 @@ export function obsidianUrl(vaultDir: string, path: string): string {
 
 export function reveal(vault: string, path: string) {
   return api.post<{ ok: boolean }>("/api/kb/reveal", { vault, path });
+}
+
+export interface CoverageBrief {
+  company: string;
+  code: string | null;
+  vault: string;
+  coverage_level: string;
+  rating: string;
+  rating_raw: string;
+  target_raw: string;
+  currency: string;
+  rating_date: string;
+  latest_change_date: string;
+  latest_change_direction: string;
+  latest_change_title: string;
+}
+
+/** 财务筛选的“覆盖/评级”列：{代码: 覆盖摘要}（A 股代码、港股代码、公司 ID 都能查）。 */
+export function useKbCoverage() {
+  return useQuery({
+    queryKey: [...KB_KEY, "coverage"],
+    queryFn: () => api.get<{ ok: boolean; reason?: string; rows: Record<string, CoverageBrief> }>("/api/kb/coverage"),
+    ...opt,
+  });
+}
+
+export interface FinCross {
+  hits: { view: string; label: string; detail: string }[];
+  beat: string;
+  beat_ratio: number | null;
+  beat_period: string | null;
+  pb: number | null;
+  pbroe_pb_pct: number | null;
+}
+
+export function useKbRatingsPb(enabled: boolean) {
+  return useQuery({
+    queryKey: [...KB_KEY, "ratings-pb"],
+    queryFn: () => api.get<{ ok: boolean; reason: string | null; rows: Record<string, { pct: number | null; current: number | null; freq: string }>; current_date: string | null }>("/api/kb/ratings/pb"),
+    enabled,
+    ...opt,
+    staleTime: 10 * 60_000,
+  });
 }

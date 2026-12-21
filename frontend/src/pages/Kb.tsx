@@ -5,10 +5,13 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useTaskAction, useTasks } from "../api/hooks";
 import {
+  obsidianUrl,
+  reveal,
   useKbCatalysts,
   useKbFollowups,
   useKbPending,
   useKbRatings,
+  useKbRatingsPb,
   type KbMetaBrief,
   type RatingRow,
 } from "../api/kb";
@@ -136,10 +139,48 @@ const RATING_CSV: Col[] = [
   { key: "evidence_status", label: "证据状态", fmt: "text" },
   { key: "latest_change_date", label: "最近边际变化", fmt: "text" },
   { key: "latest_change_direction_raw", label: "影响方向", fmt: "text" },
+  { key: "_hits", label: "筛选命中", fmt: "text" },
+  { key: "_beat", label: "最新季报", fmt: "text" },
+  { key: "_pbpct", label: "PB分位(近5年)", fmt: "pct" },
 ];
+
+/** 评级与定量信号的背离：给 Buy 但季报不及预期、给 Hold/Sell 但跌进低估区或 PB 低分位。 */
+function divergence(r: RatingRow, pbpct: number | null | undefined): string {
+  const f = r.fin;
+  if (!f) return "";
+  if (r.rating === "Buy" && f.beat === "不及预期") return "给了 Buy，但最新季报不及预期";
+  const low = f.hits.some((h) => h.view === "low");
+  if ((r.rating === "Hold" || r.rating === "Sell") && low) return `给了 ${r.rating}，但已进低估名单`;
+  if ((r.rating === "Hold" || r.rating === "Sell") && pbpct != null && pbpct <= 0.1) return `给了 ${r.rating}，但 PB 在近 5 年 ${Math.round(pbpct * 100)}% 分位`;
+  if (r.rating === "Sell" && f.beat === "超预期") return "给了 Sell，但最新季报超预期";
+  return "";
+}
+
+function FinCells({ r, pbpct }: { r: RatingRow; pbpct: number | null | undefined }) {
+  const f = r.fin;
+  const dv = divergence(r, pbpct);
+  return (
+    <>
+      <td className="l">
+        {f?.hits.filter((h) => h.view !== "quarterly").map((h, i) => (
+          <Link key={i} to={`/screen?tab=${h.view}`}><span className="pill t" title={h.detail}>{h.label}</span></Link>
+        ))}
+        {dv && <span className="pill a" title={dv}>背离</span>}
+        {!f && <span className="muted">-</span>}
+      </td>
+      <td title={f?.beat_ratio != null ? `外推/一致预期 ${Math.round(f.beat_ratio * 100)}% · 报告期 ${f.beat_period ?? ""}` : ""}>
+        {f?.beat ? <span className={`pill ${f.beat === "超预期" ? "pos" : f.beat === "不及预期" ? "neg" : "b"}`}>{f.beat}</span> : "-"}
+      </td>
+      <td title={f?.pb != null ? `PB ${f.pb.toFixed(2)}` : ""}>{pbpct != null ? `${Math.round(pbpct * 100)}%` : "-"}</td>
+    </>
+  );
+}
 
 function Ratings() {
   const { data } = useKbRatings();
+  const pbq = useKbRatingsPb(!!data);
+  const pbOf = (r: RatingRow) => pbq.data?.rows[r.a_code ?? ""]?.pct ?? r.fin?.pbroe_pb_pct ?? null;
+  const [onlyDiv, setOnlyDiv] = useState(false);
   const nav = useNavigate();
   const setCtx = useListCtx((s) => s.setCtx);
   const [vault, setVault] = useState("");
@@ -156,10 +197,11 @@ function Ratings() {
         (!vault || r.vault === vault) &&
         (!ind || r.industry === ind) &&
         (!rating || (rating === "none" ? !r.rating : r.rating === rating)) &&
-        (!q || r.company.includes(q) || (r.code ?? "").toUpperCase().startsWith(q.toUpperCase())),
+        (!q || r.company.includes(q) || (r.code ?? "").toUpperCase().startsWith(q.toUpperCase())) &&
+        (!onlyDiv || !!divergence(r, pbq.data?.rows[r.a_code ?? ""]?.pct ?? r.fin?.pbroe_pb_pct)),
     );
     return sortRatings(f, sort.key, sort.dir);
-  }, [rows, vault, ind, rating, q, sort]);
+  }, [rows, vault, ind, rating, q, sort, onlyDiv, pbq.data]);
   const open = (r: RatingRow) => {
     setCtx({ label: "评级表", path: "/kb?tab=ratings", codes: shown.map((x) => x.code ?? "").filter(Boolean) });
     nav(`/stock/${encodeURIComponent(r.code ?? "")}?tab=res`);
@@ -178,12 +220,15 @@ function Ratings() {
         <select value={rating} onChange={(e) => setRating(e.target.value)}>
           <option value="">全部评级</option><option>Buy</option><option>Hold</option><option>Sell</option><option value="none">未评级</option>
         </select>
+        {data?.fin_ready && <label className="note"><input type="checkbox" checked={onlyDiv} onChange={(e) => setOnlyDiv(e.target.checked)} /> 只看评级与定量背离</label>}
         <span className="sp note">共 {shown.length} 家</span>
-        <button onClick={() => download("覆盖公司评级表.csv", toCsv(shown as never, RATING_CSV))}>导出 CSV</button>
+        <button onClick={() => download("覆盖公司评级表.csv", toCsv(shown.map((r) => ({ ...r, _hits: r.fin?.hits.map((h) => h.label).join("、") ?? "", _beat: r.fin?.beat ?? "", _pbpct: pbOf(r) })) as never, RATING_CSV))}>导出 CSV</button>
       </div>
       <p className="note" style={{ margin: 0 }}>
         现价：取行情取数的最新收盘（A 股、港股都有{data?.price_date ? `，最新 ${data.price_date}` : ""}），行情里没有的 A 股退回财务数据库快照；把鼠标停在现价上看日期和来源。{data?.price_reason ? ` ${data.price_reason}` : ""}
         空间 = 目标价 ÷ 现价 − 1，只在币种相同时计算，区间目标价按中值。
+        {data?.fin_ready ? " 筛选命中、最新季报来自财务筛选结果（A+H 按 A 股）；PB 分位为近 5 年历史分位（财务数据库），没有时用 PB-ROE 当期分位。“背离”= 给 Buy 但季报不及预期，或给 Hold/Sell 但进了低估名单、PB 在 10% 分位以下。" : " 读取财务结果后，这里会带出筛选命中、最新季报和 PB 分位。"}
+        {pbq.data && !pbq.data.ok && pbq.data.reason ? ` PB 分位：${pbq.data.reason}。` : ""}
       </p>
       <div className="tw">
         <table className="ft">
@@ -196,6 +241,9 @@ function Ratings() {
               {th("rating_date", "评级日期")}
               <th className="nos">现价</th>
               {th("upside", "距目标价")}
+              <th className="l nos">筛选命中</th>
+              <th className="nos">最新季报</th>
+              <th className="nos" title="近 5 年 PB 历史分位">PB分位</th>
               {th("last_updated", "最后更新")}
               <th className="l nos">最近边际变化</th>
               <th className="l nos">证据状态</th>
@@ -211,6 +259,7 @@ function Ratings() {
                 <td>{r.rating_date || "-"}</td>
                 <td title={r.price_date ? `${r.price_date} · ${r.price_source ?? ""}` : r.upside_note}>{priceText(r.price, r.price_currency)}</td>
                 <td title={r.upside_note}>{upsideText(r.upside)}</td>
+                <FinCells r={r} pbpct={pbOf(r)} />
                 <td title={fmtDays(r.days_since_update)} className={r.days_since_update != null && data && r.days_since_update > data.meta.settings.stale_days ? "warnc" : ""}>
                   {r.last_updated || "-"}
                 </td>
@@ -228,6 +277,20 @@ function Ratings() {
         </table>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- 原文链接
+/** 催化剂、验证点一键跳到原文（公司主页 / 边际变化），工作台本身不写回 Obsidian。 */
+function SourceLinks({ vault, vaultDir, path }: { vault: string; vaultDir?: string; path: string }) {
+  const [err, setErr] = useState<string | null>(null);
+  if (!path) return null;
+  return (
+    <span className="row" style={{ gap: 4 }}>
+      {vaultDir && <a className="btnlink" href={obsidianUrl(vaultDir, path)} title={`在 Obsidian 中打开 ${path}`}>原文</a>}
+      <button className="ghost" title="在资源管理器里定位文件" onClick={() => reveal(vault, path).then(() => setErr(null), (e: Error) => setErr(e.message))}>定位</button>
+      {err && <small className="err-text">{err}</small>}
+    </span>
   );
 }
 
@@ -260,6 +323,7 @@ function Catalysts() {
                   <td className="l wrap" style={{ width: "14em" }}>{r.date_raw}</td>
                   <td className="l" style={{ width: "7em" }}>{r.type}</td>
                   <td className="l wrap">{r.overdue && <span className="pill a">待核查</span>} {r.status}</td>
+                  <td className="nos"><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></td>
                 </tr>
               ))}
             </tbody>
@@ -286,7 +350,7 @@ function Followups() {
       <p className="note" style={{ margin: 0 }}>来自边际变化每条的“后续验证点”，自由文本，没有日期和状态，按所在条目的日期倒序，不判过期。</p>
       <div className="tw">
         <table className="ft">
-          <thead><tr><th className="nos">公司</th><th className="nos">条目日期</th><th className="l nos">验证点</th><th className="l nos">所在条目</th></tr></thead>
+          <thead><tr><th className="nos">公司</th><th className="nos">条目日期</th><th className="l nos">验证点</th><th className="l nos">所在条目</th><th className="nos">原文</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={i}>
@@ -294,6 +358,7 @@ function Followups() {
                 <td>{r.date || "-"}</td>
                 <td className="l wrap">{r.point}</td>
                 <td className="l muted wrap">{r.title}</td>
+                <td className="nos"><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></td>
               </tr>
             ))}
           </tbody>

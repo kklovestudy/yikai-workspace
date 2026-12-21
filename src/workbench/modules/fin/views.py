@@ -278,6 +278,71 @@ def _series_pivot(fs: pd.DataFrame, freq: str, order: list[str], last: int | Non
     return {"periods": [p.isoformat() for p in periods], "items": items}
 
 
+def beat_tag(x: float | None) -> str:
+    """季报跟踪的超预期判断：外推/一致预期 > 105% 超预期，< 95% 不及预期。"""
+    if x is None or (isinstance(x, float) and not math.isfinite(x)):
+        return ""
+    return "超预期" if x > 1.05 else "不及预期" if x < 0.95 else "符合预期"
+
+
+def screen_hits(main: dict | None, quarterly: dict | None, pb_cur: pd.DataFrame) -> list[dict]:
+    """一只股票在各筛选子视图里的命中情况（个股页页头、评级表“筛选命中”列共用）。"""
+    hits: list[dict] = []
+    if main:
+        if (main.get("低估命中数") or 0) >= 2:
+            hits.append({"view": "low", "label": "低估", "detail": f"命中 {main['低估命中数']}/4"})
+        if main.get("兑现型_我的规则") == 1:
+            hits.append({"view": "real", "label": "兑现型", "detail": "我的规则"})
+        if main.get("兑现型_模板规则") == 1:
+            hits.append({"view": "real", "label": "兑现型", "detail": "模板规则"})
+        if main.get("叙事类型"):
+            hits.append({"view": "narrative", "label": "叙事反算", "detail": main["叙事类型"]})
+    x = (quarterly or {}).get("外推/一致预期")
+    if x is not None:
+        hits.append({"view": "quarterly", "label": "季报跟踪", "detail": f"{beat_tag(x)}（外推/一致预期 {x:.0%}）"})
+    for r in pb_cur.itertuples(index=False):
+        hits.append({"view": "pbroe", "label": "PB-ROE", "detail": f"{str(r.组别)[:1]} 组 · {r.类型}"})
+    return hits
+
+
+def cross_signals(data: FinData, codes: list[str]) -> dict[str, dict]:
+    """评级表用：每个 A 股代码的筛选命中、最新季报判断、PB-ROE 当期 PB 分位。没读财务结果时返回空字典。"""
+    try:
+        main = data.table("个股主表")
+        q = data.table("季报跟踪")
+        pb = data.table("PB-ROE名单")
+        meta = data.meta()
+    except NoData:
+        return {}
+    want = {c for c in codes if c}
+    latest = (meta.get("PB-ROE") or {}).get("最近建档调仓日")
+    m = main[main["code"].isin(want)].drop_duplicates("code").set_index("code")
+    qq = q[q["code"].isin(want)].copy()
+    if len(qq):
+        qq["_p"] = pd.to_datetime(qq["period"])
+        qq = qq.sort_values("_p").drop_duplicates("code", keep="last").drop(columns="_p")
+    qq = qq.set_index("code")
+    cur = pbroe_current(pb[pb["code"].isin(want)], latest)
+    out: dict[str, dict] = {}
+    for c in want:
+        r = {k: _cell(v) for k, v in m.loc[c].to_dict().items()} if c in m.index else None
+        qr = {k: _cell(v) for k, v in qq.loc[c].to_dict().items()} if c in qq.index else None
+        pc = cur[cur["code"] == c]
+        if r is None and qr is None and not len(pc):
+            continue
+        x = (qr or {}).get("外推/一致预期")
+        arch = pc[pc["类型"] == "调仓（已建档）"] if len(pc) else pc
+        out[c] = {
+            "hits": [h for h in screen_hits(r, None, pc)],
+            "beat": beat_tag(x),
+            "beat_ratio": x,
+            "beat_period": (qr or {}).get("period"),
+            "pb": (r or {}).get("PB"),
+            "pbroe_pb_pct": _cell(arch["PB分位"].iloc[0]) if len(arch) and "PB分位" in arch else None,
+        }
+    return out
+
+
 def stock_payload(data: FinData, code: str) -> dict:
     sec = resolve_code(data, code)
     meta = data.meta()
@@ -297,37 +362,13 @@ def stock_payload(data: FinData, code: str) -> dict:
     out["main"] = {k: _cell(v) for k, v in row.iloc[0].to_dict().items()} if len(row) else None
     if out["main"] and not sec.get("name"):
         sec["name"] = out["main"]["name"]
-    # 筛选命中
-    hits = []
-    if out["main"]:
-        r = out["main"]
-        if (r.get("低估命中数") or 0) >= 2:
-            hits.append({"view": "low", "label": "低估", "detail": f"命中 {r['低估命中数']}/4"})
-        if r.get("兑现型_我的规则") == 1:
-            hits.append({"view": "real", "label": "兑现型", "detail": "我的规则"})
-        if r.get("兑现型_模板规则") == 1:
-            hits.append({"view": "real", "label": "兑现型", "detail": "模板规则"})
-        if r.get("叙事类型"):
-            hits.append({"view": "narrative", "label": "叙事反算", "detail": r["叙事类型"]})
-    # 季报跟踪
     q = data.table("季报跟踪")
     qr = q[q["code"] == a_code] if a_code else q.iloc[0:0]
     out["quarterly"] = {k: _cell(v) for k, v in qr.iloc[0].to_dict().items()} if len(qr) else None
-    if out["quarterly"] and out["quarterly"].get("外推/一致预期") is not None:
-        x = out["quarterly"]["外推/一致预期"]
-        tag = "超预期" if x > 1.05 else "不及预期" if x < 0.95 else "符合预期"
-        hits.append(
-            {"view": "quarterly", "label": "季报跟踪", "detail": f"{tag}（外推/一致预期 {x:.0%}）"}
-        )
-    # PB-ROE
     pb = data.table("PB-ROE名单")
     latest = (meta.get("PB-ROE") or {}).get("最近建档调仓日")
     mine = pb[pb["code"] == a_code] if a_code else pb.iloc[0:0]
-    cur = pbroe_current(mine, latest)
-    for r in cur.itertuples(index=False):
-        hits.append(
-            {"view": "pbroe", "label": "PB-ROE", "detail": f"{str(r.组别)[:1]} 组 · {r.类型}"}
-        )
+    hits = screen_hits(out["main"], out["quarterly"], pbroe_current(mine, latest))
     out["pbroe"] = frame(mine.sort_values("调仓日", ascending=False))
     out["hits"] = hits
     # 兑现率、财务序列

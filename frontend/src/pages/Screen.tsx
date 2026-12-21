@@ -9,7 +9,9 @@ import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
 import { Chart } from "../board/Chart";
 import { FinTable, type SortState } from "../components/FinTable";
 import { DegradeBanner } from "../components/Status";
+import { useKbCoverage, type CoverageBrief } from "../api/kb";
 import { applyFilter, beatTag, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
+import { dirClass, ratingClass } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 
 const TABS: { key: FinView; label: string }[] = [
@@ -40,8 +42,34 @@ interface ViewState {
   dom: string;
   extra: string; // 各子视图自己的条件：命中数、规则、叙事分档、报告期等
   extra2: string;
+  cov?: string; // 覆盖：""（不限）/ yes 只看已覆盖 / no 只看未覆盖
 }
-const DEF: ViewState = { q: "", ind: "", mcap: 0, sort: { key: null, dir: 0 }, chips: false, dom: "", extra: "", extra2: "" };
+const DEF: ViewState = { q: "", ind: "", mcap: 0, sort: { key: null, dir: 0 }, chips: false, dom: "", extra: "", extra2: "", cov: "" };
+const COV_COL: Col = { key: "_cov", label: "覆盖/评级", fmt: "text", tip: "研究知识库里的覆盖档位和评级；悬停看目标价和最近一条边际变化" };
+
+/** 把研究知识库的覆盖摘要并进名单行：_cov 用于排序和导出（如“L1 Buy”），_covInfo 用于显示。 */
+function withCoverage(rows: Row[], cov: Record<string, CoverageBrief> | undefined): Row[] {
+  if (!cov) return rows;
+  return rows.map((r) => {
+    const c = cov[String(r.code ?? "")] ?? (r.hk_code ? cov[String(r.hk_code)] : undefined);
+    if (!c) return { ...r, _cov: null };
+    return { ...r, _cov: `${c.coverage_level || "L1"} ${c.rating || c.rating_raw || "未评级"}`.trim() };
+  });
+}
+
+function CovCell({ r, cov }: { r: Row; cov?: Record<string, CoverageBrief> }) {
+  const c = cov?.[String(r.code ?? "")] ?? (r.hk_code ? cov?.[String(r.hk_code)] : undefined);
+  if (!c) return <span className="muted">-</span>;
+  const tip = [c.target_raw ? `目标价 ${c.target_raw} ${c.currency}` : "", c.rating_date ? `评级 ${c.rating_date}` : "",
+    c.latest_change_date ? `最近边际变化 ${c.latest_change_date} ${c.latest_change_direction || ""} ${c.latest_change_title || ""}` : "", c.vault].filter(Boolean).join("\n");
+  return (
+    <span title={tip}>
+      <span className={`pill ${ratingClass(c.rating)}`}>{c.rating || c.rating_raw || "未评级"}</span>
+      {c.latest_change_direction && <span className={`pill ${dirClass(c.latest_change_direction)}`} style={{ marginLeft: 4 }}>{c.latest_change_direction}</span>}
+      <small>{c.coverage_level}</small>
+    </span>
+  );
+}
 
 function useViewState(key: string): [ViewState, (p: Partial<ViewState>) => void] {
   const saved = useListCtx((s) => s.views[key]) as ViewState | undefined;
@@ -234,11 +262,13 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
 
 function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta: FinMeta["meta"] }) {
   const [st, set] = useViewState(view);
+  const covQ = useKbCoverage();
+  const cov = covQ.data?.ok ? covQ.data.rows : undefined;
   const all = useMemo(() => {
     const rows = rowsOf(data);
     if (view === "quarterly") for (const r of rows) r._beat = beatTag(r["外推/一致预期"]);
-    return rows;
-  }, [data, view]);
+    return withCoverage(rows, cov);
+  }, [data, view, cov]);
   const inds = useMemo(() => industries(all), [all]);
   const mkey = view === "chip" ? "mcap_yi" : "market_cap";
   const periods = useMemo(() => (view === "quarterly" ? [...new Set(all.map((r) => String(r.period)))].sort().reverse() : []), [all, view]);
@@ -253,15 +283,18 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
     if (view === "quarterly" && st.extra) r = r.filter((x) => String(x.period) === st.extra);
     if (view === "quarterly" && st.extra2) r = r.filter((x) => x._beat === st.extra2);
     if (view === "chip" && st.extra) r = r.filter((x) => x.边际资金 === st.extra);
+    if (st.cov === "yes") r = r.filter((x) => x._cov);
+    if (st.cov === "no") r = r.filter((x) => !x._cov);
     return r;
   }, [all, st, view, mkey]);
   const rows = useMemo(() => {
     const r = view === "narrative" && st.extra ? base.filter((x) => x.叙事类型 === st.extra) : base;
     return sortRows(r, st.sort.key, st.sort.dir);
   }, [base, st.extra, st.sort, view]);
-  const cols = [...colsFor(view, meta, data), ...(st.chips && view !== "quarterly" && view !== "chip" ? CHIP_COLS : [])];
+  const base0 = colsFor(view, meta, data);
+  const cols = [...base0.slice(0, 1), ...(cov ? [COV_COL] : []), ...base0.slice(1), ...(st.chips && view !== "quarterly" && view !== "chip" ? CHIP_COLS : [])];
   const label = `财务筛选 · ${TABS.find((t) => t.key === view)?.label}`;
-  const dirty = st.q || st.ind || st.mcap || st.dom || st.extra || st.extra2 || st.sort.key;
+  const dirty = st.q || st.ind || st.mcap || st.dom || st.extra || st.extra2 || st.cov || st.sort.key;
   return (
     <div className="card">
       <div className="fbar">
@@ -274,6 +307,13 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
           <option value={0}>总市值不限</option>
           {[50, 100, 200, 500, 1000].map((v) => <option key={v} value={v}>≥ {v} 亿</option>)}
         </select>
+        {cov && (
+          <select value={st.cov ?? ""} aria-label="覆盖" onChange={(e) => set({ cov: e.target.value })}>
+            <option value="">覆盖不限</option>
+            <option value="yes">只看已覆盖（老朋友）</option>
+            <option value="no">只看未覆盖（新线索）</option>
+          </select>
+        )}
         {view === "low" && (
           <select value={st.extra} aria-label="命中数" onChange={(e) => set({ extra: e.target.value })}>
             <option value="">命中数不限</option>
@@ -330,7 +370,7 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
       <div className="note">{paramNote(view, meta)} <span className="pill">参数只读 · 来自 wb 元信息</span></div>
       {view === "narrative" && <NarrChart rows={base} sel={st.extra} onPick={(n) => set({ extra: st.extra === n ? "" : n })} />}
       <FinTable rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
-        render={(k, r) => (k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
+        render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
     </div>
   );
 }
@@ -358,7 +398,9 @@ function NarrChart({ rows, sel, onPick }: { rows: Row[]; sel: string; onPick: (n
 // ---------------------------------------------------------------- PB-ROE
 function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
   const [st, set] = useViewState("pbroe");
-  const all = useMemo(() => rowsOf(data), [data]);
+  const covQ = useKbCoverage();
+  const cov = covQ.data?.ok ? covQ.data.rows : undefined;
+  const all = useMemo(() => withCoverage(rowsOf(data), cov), [data, cov]);
   const funnel = useMemo(() => rowsOf(data.funnel), [data]);
   const latest = data.latest ?? null;
   const dates = useMemo(() => [...new Set(all.filter((r) => r.类型 === "调仓（已建档）").map((r) => String(r.调仓日)))].sort().reverse(), [all]);
@@ -377,7 +419,7 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
   const rows = sortRows(list, st.sort.key, st.sort.dir);
   const fun = funnel.find((f) => (date === "live" ? String(f.类型).startsWith("实时") : String(f.调仓日) === date && !String(f.类型).startsWith("实时")));
   const cols: Col[] = [
-    { key: "name", label: "股票", fmt: "text" }, { key: "sw_l1", label: "申万一级", fmt: "text" },
+    { key: "name", label: "股票", fmt: "text" }, ...(cov ? [COV_COL] : []), { key: "sw_l1", label: "申万一级", fmt: "text" },
     { key: "组别", label: "组别", fmt: "text" }, { key: "变动", label: "相对上期", fmt: "text" },
     { key: "总市值", label: "总市值(亿)", fmt: "yi" }, { key: "PB", label: "PB", fmt: "x" },
     { key: "PB分位", label: "PB分位", fmt: "pct", tip: "月末 PB 在自身历史中的分位" },
@@ -412,7 +454,8 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
           {date === latest && pb?.本期变动 ? `本期变动：${pb.本期变动}（相对上期 ${pb.相对上期}）。` : ""}
           {paramNote("pbroe", meta)} <span className="pill">参数只读 · 来自 wb 元信息</span>
         </div>
-        <FinTable rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe" />
+        <FinTable rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
+          render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
       <div className="grid g2">
         <div className="card">
