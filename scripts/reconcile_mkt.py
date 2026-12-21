@@ -120,17 +120,29 @@ def main() -> int:
         for code in [r["code"] for r in st["rows"]][:12]:
             s = parse(code)
             try:
-                em = {b.date: b.close for b in srcs.bars_eastmoney(s, start, end)}
                 tc = {b.date: b.close for b in srcs.bars_tencent(s, start, end)}
             except Exception as e:  # noqa: BLE001
-                say(f"- {code}：交叉取数失败 {e}")
+                say(f"- {code}：腾讯取数失败 {e}")
                 continue
-            common = sorted(set(em) & set(tc))[-20:]
-            diffs = [abs(em[d] / tc[d] - 1) for d in common if tc[d]]
+            # 东方财富优先；取不到时 A 股改用新浪（新浪不支持港股）
+            other, name = {}, ""
+            for label, fn in (("东财", srcs.bars_eastmoney), ("新浪", srcs.bars_sina)):
+                if label == "新浪" and code.endswith(".HK"):
+                    continue
+                try:
+                    other = {b.date: b.close for b in fn(s, start, end)}
+                    name = label
+                    break
+                except Exception as e:  # noqa: BLE001
+                    say(f"- {code}：{label}取数失败 {e}")
+            if not other:
+                continue
+            common = sorted(set(other) & set(tc))[-20:]
+            diffs = [abs(other[d] / tc[d] - 1) for d in common if tc[d]]
             n += len(diffs)
             mx = max(diffs) if diffs else float("nan")
             worst = max(worst, mx if diffs else 0)
-            say(f"- {code}：东财对腾讯 {len(common)} 个交易日，最大相对差 {mx:.6%}")
+            say(f"- {code}：{name}对腾讯 {len(common)} 个交易日，最大相对差 {mx:.6%}")
         say(f"- 日线合计 {n} 个值，最大相对差 {worst:.6%}（≤ 0.01% 算一致）")
 
         db = src.get("finance_db")
