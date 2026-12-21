@@ -1,0 +1,337 @@
+"""文档库（技术设计 6.6）：拖入 PDF、Word、Markdown → SHA-256 去重 → 从文件名识别公司、行业、日期、类型 →
+前端补填（类型必填，公司和行业至少填一项）→ 复制原文到工作区 files/ → 写 config/docs_index.json。
+
+- 原文在工作区 files/<年-月>/ 下，保留原文件名，重名时加指纹前 8 位；索引里的路径用 / 分隔的相对路径；
+- docs_index.json 随配置层同步，files/ 要离线复制，两者可能不同步：原文不在时列表标“缺原文”，打开时明确提示；
+- 删除只把原文移进 files/.trash/，不直接删；
+- 不做 OCR 和全文索引，预览用系统默认程序打开。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import shutil
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field, model_validator
+
+from workbench.utils.fileio import atomic_write_text, nfc
+
+INDEX_FILE = Path("config") / "docs_index.json"
+FILES_DIR = "files"
+TRASH = ".trash"
+ALLOWED_EXT = {".pdf", ".doc", ".docx", ".md"}
+MAX_BYTES = 300 * 1024 * 1024
+UPLOAD_TTL = dt.timedelta(hours=24)
+DOC_TYPES = ["深度报告", "公司点评", "调研纪要", "行业报告", "策略报告", "公告财报", "其他"]
+SW_L1 = [
+    "农林牧渔", "基础化工", "钢铁", "有色金属", "电子", "家用电器", "食品饮料", "纺织服饰", "轻工制造", "医药生物",
+    "公用事业", "交通运输", "房地产", "商贸零售", "社会服务", "综合", "建筑材料", "建筑装饰", "电力设备", "国防军工",
+    "计算机", "传媒", "通信", "银行", "非银金融", "汽车", "机械设备", "煤炭", "石油石化", "环保", "美容护理",
+]
+# 文件名关键词 → 类型（先命中先用）
+TYPE_WORDS = [
+    (("纪要", "调研", "交流会", "电话会", "路演", "访谈", "业绩会", "专家"), "调研纪要"),
+    (("深度", "首次覆盖", "首覆", "initiation"), "深度报告"),
+    (("点评", "简评", "快评", "跟踪", "事件"), "公司点评"),
+    (("年报", "半年报", "中报", "季报", "季度报告", "年度报告", "公告", "招股", "说明书"), "公告财报"),
+    (("策略", "宏观", "月报", "周报", "展望", "配置"), "策略报告"),
+    (("行业",), "行业报告"),
+]
+_lock = threading.RLock()
+
+
+class DocError(Exception):
+    pass
+
+
+class DocMeta(BaseModel):
+    """前端补填 / 事后修改的元数据。"""
+
+    title: str = Field(min_length=1, max_length=200)
+    type: str
+    company_code: str = ""
+    company_name: str = ""
+    industry: str = ""
+    date: str = ""  # YYYY-MM-DD，可空
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _check(self) -> DocMeta:
+        if self.type not in DOC_TYPES:
+            raise ValueError(f"文档类型必填，可选：{'、'.join(DOC_TYPES)}")
+        if not (self.company_code.strip() or self.company_name.strip() or self.industry.strip()):
+            raise ValueError("公司和行业至少填一项")
+        if self.date:
+            try:
+                dt.date.fromisoformat(self.date)
+            except ValueError as e:
+                raise ValueError(f"日期写成 YYYY-MM-DD：{self.date}") from e
+        return self
+
+
+# ---------------------------------------------------------------- 识别
+def guess_date(name: str) -> str:
+    pats = [
+        r"(20\d{2})[-_.年/ ]?(0[1-9]|1[0-2])[-_.月/ ]?(0[1-9]|[12]\d|3[01])日?",
+        r"(20\d{2})[-_.年/](\d{1,2})[-_.月/](\d{1,2})日?",
+    ]
+    for p in pats:
+        for m in re.finditer(p, name):
+            try:
+                return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+            except ValueError:
+                continue
+    return ""
+
+
+def guess_type(name: str, has_company: bool) -> str:
+    low = name.lower()
+    for words, t in TYPE_WORDS:
+        if any(w.lower() in low for w in words):
+            if t == "行业报告" and has_company:
+                continue
+            return t
+    return ""
+
+
+def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
+    """master: 标的主数据记录（code, name, sw_l1, company_id）。返回建议的元数据和识别依据。"""
+    stem = nfc(Path(name).stem)
+    out: dict[str, Any] = {"title": stem, "company_code": "", "company_name": "", "industry": "", "type": "",
+                           "date": guess_date(stem), "basis": []}
+    if out["date"]:
+        out["basis"].append(f"日期 {out['date']} 取自文件名")
+    best = None
+    for r in master or []:
+        nm = (r.get("name") or "").replace(" ", "")
+        code = r.get("code") or ""
+        bare = code.split(".")[0]
+        hit_code = bool(bare) and re.search(rf"(?<!\d){re.escape(bare)}(?!\d)", stem) is not None and len(bare) >= 4
+        hit_name = len(nm) >= 2 and nm in stem.replace(" ", "")
+        if hit_code or hit_name:
+            score = (2 if hit_code else 0) + len(nm)
+            # A+H 公司优先 A 股代码
+            if best is None or score > best[0] or (score == best[0] and not code.endswith(".HK")):
+                best = (score, r, "代码" if hit_code else "简称")
+    if best:
+        r = best[1]
+        out.update(company_code=r.get("code") or "", company_name=(r.get("name") or "").replace(" ", ""),
+                   industry=r.get("sw_l1") or "")
+        out["basis"].append(f"公司按{best[2]}识别为 {out['company_name']}（{out['company_code']}）")
+    if not out["industry"]:
+        ind = next((s for s in SW_L1 if s in stem), "")
+        if ind:
+            out["industry"] = ind
+            out["basis"].append(f"行业 {ind} 取自文件名")
+    out["type"] = guess_type(stem, bool(best))
+    if out["type"]:
+        out["basis"].append(f"类型按关键词识别为 {out['type']}")
+    return out
+
+
+# ---------------------------------------------------------------- 索引
+def index_path(ws: Path) -> Path:
+    return ws / INDEX_FILE
+
+
+def load_index(ws: Path) -> dict[str, Any]:
+    p = index_path(ws)
+    if not p.is_file():
+        return {"schema_version": 1, "docs": []}
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise DocError(f"{p} 读取失败：{e}。可以用记事本修正，或删掉它重新导入") from e
+    doc.setdefault("docs", [])
+    return doc
+
+
+def save_index(ws: Path, doc: dict[str, Any]) -> None:
+    doc["docs"].sort(key=lambda d: (d.get("date") or d.get("imported_at", "")[:10], d["imported_at"]), reverse=True)
+    atomic_write_text(index_path(ws), json.dumps(doc, ensure_ascii=False, indent=1))
+
+
+def list_docs(ws: Path) -> list[dict]:
+    out = []
+    for d in load_index(ws)["docs"]:
+        p = ws / d["path"]
+        out.append({**d, "missing": not p.is_file()})
+    return out
+
+
+def find(ws: Path, doc_id: str) -> dict:
+    for d in load_index(ws)["docs"]:
+        if d["id"] == doc_id:
+            return d
+    raise DocError("没有这份文档")
+
+
+def by_sha(ws: Path) -> dict[str, dict]:
+    return {d["sha256"]: d for d in load_index(ws)["docs"]}
+
+
+def doc_file(ws: Path, d: dict) -> Path:
+    p = (ws / d["path"]).resolve()
+    root = (ws / FILES_DIR).resolve()
+    try:
+        p.relative_to(root)
+    except ValueError as e:
+        raise DocError("索引里的路径不在工作区 files/ 目录内") from e
+    return p
+
+
+def _safe_name(name: str) -> str:
+    name = nfc(Path(name).name)
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
+    return name or "未命名"
+
+
+def add(ws: Path, src: Path, original_name: str, sha: str, meta: DocMeta) -> dict:
+    """复制原文进 files/ 并登记；同指纹已存在时抛 DocError。"""
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise DocError(f"不支持的文件类型：{ext}（只收 PDF、Word、Markdown）")
+    with _lock:
+        idx = load_index(ws)
+        dup = next((d for d in idx["docs"] if d["sha256"] == sha), None)
+        if dup:
+            raise DocError(f"重复文件，已在文档库：{dup['title']}")
+        month = (meta.date or dt.date.today().isoformat())[:7]
+        folder = ws / FILES_DIR / month
+        folder.mkdir(parents=True, exist_ok=True)
+        name = _safe_name(original_name)
+        dst = folder / name
+        if dst.exists():
+            dst = folder / f"{Path(name).stem}_{sha[:8]}{ext}"
+        tmp = dst.with_name(dst.name + ".part")
+        shutil.copyfile(src, tmp)
+        tmp.replace(dst)
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        d = {
+            "id": sha[:12],
+            **meta.model_dump(),
+            "filename": dst.name,
+            "original_name": nfc(original_name),
+            "path": dst.relative_to(ws).as_posix(),
+            "ext": ext,
+            "size": dst.stat().st_size,
+            "sha256": sha,
+            "imported_at": now,
+            "updated_at": now,
+        }
+        idx["docs"].append(d)
+        save_index(ws, idx)
+        return d
+
+
+def update(ws: Path, doc_id: str, meta: DocMeta) -> dict:
+    with _lock:
+        idx = load_index(ws)
+        for d in idx["docs"]:
+            if d["id"] == doc_id:
+                d.update(meta.model_dump())
+                d["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
+                save_index(ws, idx)
+                return d
+    raise DocError("没有这份文档")
+
+
+def remove(ws: Path, doc_id: str) -> dict:
+    """原文移进 files/.trash/，从索引里去掉。原文本来就不在本机时只去掉索引。"""
+    with _lock:
+        idx = load_index(ws)
+        d = next((x for x in idx["docs"] if x["id"] == doc_id), None)
+        if not d:
+            raise DocError("没有这份文档")
+        p = doc_file(ws, d)
+        moved = None
+        if p.is_file():
+            trash = ws / FILES_DIR / TRASH
+            trash.mkdir(parents=True, exist_ok=True)
+            dst = trash / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{p.name}"
+            shutil.move(str(p), dst)
+            moved = dst.relative_to(ws).as_posix()
+        idx["docs"] = [x for x in idx["docs"] if x["id"] != doc_id]
+        save_index(ws, idx)
+        return {**d, "trash": moved}
+
+
+# ---------------------------------------------------------------- 上传暂存
+def upload_dir(runtime: Path) -> Path:
+    d = runtime / "cache" / "doc_upload"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def sweep_uploads(runtime: Path) -> None:
+    cut = dt.datetime.now().timestamp() - UPLOAD_TTL.total_seconds()
+    for p in upload_dir(runtime).iterdir():
+        try:
+            if p.stat().st_mtime < cut:
+                p.unlink()
+        except OSError:
+            pass
+
+
+def save_upload(runtime: Path, name: str, chunks) -> dict:
+    """把上传的字节流写进暂存区，边写边算 SHA-256。chunks 是 bytes 的可迭代对象。"""
+    ext = Path(name).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise DocError(f"不支持的文件类型：{ext or '无扩展名'}（只收 PDF、Word、Markdown）")
+    sweep_uploads(runtime)
+    uid = uuid.uuid4().hex
+    d = upload_dir(runtime)
+    p = d / f"{uid}{ext}"
+    h, n = hashlib.sha256(), 0
+    with open(p, "wb") as f:
+        for c in chunks:
+            n += len(c)
+            if n > MAX_BYTES:
+                f.close()
+                p.unlink(missing_ok=True)
+                raise DocError(f"文件超过 {MAX_BYTES // 1024 // 1024} MB")
+            h.update(c)
+            f.write(c)
+    if n == 0:
+        p.unlink(missing_ok=True)
+        raise DocError("空文件")
+    info = {"upload_id": uid, "name": nfc(Path(name).name), "ext": ext, "size": n, "sha256": h.hexdigest()}
+    atomic_write_text(d / f"{uid}.json", json.dumps(info, ensure_ascii=False))
+    return info
+
+
+def get_upload(runtime: Path, uid: str) -> tuple[Path, dict]:
+    if not re.fullmatch(r"[0-9a-f]{32}", uid or ""):
+        raise DocError("暂存编号不合法")
+    d = upload_dir(runtime)
+    try:
+        info = json.loads((d / f"{uid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise DocError("暂存文件已过期或不存在，请重新拖入") from e
+    p = d / f"{uid}{info['ext']}"
+    if not p.is_file():
+        raise DocError("暂存文件已过期或不存在，请重新拖入")
+    return p, info
+
+
+def drop_upload(runtime: Path, uid: str) -> None:
+    d = upload_dir(runtime)
+    for p in d.glob(f"{uid}*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def for_company(docs: list[dict], keys: set[str], names: set[str]) -> list[dict]:
+    keys = {k for k in keys if k}
+    names = {n for n in names if n}
+    return [d for d in docs if (d.get("company_code") and d["company_code"] in keys)
+            or (not d.get("company_code") and d.get("company_name") in names)]
