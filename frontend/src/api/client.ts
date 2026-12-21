@@ -64,5 +64,23 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+  patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
 };
+
+/** 上传文件原始字节（文档库暂存）：请求体就是文件内容，文件名放查询参数。 */
+export async function uploadRaw<T>(path: string, file: Blob): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      headers: { [TOKEN_HEADER]: await readToken(), "Content-Type": "application/octet-stream", Accept: "application/json" },
+      body: file,
+    });
+  } catch {
+    throw new ApiError(0, "连不上工作台后端，可能已经退出。请重新运行 start.bat");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, typeof data?.detail === "string" ? data.detail : `上传失败（${res.status}）`);
+  return data as T;
+}

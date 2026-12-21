@@ -6,6 +6,10 @@
   标的主数据 ref.security_master，见 modules/fin/pipeline.py；
 - kb.scan：扫描研究知识库（M3），只读各 Obsidian 库第一层公司目录的公司主页和边际变化 →
   写 kb.* 数据集（公司档案、边际变化、催化剂、待补清单），见 modules/kb/pipeline.py；
+- mkt.fetch：行情与汇率取数（6.5），自选 ∪ 覆盖池的日线、当日估值和 HKD/CNY、USD/CNY，
+  多源换源、缺几天补几天，见 modules/mkt/pipeline.py；个股页“临时拉取”也走它；
+- docs.import：文档导入（6.6），把上传暂存区里的文件按 SHA-256 去重后复制进工作区 files/，
+  写 config/docs_index.json，见 modules/docs/pipeline.py；
 - board.contract_check：看板取数表契约校验（占用检测 → 整份读取 → 17 张表的表头与关键列核对），
   不写数据集，结果在任务中心看；生成看板时同样的检查是前置步骤；
 - demo.sample：演示任务，分步写一个小数据集 demo.sample，可模拟警告级，用来走通
@@ -18,8 +22,10 @@ import datetime as dt
 import random
 
 from workbench.modules.board.pipeline import board_build
+from workbench.modules.docs.pipeline import docs_import
 from workbench.modules.fin.pipeline import fin_import
 from workbench.modules.kb.pipeline import kb_scan
+from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -133,6 +139,23 @@ REGISTRY: dict[str, TaskDef] = {
             "催化剂与验证点、待补清单；文件没变时不写新版本",
             requires=("obsidian:*",),
             params={"full": "全量重扫（忽略解析缓存）"},
+        ),
+        TaskDef(
+            type="mkt.fetch",
+            label="行情与汇率取数",
+            group="mkt",
+            run=mkt_fetch,
+            description="自选池和研究知识库覆盖池的日行情（东财 → 腾讯 → 新浪换源）、当日 PE-TTM / PB-MRQ"
+            "（东财主源，换源打标）和 HKD/CNY、USD/CNY 中间价；缺几天补几天，新电脑回补 3 年",
+            params={"codes": "只取这些代码（临时拉取，逗号分隔）", "fx": "是否取汇率（默认是）"},
+        ),
+        TaskDef(
+            type="docs.import",
+            label="文档导入",
+            group="docs",
+            run=docs_import,
+            description="把拖入的 PDF、Word、Markdown 按文件指纹去重后复制进工作区文档库，写入文档元数据索引",
+            params={"items": "待导入的暂存文件和元数据"},
         ),
         TaskDef(
             type="demo.sample",

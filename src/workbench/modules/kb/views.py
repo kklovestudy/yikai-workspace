@@ -1,7 +1,7 @@
 """研究知识库的查询视图：评级表（加现价和空间）、公司档案、催化剂、后续验证点、待补清单。
 
-现价：行情取数（技术设计 6.5）还没上线，A 股先取财务数据库 `mkt_snap` 最近一个快照日的收盘价
-（只读打开、查完关闭、按天缓存），页面写明价格日期；港股暂无现价，空间显示“-”。
+现价：优先取行情取数（技术设计 6.5）的最新收盘，A 股、港股都有；行情里没有的 A 股退回财务数据库
+`mkt_snap` 最近一个快照日的收盘价（只读打开、查完关闭、按天缓存）。每行写明价格日期和来源。
 空间只在目标价币种与现价币种相同时计算（PRD 数据对象：A+H 公司的空间只按评级所挂代码的现价算，
 不跨币种比）；目标价是区间时按中值算。
 """
@@ -114,9 +114,9 @@ def latest_close(db_path: Path | None) -> tuple[str | None, dict[str, float], st
 
 
 def price_currency(code: str | None) -> str | None:
-    if not code:
-        return None
-    return "HKD" if code.endswith(".HK") else "CNY"
+    from workbench.modules.mkt.currency import price_currency as pc
+
+    return pc(code)
 
 
 # ---------------------------------------------------------------- 视图
@@ -130,26 +130,39 @@ RATING_COLS = [
 
 
 def ratings(data: KbData, db_path: Path | None) -> dict:
+    """现价优先取行情取数的最新收盘（A 股、港股都有）；行情里没有的 A 股退回财务数据库快照。"""
+    from workbench.modules.mkt.currency import upside
+    from workbench.modules.mkt.views import MktData
+
     comp = data.table("kb.company_profile")
-    pdate, prices, reason = latest_close(db_path)
+    mkt = MktData(data.store).latest_closes()
+    need_db = any((c or "") and not (c or "").endswith(".HK") and c not in mkt for c in comp["code"].tolist())
+    pdate, prices, reason = latest_close(db_path) if need_db else (None, {}, None)
     rows = records(comp, RATING_COLS)
+    dates = set()
     for r in rows:
-        px = prices.get(r["code"] or "")
-        r["price"] = px
-        r["price_currency"] = price_currency(r["code"]) if px is not None else None
-        r["upside"] = None
-        r["upside_note"] = ""
-        if px is None:
-            r["upside_note"] = "港股现价待行情取数接入" if (r["code"] or "").endswith(".HK") else "没有现价"
-        elif r["target_mid"] is None:
-            r["upside_note"] = "没有目标价"
-        elif r["currency"] != r["price_currency"]:
-            r["upside_note"] = f"目标价 {r['currency']} 与现价 {r['price_currency']} 币种不同，不计算"
+        code = r["code"] or ""
+        m = mkt.get(code)
+        if m:
+            px, r["price_date"], r["price_source"] = m["price"], m["date"], f"行情取数（{m['source']}）"
+        elif code in prices:
+            px, r["price_date"], r["price_source"] = prices[code], pdate, "财务数据库快照"
         else:
-            r["upside"] = r["target_mid"] / px - 1
-            if r["target_is_range"]:
-                r["upside_note"] = "区间目标价按中值"
-    return {"rows": rows, "price_date": pdate, "price_reason": reason, "meta": _meta_brief(data)}
+            px, r["price_date"], r["price_source"] = None, None, None
+        if r["price_date"]:
+            dates.add(r["price_date"])
+        r["price"] = px
+        r["price_currency"] = price_currency(code) if px is not None else None
+        r["upside"], r["upside_note"] = upside(r["target_mid"], r["currency"], px, r["price_currency"],
+                                               bool(r["target_is_range"]))
+        if px is None:
+            r["upside_note"] = "没有现价：加入自选或扫描覆盖池后运行“行情与汇率取数”"
+    if not mkt and not prices and reason:
+        reason = reason + "；行情取数也还没有数据"
+    elif mkt:
+        reason = None
+    return {"rows": rows, "price_date": max(dates) if dates else pdate, "price_reason": reason,
+            "meta": _meta_brief(data)}
 
 
 def _meta_brief(data: KbData) -> dict:
@@ -206,7 +219,11 @@ def company(data: KbData, code: str, company_id: str | None, db_path: Path | Non
         k = (r["vault"], r["folder"])
         prof = {**r, "sections": json.loads(r.pop("sections_json") or "[]")}
         q = rated.get(r["path_profile"] + "|" + r["vault"]) or {}
-        prof.update({x: q.get(x) for x in ("price", "price_currency", "upside", "upside_note")})
+        prof.update({x: q.get(x) for x in ("price", "price_currency", "price_date", "price_source", "upside",
+                                           "upside_note")})
+        from workbench.modules.mkt.currency import anchor_note
+
+        prof["anchor_note"] = anchor_note(r["code"], code)
         prof["vault_dir"] = Path(roots.get(r["vault"], "")).name
         prof["catalysts"] = records(cat[(cat["vault"] == k[0]) & (cat["folder"] == k[1])])
         prof["pending"] = records(pen[(pen["vault"] == k[0]) & (pen["folder"] == k[1])], ["group", "item", "detail"])

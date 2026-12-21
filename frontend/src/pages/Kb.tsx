@@ -1,4 +1,4 @@
-// 研究知识库（PRD 7）：覆盖公司评级表、催化剂与后续验证点、待补清单。
+// 研究知识库（PRD 7）：覆盖公司评级表、催化剂与后续验证点、待补清单、文档库（手工导入的研报纪要）。
 // 数据来自 Obsidian 编目（只读公司主页和边际变化），点公司进个股页的“研究”标签看公司档案。
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -15,12 +15,14 @@ import {
 import { download, toCsv, type Col } from "../lib/fin";
 import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, upsideText, type RatingSort } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
+import { DocLibrary } from "../components/Docs";
 
 const TABS = [
   ["ratings", "评级表"],
   ["catalysts", "催化剂"],
   ["followups", "后续验证点"],
   ["pending", "待补清单"],
+  ["docs", "文档库"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -40,21 +42,23 @@ export function Kb() {
         <span style={{ marginLeft: "auto" }}><ScanButtons /></span>
       </div>
       <LastScanNote />
-      {notScanned ? (
+      <div className="tabs">
+        {TABS.map(([k, l]) => (
+          <button key={k} className={k === tab ? "on" : ""} onClick={() => setSp({ tab: k })}>
+            {l}
+            {k === "pending" && meta ? <small> {meta.pending_companies}</small> : null}
+            {k === "catalysts" && meta?.overdue ? <small> 待核查 {meta.overdue}</small> : null}
+          </button>
+        ))}
+      </div>
+      {tab === "docs" ? (
+        <DocLibrary initialQ={sp.get("q") ?? ""} />
+      ) : notScanned ? (
         <div className="banner info"><span>{(ratings.error as Error).message}</span></div>
       ) : ratings.error ? (
         <div className="banner err"><span>{(ratings.error as Error).message}</span></div>
       ) : (
         <>
-          <div className="tabs">
-            {TABS.map(([k, l]) => (
-              <button key={k} className={k === tab ? "on" : ""} onClick={() => setSp({ tab: k })}>
-                {l}
-                {k === "pending" && meta ? <small> {meta.pending_companies}</small> : null}
-                {k === "catalysts" && meta?.overdue ? <small> 待核查 {meta.overdue}</small> : null}
-              </button>
-            ))}
-          </div>
           {tab === "ratings" && <Ratings />}
           {tab === "catalysts" && <Catalysts />}
           {tab === "followups" && <Followups />}
@@ -178,7 +182,7 @@ function Ratings() {
         <button onClick={() => download("覆盖公司评级表.csv", toCsv(shown as never, RATING_CSV))}>导出 CSV</button>
       </div>
       <p className="note" style={{ margin: 0 }}>
-        现价：{data?.price_date ? `A 股取财务数据库 ${data.price_date} 收盘价` : data?.price_reason ?? "A 股现价暂缺（财务数据库里没有收盘价快照）"}；港股现价待行情取数接入。
+        现价：取行情取数的最新收盘（A 股、港股都有{data?.price_date ? `，最新 ${data.price_date}` : ""}），行情里没有的 A 股退回财务数据库快照；把鼠标停在现价上看日期和来源。{data?.price_reason ? ` ${data.price_reason}` : ""}
         空间 = 目标价 ÷ 现价 − 1，只在币种相同时计算，区间目标价按中值。
       </p>
       <div className="tw">
@@ -205,7 +209,7 @@ function Ratings() {
                 <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                 <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
                 <td>{r.rating_date || "-"}</td>
-                <td>{priceText(r.price, r.price_currency)}</td>
+                <td title={r.price_date ? `${r.price_date} · ${r.price_source ?? ""}` : r.upside_note}>{priceText(r.price, r.price_currency)}</td>
                 <td title={r.upside_note}>{upsideText(r.upside)}</td>
                 <td title={fmtDays(r.days_since_update)} className={r.days_since_update != null && data && r.days_since_update > data.meta.settings.stale_days ? "warnc" : ""}>
                   {r.last_updated || "-"}

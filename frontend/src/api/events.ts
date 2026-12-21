@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { appendLog, mergeRun } from "../lib/tasks";
 import { BOARD_KEY } from "./board";
+import { DOCS_KEY } from "./docs";
 import { FIN_KEY, STOCK_KEY } from "./fin";
 import { KB_KEY } from "./kb";
 import { DATASETS_KEY, runLogKey, STATUS_KEY, TASKS_KEY } from "./hooks";
@@ -32,6 +33,7 @@ export function useEventStream() {
       void qc.invalidateQueries({ queryKey: KB_KEY });
       void qc.invalidateQueries({ queryKey: TASKS_KEY });
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
+      void qc.invalidateQueries({ queryKey: DOCS_KEY });
     };
 
     es.addEventListener("ready", () => {
@@ -44,7 +46,12 @@ export function useEventStream() {
       const prev = qc.getQueryData<TasksOverview>(TASKS_KEY);
       const old = prev?.runs.find((r) => r.id === run.id);
       if (prev) qc.setQueryData<TasksOverview>(TASKS_KEY, { ...prev, runs: mergeRun(prev.runs, run) });
-      if (!old || old.status !== run.status) refetchTypesSoon();
+      if (!old || old.status !== run.status) {
+        refetchTypesSoon();
+        if (run.task === "docs.import" && run.status !== "queued" && run.status !== "running") {
+          void qc.invalidateQueries({ queryKey: DOCS_KEY });
+        }
+      }
     });
     es.addEventListener("log", (e) => {
       const { run_id, ...line } = JSON.parse((e as MessageEvent).data) as LogLine & { run_id: string };

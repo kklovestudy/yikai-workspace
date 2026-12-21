@@ -19,9 +19,11 @@ from workbench import PROGRAM_DIR, app_version
 from workbench.api import board as board_api
 from workbench.api import config as config_api
 from workbench.api import datasets as datasets_api
+from workbench.api import docs as docs_api
 from workbench.api import events as events_api
 from workbench.api import fin as fin_api
 from workbench.api import kb as kb_api
+from workbench.api import mkt as mkt_api
 from workbench.api import os as os_api
 from workbench.api import system as system_api
 from workbench.api import tasks as tasks_api
@@ -55,7 +57,10 @@ def create_app(
     request_shutdown: Callable[[], None] | None = None,
     registry: dict[str, TaskDef] | None = None,
     kb_watch: bool = True,
+    mkt_auto: bool | None = None,
 ) -> FastAPI:
+    mkt_auto = kb_watch if mkt_auto is None else mkt_auto
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # 启动时就恢复上次留下的等待确认运行、清理半成品，不等第一次访问数据集
@@ -70,9 +75,18 @@ def create_app(
 
             watcher = KbWatcher(state, app.state.tasks)
             watcher.start()
+        # 行情取数：启动后补跑，之后每 10 分钟看是否到了新的应取数日（技术设计 6.5）
+        sched = None
+        if mkt_auto:
+            from workbench.modules.mkt.schedule import MktScheduler
+
+            sched = MktScheduler(state, app.state.tasks)
+            sched.start()
         yield
         if watcher:
             watcher.stop()
+        if sched:
+            sched.stop()
         # uvicorn 退出时：取消还在跑的任务（等待确认的保留到下次启动），结束 SSE 连接
         app.state.tasks.shutdown(timeout=10)
         app.state.bus.close()
@@ -80,7 +94,7 @@ def create_app(
     app = FastAPI(
         title="个人投研工作台",
         version=app_version(),
-        docs_url="/api/docs" if dev else None,
+        docs_url="/api/swagger" if dev else None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
@@ -115,6 +129,8 @@ def create_app(
     app.include_router(board_api.router)
     app.include_router(fin_api.router)
     app.include_router(kb_api.router)
+    app.include_router(mkt_api.router)
+    app.include_router(docs_api.router)
     app.include_router(tasks_api.router)
     app.include_router(events_api.router)
 

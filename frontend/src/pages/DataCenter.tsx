@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useDatasets, useRollback, useSystemStatus } from "../api/hooks";
 import type { DatasetInfo } from "../api/types";
+import { MktPanel } from "../components/MktPanel";
 import { AddObsidianLib, SourceRow } from "../components/SourceRows";
 import { shortTime } from "../lib/tasks";
 
@@ -33,6 +34,7 @@ export function DataCenter() {
           <div className="muted">请先在首次启动向导里选择工作区。</div>
         )}
       </div>
+      {s.workspace && <div className="fin"><MktPanel /></div>}
       {s.workspace && <Datasets />}
     </>
   );

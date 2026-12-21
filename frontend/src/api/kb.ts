@@ -59,6 +59,8 @@ export interface RatingRow {
   price_currency: string | null;
   upside: number | null;
   upside_note: string;
+  price_date?: string | null;
+  price_source?: string | null;
 }
 
 export interface Section {
@@ -127,6 +129,7 @@ export interface Profile extends Omit<RatingRow, "price" | "price_currency" | "u
   target_high: number | null;
   path_marginal: string;
   vault_dir: string;
+  anchor_note?: string;
   sections: Section[];
   catalysts: Catalyst[];
   pending: { group: string; item: string; detail: string }[];
