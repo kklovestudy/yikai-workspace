@@ -492,3 +492,28 @@ def test_publish_switch_failure_keeps_version_staged(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         st.publish("demo.a", sv.version)
     assert st.versions("demo.a") == [] and st.staged("demo.a") == [sv.version]
+
+
+# ---------------------------------------------------------------- 生效后的收尾步骤
+def test_after_runs_once_published(ws, bus, tmp_path):
+    seen = []
+
+    def write(ctx):
+        sv = ctx.stage("demo.a")
+        ctx.finish(sv, rows=1, warnings=["看一眼"] if ctx.params.get("warn") else [])
+
+    def boom(ctx):
+        raise RuntimeError("出错")
+
+    after = lambda ctx: seen.append(ctx.store.current_version("demo.a"))
+    m = make_mgr(ws, bus, {
+        "w": TaskDef("w", "写", "g", write, params={"warn": ""}, after=after),
+        "boom": TaskDef("boom", "出错", "g", boom, after=after),
+    }, tmp_path / "logs")
+    r = wait_status(m, m.start("w").id, "succeeded")
+    assert seen == [r.datasets[0].version]
+    wait_status(m, m.start("boom").id, "failed")
+    r = wait_status(m, m.start("w", {"warn": "1"}).id, "awaiting_confirm")
+    assert len(seen) == 1  # 还没生效，不收尾
+    m.confirm(r.id)
+    assert seen[1:] == [r.datasets[0].version]
