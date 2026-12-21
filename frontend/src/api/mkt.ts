@@ -32,6 +32,10 @@ export interface QuoteValuation {
 export interface HkBlock {
   ok: boolean;
   reason?: string;
+  /** 股价币种：8xxxx.HK 人民币柜台为 CNY */
+  price_ccy?: string;
+  /** 算出来了但需要留意的地方（两地日期不一致等） */
+  warnings?: string[];
   a_code?: string;
   e1?: number;
   e1_year?: number | string;
@@ -41,7 +45,7 @@ export interface HkBlock {
   pe_e1?: number | null;
   process?: string;
   fx?: FxInfo | null;
-  ah?: { a_price: number; a_date: string; h_price_cny: number; premium: number; process: string };
+  ah?: { a_price: number; a_date: string; h_date?: string; h_price_cny: number; premium: number; process: string };
 }
 
 export interface QuotePayload {

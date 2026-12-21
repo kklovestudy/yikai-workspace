@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ValidationError
 
 from workbench.api.deps import StateDep, TasksDep
@@ -56,19 +57,27 @@ def docs_list(state: StateDep) -> dict:
 
 @router.post("/upload")
 async def docs_upload(request: Request, name: str, state: StateDep, tasks: TasksDep) -> dict:
+    """流式收文件：每块在线程池里写盘，不把整份文件放进内存，也不卡住事件循环。"""
     ws, wid = _ws(state)
     runtime = runtime_dir(wid)
-    buf: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > lib.MAX_BYTES:
-            raise HTTPException(413, f"文件超过 {lib.MAX_BYTES // 1024 // 1024} MB")
-        buf.append(chunk)
+    size = request.headers.get("content-length")
+    if size and size.isdigit() and int(size) > lib.MAX_BYTES:
+        raise HTTPException(413, f"文件超过 {lib.MAX_BYTES // 1024 // 1024} MB")
     try:
-        info = lib.save_upload(runtime, name, buf)
+        w = await run_in_threadpool(lib.UploadWriter, runtime, name)
     except lib.DocError as e:
         raise _err(e) from e
+    try:
+        async for chunk in request.stream():
+            if chunk:
+                await run_in_threadpool(w.write, chunk)
+        info = await run_in_threadpool(w.finish)
+    except lib.DocError as e:
+        w.abort()
+        raise (HTTPException(413, str(e)) if w.size > lib.MAX_BYTES else _err(e)) from e
+    except BaseException:
+        w.abort()
+        raise
     dup = lib.by_sha(ws).get(info["sha256"])
     info["duplicate"] = {"id": dup["id"], "title": dup["title"], "path": dup["path"]} if dup else None
     info["guess"] = lib.guess(info["name"], _master_records(tasks))

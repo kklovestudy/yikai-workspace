@@ -53,7 +53,10 @@ class MktData:
 
     # ------------------------------------------------ 汇率
     def fx_on(self, pair: str, date: str | None = None) -> dict | None:
-        """date 当天或之前最近的中间价；没有中间价时用即期（打标）。返回 {rate, date, kind, source}。"""
+        """date 当天或之前最近一天的汇率：同一天中间价优先，那天只有即期（中间价没取到）就用即期并打标。
+
+        不会因为表里有更早的中间价就跳过更新的即期兜底，否则会悄悄返回过期的中间价。
+        返回 {rate, date, kind, source}。"""
         f = self.table(FX)
         if f is None or f.empty:
             return None
@@ -62,9 +65,9 @@ class MktData:
             x = x[x["date"] <= date]
         if x.empty:
             return None
-        mid = x[x["kind"] == "中间价"]
-        pick = mid if len(mid) else x
-        r = pick.sort_values("date").iloc[-1]
+        latest = x[x["date"] == x["date"].max()]
+        mid = latest[latest["kind"] == "中间价"]
+        r = (mid if len(mid) else latest).iloc[-1]
         return {"pair": pair, "rate": float(r["rate"]), "date": r["date"], "kind": r["kind"], "source": r["source"]}
 
     def fx_map(self, date: str | None = None) -> tuple[dict[str, float], dict[str, dict]]:
@@ -146,8 +149,15 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
 
     wb 的 market_cap 取自 Wind「总市值2」= A 股股价 × 当日总股本（含 H 股，人民币计），
     所以除以同一天的 A 股收盘价得到的是全部股本，不是只有 A 股。
+
+    人民币柜台（8xxxx.HK）股价本身是人民币，PE 和 A/H 溢价都不再乘汇率。
+    返回里 ok 表示 PE 算出来了；reason 说明为什么没算出来；warnings 是算出来但需要留意的地方
+    （两地日期不一致等）。A/H 溢价和 PE 互不依赖，PE 算不出时溢价照样给。
     """
-    out: dict[str, Any] = {"ok": False}
+    code = sec.get("code") or ""
+    px_ccy = price_currency(code) or "HKD"
+    out: dict[str, Any] = {"ok": False, "price_ccy": px_ccy, "warnings": []}
+    warn: list[str] = out["warnings"]
     a_code = sec.get("a_code")
     rate = fx.get("HKD/CNY")
     rinfo = fxinfo.get("HKD/CNY") or {}
@@ -155,23 +165,49 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
     if not last:
         out["reason"] = "还没有这只港股的行情：点“临时拉取”或加入自选"
         return out
+    h_px = last.get("close")
+    if not h_px or h_px <= 0:
+        out["reason"] = f"港股 {last.get('date')} 收盘价不合法（{h_px}），不计算"
+        return out
     if not a_code or not main:
         out["reason"] = "不是 A+H 公司（或 wb 个股主表里没有），没有人民币 EPS 可换算；PE 只显示公网 PE-TTM"
         return out
+    out["a_code"] = a_code
+    h_rate = 1.0 if px_ccy == "CNY" else rate  # 港股价 → 人民币
+    if not h_rate:
+        warn.append("没有 HKD/CNY 汇率，A/H 溢价不计算")
+
+    # A/H 溢价：只要两边都有价就算，和 PE 是否算得出无关
+    a_last = data.latest_closes().get(a_code)
+    if a_last and h_rate:
+        h_cny = h_px * h_rate
+        unit = "元" if px_ccy == "CNY" else "港元"
+        conv = f"H 股 {h_px:.3f} 元（人民币柜台）" if px_ccy == "CNY" else f"H 股 {h_px:.3f} {unit} × {h_rate:.4f}"
+        out["ah"] = {"a_price": a_last["price"], "a_date": a_last["date"], "h_date": last.get("date"),
+                     "h_price_cny": h_cny, "premium": a_last["price"] / h_cny - 1,
+                     "process": f"A/H 溢价 = A 股 {a_last['price']:.2f} 元 ÷（{conv}）− 1"}
+        if a_last["date"] != last.get("date"):
+            warn.append(f"A 股收盘日 {a_last['date']} 与港股收盘日 {last.get('date')} 不同，溢价按各自最新收盘计算")
+
     snap = ((fin_meta or {}).get("数据日期") or {}).get("行情快照日")
     years = (fin_meta or {}).get("E1~E3年份") or []
     e1, mcap = main.get("E1"), main.get("market_cap")
     a_px, a_date = data.close_on(a_code, snap) if snap else (None, None)
-    if not (e1 and mcap and a_px):
-        out["reason"] = (f"缺 A 股 {a_code} 在行情快照日 {snap} 的收盘价" if not a_px else "wb 个股主表缺 E1 或总市值")
+    if e1 is None or not mcap:
+        out["reason"] = "wb 个股主表缺 E1 或总市值"
         return out
+    if not a_px or a_px <= 0:
+        out["reason"] = f"缺 A 股 {a_code} 在行情快照日 {snap} 的收盘价"
+        return out
+    if a_date != snap:
+        warn.append(f"行情快照日 {snap} 没有 A 股收盘（停牌或休市），总股本按此前最近的 {a_date} 收盘倒推，可能有偏差")
     shares = mcap / a_px  # 亿股
     eps = e1 / shares
-    pe = hk_pe(last["close"], eps, "CNY", rate, rinfo.get("date"))
+    pe = hk_pe(h_px, eps, "CNY", h_rate, rinfo.get("date") if px_ccy != "CNY" else None,
+               price_ccy=px_ccy)
     y1 = years[0] if years else "E1"
     out.update(
         ok=pe["pe"] is not None,
-        a_code=a_code,
         e1=e1,
         e1_year=y1,
         shares=shares,
@@ -183,14 +219,8 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
             f"EPS({y1}E) = {e1:.2f} 亿元 ÷ {shares:.4f} 亿股 = {eps:.4f} 元；" + pe["process"]
         ),
     )
-    a_last = data.latest_closes().get(a_code)
-    if a_last and rate:
-        h_cny = last["close"] * rate
-        out["ah"] = {"a_price": a_last["price"], "a_date": a_last["date"], "h_price_cny": h_cny,
-                     "premium": a_last["price"] / h_cny - 1,
-                     "process": f"A/H 溢价 = A 股 {a_last['price']:.2f} 元 ÷（H 股 {last['close']:.3f} 港元 × {rate:.4f}）− 1"}
-    if not rate:
-        out["reason"] = "没有 HKD/CNY 汇率，不能换算"
+    if pe["pe"] is None:
+        out["reason"] = pe["reason"]
     return out
 
 

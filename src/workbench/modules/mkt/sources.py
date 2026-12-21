@@ -197,7 +197,8 @@ def parse_em_ulist(text: str) -> list[Snap]:
             code = normalize(f"{mkt}.{num}" if mkt is not None else num)
         except ValueError:
             continue
-        ts = r.get("f124")
+        # 停牌、退市等情况东财把没有的字段写成 "-"：这一只没有日期，不能让整批失败
+        ts = _f(r.get("f124"))
         d = (dt.datetime.fromtimestamp(int(ts), dt.UTC) + dt.timedelta(hours=8)).date().isoformat() if ts else ""
         mv = _f(r.get("f20"))
         out.append(Snap(code, d, _f(r.get("f2")), _f(r.get("f18")), _f(r.get("f115")), _f(r.get("f23")),
@@ -219,8 +220,13 @@ def parse_tencent_quote(text: str) -> list[Snap]:
         is_hk = sym.startswith("hk")
         t = p[30]
         d = t.replace("/", "-")[:10] if is_hk else (f"{t[:4]}-{t[4:6]}-{t[6:8]}" if len(t) >= 8 else "")
-        out.append(Snap(code, d, _f(p[3]), _f(p[4]), _f(p[39]), None if is_hk else _f(p[46]),
-                        _f(p[45]), "tencent", False))
+        # A 股：39 = PE-TTM、46 = PB；港股字段排布不同：39 是静态 PE，57 = PE-TTM、58 = PB
+        # （2026-12-21 对东财 f115 / f23 核对过）
+        if is_hk:
+            pe, pb = (_f(p[57]), _f(p[58])) if len(p) > 58 else (None, None)
+        else:
+            pe, pb = _f(p[39]), _f(p[46])
+        out.append(Snap(code, d, _f(p[3]), _f(p[4]), pe, pb, _f(p[45]), "tencent", False))
     return out
 
 

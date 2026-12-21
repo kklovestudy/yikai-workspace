@@ -53,7 +53,10 @@ function MetaFields({ m, set, types, industries }: { m: DocMeta; set: (m: DocMet
 }
 
 // ---------------------------------------------------------------- 导入弹窗
+let nextKey = 1;
 interface Pending {
+  /** 稳定编号：上传是异步的，期间用户可能移除别的条目，按下标回写会写错行 */
+  key: number;
   file: File;
   info?: UploadInfo;
   error?: string;
@@ -71,12 +74,11 @@ function ImportDialog({ onClose, types, industries, preset }: { onClose: () => v
   const done = run && run.status !== "queued" && run.status !== "running";
 
   const add = async (files: FileList | File[]) => {
-    const list = Array.from(files);
-    const start = items.length;
+    const list = Array.from(files).map((f) => ({ f, key: nextKey++ }));
     const blank: DocMeta = { title: "", type: "", company_code: "", company_name: "", industry: "", date: "" };
-    setItems((xs) => [...xs, ...list.map((f) => ({ file: f, meta: { ...blank, title: f.name.replace(/\.[^.]+$/, "") } }))]);
+    setItems((xs) => [...xs, ...list.map(({ f, key }) => ({ key, file: f, meta: { ...blank, title: f.name.replace(/\.[^.]+$/, "") } }))]);
     await Promise.all(
-      list.map(async (f, i) => {
+      list.map(async ({ f, key }) => {
         try {
           const info = await uploadDoc(f);
           const g = info.guess;
@@ -84,9 +86,9 @@ function ImportDialog({ onClose, types, industries, preset }: { onClose: () => v
             title: g.title, type: g.type, company_code: g.company_code, company_name: g.company_name, industry: g.industry, date: g.date,
             ...Object.fromEntries(Object.entries(preset ?? {}).filter(([, v]) => v)),
           };
-          setItems((xs) => xs.map((x, k) => (k === start + i ? { ...x, info, meta } : x)));
+          setItems((xs) => xs.map((x) => (x.key === key ? { ...x, info, meta } : x)));
         } catch (e) {
-          setItems((xs) => xs.map((x, k) => (k === start + i ? { ...x, error: (e as Error).message } : x)));
+          setItems((xs) => xs.map((x) => (x.key === key ? { ...x, error: (e as Error).message } : x)));
         }
       }),
     );
@@ -113,8 +115,8 @@ function ImportDialog({ onClose, types, industries, preset }: { onClose: () => v
           </div>
         )}
         <div className="docitems">
-          {items.map((x, i) => (
-            <div key={i} className="docitem">
+          {items.map((x) => (
+            <div key={x.key} className="docitem">
               <div className="row" style={{ gap: 8 }}>
                 <b>{x.file.name}</b>
                 <small className="muted">{kb(x.file.size)}</small>
@@ -122,11 +124,11 @@ function ImportDialog({ onClose, types, industries, preset }: { onClose: () => v
                 {!x.info && !x.error && <small className="muted">计算指纹、识别中…</small>}
                 {x.error && <span className="pill c">{x.error}</span>}
                 {x.info?.duplicate && <span className="pill a">重复文件，已在库：{x.info.duplicate.title}</span>}
-                {!runId && <button onClick={() => setItems((xs) => xs.filter((_, k) => k !== i))}>移除</button>}
+                {!runId && <button onClick={() => setItems((xs) => xs.filter((y) => y.key !== x.key))}>移除</button>}
               </div>
               {x.info && !x.info.duplicate && (
                 <>
-                  <MetaFields m={x.meta} types={types} industries={industries} set={(m) => setItems((xs) => xs.map((y, k) => (k === i ? { ...y, meta: m } : y)))} />
+                  <MetaFields m={x.meta} types={types} industries={industries} set={(m) => setItems((xs) => xs.map((y) => (y.key === x.key ? { ...y, meta: m } : y)))} />
                   {x.info.guess.basis.length > 0 && <small className="muted">识别依据：{x.info.guess.basis.join("；")}</small>}
                   {metaProblem(x.meta) && <small className="dn">{metaProblem(x.meta)}</small>}
                 </>

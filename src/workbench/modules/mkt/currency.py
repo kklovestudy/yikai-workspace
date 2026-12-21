@@ -68,28 +68,49 @@ def anchor_note(rating_code: str | None, page_code: str | None) -> str:
 
 
 def hk_pe(
-    price_hkd: float | None, eps: float | None, eps_ccy: str, hkdcny: float | None, fx_date: str | None
+    price: float | None, eps: float | None, eps_ccy: str, hkdcny: float | None, fx_date: str | None,
+    price_ccy: str = "HKD",
 ) -> dict[str, Any]:
-    """港元股价（或港元目标价）对人民币 EPS 的 PE：先把 EPS 换成港元再相除，返回换算过程。"""
-    out: dict[str, Any] = {"pe": None, "eps_hkd": None, "process": ""}
-    if price_hkd is None or eps is None:
-        out["process"] = "缺股价或 EPS，不计算"
+    """港股股价（或目标价）对 EPS 的 PE：币种不同时先把 EPS 换成股价币种再相除，返回换算过程。
+
+    price_ccy 为 CNY 表示人民币柜台（8xxxx.HK），人民币 EPS 直接相除，不乘汇率。
+    eps_hkd 字段是“股价币种下的 EPS”（人民币柜台时就是人民币 EPS）。reason 说明 PE 为什么为空。
+    """
+    out: dict[str, Any] = {"pe": None, "eps_hkd": None, "process": "", "reason": ""}
+    if price is None or eps is None:
+        out["process"] = out["reason"] = "缺股价或 EPS，不计算"
         return out
-    if eps_ccy == "HKD":
-        eps_hkd = eps
-        out["process"] = f"EPS {eps:.4f} 港元（财报以港元披露，不换算）"
-    else:
+    if eps_ccy == price_ccy:
+        eps_px = eps
+        unit = "元" if price_ccy == "CNY" else "港元"
+        why = "人民币柜台股价与 EPS 同为人民币" if price_ccy == "CNY" else "财报以港元披露"
+        out["process"] = f"EPS {eps:.4f} {unit}（{why}，不换算）"
+    elif eps_ccy == "CNY" and price_ccy == "HKD":
         if not hkdcny:
-            out["process"] = "缺 HKD/CNY 汇率，不计算"
+            out["process"] = out["reason"] = "缺 HKD/CNY 汇率，不计算"
             return out
-        eps_hkd = eps / hkdcny
+        eps_px = eps / hkdcny
         out["process"] = (
-            f"EPS_HKD = {eps:.4f} 元 ÷ {hkdcny:.4f}（HKD/CNY，{fx_date or '日期未知'}）= {eps_hkd:.4f} 港元"
+            f"EPS_HKD = {eps:.4f} 元 ÷ {hkdcny:.4f}（HKD/CNY，{fx_date or '日期未知'}）= {eps_px:.4f} 港元"
         )
-    out["eps_hkd"] = eps_hkd
-    if eps_hkd <= 0:
-        out["process"] += "；EPS 非正，PE 不适用"
+    elif eps_ccy == "HKD" and price_ccy == "CNY":
+        if not hkdcny:
+            out["process"] = out["reason"] = "缺 HKD/CNY 汇率，不计算"
+            return out
+        eps_px = eps * hkdcny
+        out["process"] = f"EPS = {eps:.4f} 港元 × {hkdcny:.4f}（HKD/CNY，{fx_date or '日期未知'}）= {eps_px:.4f} 元"
+    else:
+        out["process"] = out["reason"] = f"不支持 {eps_ccy} EPS 对 {price_ccy} 股价，不计算"
         return out
-    out["pe"] = price_hkd / eps_hkd
-    out["process"] += f"；PE = {price_hkd:.3f} ÷ {eps_hkd:.4f} = {out['pe']:.1f} 倍"
+    out["eps_hkd"] = eps_px
+    if eps_px <= 0:
+        out["process"] += "；EPS 非正，PE 不适用"
+        out["reason"] = f"预测 EPS 为 {eps_px:.4f}（非正），PE 不适用"
+        return out
+    if price <= 0:
+        out["process"] += "；股价不合法，不计算"
+        out["reason"] = "股价不合法，不计算"
+        return out
+    out["pe"] = price / eps_px
+    out["process"] += f"；PE = {price:.3f} ÷ {eps_px:.4f} = {out['pe']:.1f} 倍"
     return out

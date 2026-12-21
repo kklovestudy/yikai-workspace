@@ -144,3 +144,52 @@ def test_docs_api(tmp_path, monkeypatch):
         assert r.status_code == 409 and "原文未同步" in r.json()["detail"]
         assert c.delete(f"/api/docs/{did}", headers=H).status_code == 200
         assert c.get("/api/docs").json()["docs"] == []
+
+
+# ---------------------------------------------------------------- 审计回归
+YEARLIKE = [{"code": "2020.HK", "name": "安踏体育", "sw_l1": "纺织服饰", "company_id": "2020.HK"},
+            {"code": "1999.HK", "name": "敏华控股", "sw_l1": "轻工制造", "company_id": "1999.HK"}]
+
+
+@pytest.mark.parametrize(
+    ("name", "company"),
+    [
+        ("食品饮料2020年报回顾.pdf", ""),  # 年份不是港股代码
+        ("1999-2026 行业复盘.pdf", ""),
+        ("2020.HK 年度点评.pdf", "2020.HK"),
+        ("02020 安踏深度.pdf", "2020.HK"),
+        ("安踏体育 2020年报点评.pdf", "2020.HK"),  # 按简称认出
+    ],
+)
+def test_guess_year_not_hk_code(name, company):
+    assert lib.guess(name, YEARLIKE)["company_code"] == company
+
+
+def test_upload_writer_streams_and_limits(tmp_path, monkeypatch):
+    w = lib.UploadWriter(tmp_path, "a.pdf")
+    for _ in range(3):
+        w.write(b"x" * 10)
+    info = w.finish()
+    assert info["size"] == 30 and (tmp_path / "cache" / "doc_upload" / f"{info['upload_id']}.pdf").is_file()
+    # 超过上限：报错并删掉半截文件
+    monkeypatch.setattr(lib, "MAX_BYTES", 15)
+    w = lib.UploadWriter(tmp_path, "b.pdf")
+    w.write(b"x" * 10)
+    with pytest.raises(lib.DocError, match="超过"):
+        w.write(b"x" * 10)
+    assert not w.path.exists()
+    # 扩展名在收正文前就拒
+    with pytest.raises(lib.DocError, match="不支持"):
+        lib.UploadWriter(tmp_path, "c.exe")
+
+
+def test_upload_api_too_large(tmp_path, monkeypatch):
+    from workbench.server import create_app
+
+    monkeypatch.setattr(lib, "MAX_BYTES", 8)
+    app = create_app(port=PORT, token=TOKEN, kb_watch=False)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as c:
+        c.post("/api/wizard/workspace", json={"mode": "create", "path": str(tmp_path / "ws"), "name": "x"}, headers=H)
+        r = c.post("/api/docs/upload", params={"name": "a.pdf"}, content=b"x" * 20, headers=H)
+        assert r.status_code == 413
+        assert c.post("/api/docs/upload", params={"name": "a.pdf"}, content=b"", headers=H).status_code == 422

@@ -101,6 +101,21 @@ def guess_type(name: str, has_company: bool) -> str:
     return ""
 
 
+def _code_in(stem: str, code: str, bare: str) -> bool:
+    """文件名里是否写了这个代码。港股 4 位代码像年份（2020、1999）时，只认带 HK 后缀或补 0 的写法，
+    免得“2020年报”被认成 2020.HK。"""
+    if len(bare) < 4 or not bare.isdigit():
+        return False
+    if code.upper().endswith(".HK"):
+        if re.search(rf"(?<!\d)0?{bare}\s*\.?\s*HK", stem, re.IGNORECASE):
+            return True
+        if re.search(rf"(?<!\d)0{bare}(?!\d)", stem):
+            return True
+        if 1900 <= int(bare) <= 2099:
+            return False
+    return re.search(rf"(?<!\d){re.escape(bare)}(?!\d)", stem) is not None
+
+
 def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
     """master: 标的主数据记录（code, name, sw_l1, company_id）。返回建议的元数据和识别依据。"""
     stem = nfc(Path(name).stem)
@@ -113,7 +128,7 @@ def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
         nm = (r.get("name") or "").replace(" ", "")
         code = r.get("code") or ""
         bare = code.split(".")[0]
-        hit_code = bool(bare) and re.search(rf"(?<!\d){re.escape(bare)}(?!\d)", stem) is not None and len(bare) >= 4
+        hit_code = _code_in(stem, code, bare)
         hit_name = len(nm) >= 2 and nm in stem.replace(" ", "")
         if hit_code or hit_name:
             score = (2 if hit_code else 0) + len(nm)
@@ -280,31 +295,58 @@ def sweep_uploads(runtime: Path) -> None:
             pass
 
 
+class UploadWriter:
+    """边收边写进暂存区，边写边算 SHA-256，不把整个文件读进内存。
+
+    构造时先查扩展名（不合格的请求不用收完正文就能拒），write() 超过上限时删掉半截文件并报错。
+    """
+
+    def __init__(self, runtime: Path, name: str) -> None:
+        ext = Path(name).suffix.lower()
+        if ext not in ALLOWED_EXT:
+            raise DocError(f"不支持的文件类型：{ext or '无扩展名'}（只收 PDF、Word、Markdown）")
+        sweep_uploads(runtime)
+        self.name, self.ext = nfc(Path(name).name), ext
+        self.uid = uuid.uuid4().hex
+        self.dir = upload_dir(runtime)
+        self.path = self.dir / f"{self.uid}{ext}"
+        self._h, self.size = hashlib.sha256(), 0
+        self._f = open(self.path, "wb")  # noqa: SIM115
+
+    def write(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        if self.size > MAX_BYTES:
+            self.abort()
+            raise DocError(f"文件超过 {MAX_BYTES // 1024 // 1024} MB")
+        self._h.update(chunk)
+        self._f.write(chunk)
+
+    def abort(self) -> None:
+        if not self._f.closed:
+            self._f.close()
+        self.path.unlink(missing_ok=True)
+
+    def finish(self) -> dict:
+        self._f.close()
+        if self.size == 0:
+            self.path.unlink(missing_ok=True)
+            raise DocError("空文件")
+        info = {"upload_id": self.uid, "name": self.name, "ext": self.ext, "size": self.size,
+                "sha256": self._h.hexdigest()}
+        atomic_write_text(self.dir / f"{self.uid}.json", json.dumps(info, ensure_ascii=False))
+        return info
+
+
 def save_upload(runtime: Path, name: str, chunks) -> dict:
-    """把上传的字节流写进暂存区，边写边算 SHA-256。chunks 是 bytes 的可迭代对象。"""
-    ext = Path(name).suffix.lower()
-    if ext not in ALLOWED_EXT:
-        raise DocError(f"不支持的文件类型：{ext or '无扩展名'}（只收 PDF、Word、Markdown）")
-    sweep_uploads(runtime)
-    uid = uuid.uuid4().hex
-    d = upload_dir(runtime)
-    p = d / f"{uid}{ext}"
-    h, n = hashlib.sha256(), 0
-    with open(p, "wb") as f:
+    """把上传的字节流写进暂存区（同步版本，测试和脚本用）。chunks 是 bytes 的可迭代对象。"""
+    w = UploadWriter(runtime, name)
+    try:
         for c in chunks:
-            n += len(c)
-            if n > MAX_BYTES:
-                f.close()
-                p.unlink(missing_ok=True)
-                raise DocError(f"文件超过 {MAX_BYTES // 1024 // 1024} MB")
-            h.update(c)
-            f.write(c)
-    if n == 0:
-        p.unlink(missing_ok=True)
-        raise DocError("空文件")
-    info = {"upload_id": uid, "name": nfc(Path(name).name), "ext": ext, "size": n, "sha256": h.hexdigest()}
-    atomic_write_text(d / f"{uid}.json", json.dumps(info, ensure_ascii=False))
-    return info
+            w.write(c)
+    except BaseException:
+        w.abort()
+        raise
+    return w.finish()
 
 
 def get_upload(runtime: Path, uid: str) -> tuple[Path, dict]:

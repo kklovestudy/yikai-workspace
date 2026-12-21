@@ -197,7 +197,7 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                 got[sn.code] = asdict(sn)
         except Exception as e:  # noqa: BLE001
             ctx.log(f"估值主源失败：{str(e)[:160]}", "warn")
-        miss = [s for s in secs if s.code not in got or got[s.code]["price"] is None]
+        miss = [s for s in secs if s.code not in got or got[s.code]["price"] is None or not got[s.code]["date"]]
         if miss:
             try:
                 for sn in sources.snaps_backup(miss):

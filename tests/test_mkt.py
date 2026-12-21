@@ -110,7 +110,9 @@ def test_parse_snapshots():
     assert m.mcap == pytest.approx(18811.23, abs=0.01)
     tq = {s.code: s for s in sources.parse_tencent_quote(fx("tencent_quote.txt"))}
     assert tq["600519.SH"].pe_ttm == 22.9 and tq["600519.SH"].pb_mrq == 7.86 and not tq["600519.SH"].primary
-    assert tq["0700.HK"].date == "2026-12-21" and tq["0700.HK"].pb_mrq is None
+    # 港股字段排布不同：57 = PE-TTM、58 = PB（39 是静态 PE 12.75）
+    assert tq["0700.HK"].date == "2026-12-21"
+    assert (tq["0700.HK"].pe_ttm, tq["0700.HK"].pb_mrq) == (11.55, 2.25)
 
 
 def test_parse_fx():
@@ -311,3 +313,114 @@ def test_scheduler_check_once(app_client):
     if run:
         _wait(c, run.info.id)
     assert sch.check_once(now) in ("waiting", "up-to-date")
+
+
+# ---------------------------------------------------------------- 审计回归
+class _FakeData:
+    """hk_block 只用到 close_on / latest_closes。"""
+
+    def __init__(self, closes: dict[str, list[tuple[str, float]]]) -> None:
+        self.closes = closes
+
+    def close_on(self, code, date):
+        xs = [x for x in self.closes.get(code, []) if x[0] <= date]
+        return (xs[-1][1], xs[-1][0]) if xs else (None, None)
+
+    def latest_closes(self):
+        return {c: {"price": xs[-1][1], "date": xs[-1][0]} for c, xs in self.closes.items() if xs}
+
+
+META = {"数据日期": {"行情快照日": "2026-12-18"}, "E1~E3年份": [2026, 2027, 2028]}
+FXI = {"HKD/CNY": {"rate": 0.8563, "date": "2026-12-18"}}
+
+
+def _hk(code, main, last, closes=None, fx=None, meta=META):
+    from workbench.modules.mkt.views import hk_block
+
+    data = _FakeData(closes if closes is not None else {"600519.SH": [("2026-12-18", 1516.44)]})
+    rates = {"HKD/CNY": 0.8563} if fx is None else fx
+    return hk_block(data, {"code": code, "a_code": "600519.SH"}, main, meta, last, rates,
+                    {k: FXI[k] for k in rates})
+
+
+def test_hk_block_rmb_counter_no_fx():
+    """8xxxx.HK 人民币柜台：股价已是人民币，PE 和 A/H 溢价都不乘汇率。"""
+    b = _hk("80700.HK", {"E1": 900.0, "market_cap": 19000.0}, {"date": "2026-12-18", "close": 300.0})
+    eps = 900.0 / (19000.0 / 1516.44)
+    assert b["price_ccy"] == "CNY" and b["ok"]
+    assert b["pe_e1"] == pytest.approx(300.0 / eps)
+    assert b["ah"]["premium"] == pytest.approx(1516.44 / 300.0 - 1)
+    assert "0.8563" not in b["process"]
+
+
+def test_hk_block_negative_eps_keeps_reason_and_premium():
+    b = _hk("0700.HK", {"E1": -50.0, "market_cap": 19000.0}, {"date": "2026-12-18", "close": 341.0})
+    assert b["ok"] is False and "非正" in b["reason"]
+    assert b["eps_cny"] < 0 and b["ah"]["premium"] == pytest.approx(1516.44 / (341.0 * 0.8563) - 1)
+
+
+def test_hk_block_zero_price_no_crash():
+    b = _hk("0700.HK", {"E1": 900.0, "market_cap": 19000.0}, {"date": "2026-12-18", "close": 0.0})
+    assert b["ok"] is False and "不合法" in b["reason"]
+
+
+def test_hk_block_date_mismatch_warns():
+    # 快照日 A 股停牌：总股本按此前收盘倒推，要提示；A、H 最新收盘日不同也要提示
+    closes = {"600519.SH": [("2026-12-17", 1500.0)]}
+    b = _hk("0700.HK", {"E1": 900.0, "market_cap": 19000.0}, {"date": "2026-12-18", "close": 341.0}, closes)
+    assert b["ok"]
+    assert any("2026-12-17" in w and "总股本" in w for w in b["warnings"])
+    assert any("港股收盘日" in w for w in b["warnings"])
+
+
+def test_hk_block_no_fx_still_reports():
+    b = _hk("0700.HK", {"E1": 900.0, "market_cap": 19000.0}, {"date": "2026-12-18", "close": 341.0}, fx={})
+    assert b["ok"] is False and "汇率" in b["reason"] and "ah" not in b
+
+
+def test_fx_on_prefers_newer_spot_over_stale_mid():
+    from workbench.modules.mkt.views import MktData
+
+    f = pd.DataFrame([
+        {"pair": "HKD/CNY", "date": "2026-12-17", "rate": 0.8550, "kind": "中间价", "source": "chinamoney"},
+        {"pair": "HKD/CNY", "date": "2026-12-18", "rate": 0.8561, "kind": "即期", "source": "sina"},
+        {"pair": "USD/CNY", "date": "2026-12-18", "rate": 6.7083, "kind": "中间价", "source": "chinamoney"},
+        {"pair": "USD/CNY", "date": "2026-12-18", "rate": 6.7063, "kind": "即期", "source": "sina"},
+    ])
+
+    class D(MktData):
+        def table(self, ds):
+            return f
+
+    d = D(None)
+    hk = d.fx_on("HKD/CNY", "2026-12-18")
+    assert (hk["rate"], hk["kind"]) == (0.8561, "即期")
+    assert d.fx_on("HKD/CNY", "2026-12-17")["kind"] == "中间价"
+    assert d.fx_on("USD/CNY", "2026-12-18")["kind"] == "中间价"  # 同一天中间价优先
+
+
+def test_em_ulist_suspended_does_not_break_batch():
+    import json
+
+    doc = json.loads(fx("em_ulist.json"))
+    doc["data"]["diff"].append({"f2": "-", "f12": "600000", "f13": 1, "f18": 9.1, "f20": "-", "f23": "-",
+                                "f115": "-", "f124": "-"})
+    got = {s.code: s for s in sources.parse_em_ulist(json.dumps(doc))}
+    assert "600519.SH" in got and got["600000.SH"].date == "" and got["600000.SH"].price is None
+
+
+def test_scheduler_no_rerun_after_success_without_new_data(app_client, monkeypatch):
+    from workbench.modules.mkt import schedule
+
+    c = app_client
+    sch = schedule.MktScheduler(c.app_.state.wb, c.app_.state.tasks)
+    monkeypatch.setattr(schedule, "RETRY_AFTER", 0.0)
+    now = dt.datetime(2026, 12, 21, 17, 0, tzinfo=timing.TZ)
+    starts = 0
+    for _ in range(4):
+        r = sch.check_once(now)
+        starts += r == "started"
+        run = c.app_.state.tasks._active_run("mkt.fetch")
+        if run:
+            _wait(c, run.info.id)
+    assert starts == 1, "同一个应取数日成功一次后不应再空跑"

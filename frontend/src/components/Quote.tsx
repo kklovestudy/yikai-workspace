@@ -80,29 +80,33 @@ export function QuoteCard({ code }: { code: string }) {
 }
 
 function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
+  const unit = h.price_ccy === "CNY" ? "元" : "港元";
+  const hasEps = h.eps_cny != null;
   return (
     <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-      <b>港股估值换算（EPS 先换成港元）</b>
-      {!h.ok ? (
-        <small className="muted">{h.reason}</small>
-      ) : (
-        <>
-          <dl className="kv2">
-            <dt>EPS（{h.e1_year}E）</dt>
-            <dd>{fmt(h.eps_cny, "x")} 元 → {fmt(h.eps_hkd, "x")} 港元</dd>
-            <dt>PE（{h.e1_year}E，港元口径）</dt>
-            <dd><b>{fmt(h.pe_e1, "x1")}</b></dd>
-            {h.ah && (
-              <>
-                <dt>A/H 溢价</dt>
-                <dd className={h.ah.premium >= 0 ? "up" : "dn"}>{(h.ah.premium * 100).toFixed(1)}%</dd>
-              </>
-            )}
-          </dl>
-          <small className="muted">{h.process}</small>
-          {h.ah && <small className="muted">{h.ah.process}（A 股 {h.ah.a_date} 收盘）</small>}
-        </>
+      <b>港股估值换算（{h.price_ccy === "CNY" ? "人民币柜台，不换汇率" : "EPS 先换成港元"}）</b>
+      {(hasEps || h.ah) && (
+        <dl className="kv2">
+          {hasEps && (
+            <>
+              <dt>EPS（{h.e1_year}E）</dt>
+              <dd>{fmt(h.eps_cny, "x")} 元{h.price_ccy !== "CNY" && <> → {fmt(h.eps_hkd, "x")} 港元</>}</dd>
+              <dt>PE（{h.e1_year}E，{unit}口径）</dt>
+              <dd><b>{h.ok ? fmt(h.pe_e1, "x1") : "-"}</b></dd>
+            </>
+          )}
+          {h.ah && (
+            <>
+              <dt>A/H 溢价</dt>
+              <dd className={h.ah.premium >= 0 ? "up" : "dn"}>{(h.ah.premium * 100).toFixed(1)}%</dd>
+            </>
+          )}
+        </dl>
       )}
+      {h.reason && <small className="muted">{h.reason}</small>}
+      {(h.warnings ?? []).map((w) => <small key={w} className="dn">{w}</small>)}
+      {h.process && <small className="muted">{h.process}</small>}
+      {h.ah && <small className="muted">{h.ah.process}（A 股 {h.ah.a_date}、H 股 {h.ah.h_date} 收盘）</small>}
     </div>
   );
 }
