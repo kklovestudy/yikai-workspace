@@ -27,6 +27,7 @@ from workbench.api import home as home_api
 from workbench.api import kb as kb_api
 from workbench.api import mkt as mkt_api
 from workbench.api import os as os_api
+from workbench.api import quant as quant_api
 from workbench.api import system as system_api
 from workbench.api import tasks as tasks_api
 from workbench.events import EventBus
@@ -133,6 +134,7 @@ def create_app(
     app.include_router(fin_api.router)
     app.include_router(kb_api.router)
     app.include_router(mkt_api.router)
+    app.include_router(quant_api.router)
     app.include_router(docs_api.router)
     app.include_router(home_api.router)
     app.include_router(gateway_api.router)

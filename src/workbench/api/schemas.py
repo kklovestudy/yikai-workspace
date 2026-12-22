@@ -88,6 +88,74 @@ class FinMeta(Base):
     warnings: list[str]
 
 
+class QuantBrief(Base):
+    id: str
+    name: str
+    data_date: str
+    kind: Literal["调仓", "月度提示"]
+
+
+class QuantList(Base):
+    strategies: list[QuantBrief]
+
+
+class QuantStep(Base):
+    step: str
+    count: float
+
+
+class QuantParam(Base):
+    key: str
+    label: str
+    value: str | float
+
+
+class QuantColumn(Base):
+    key: str
+    label: str
+    fmt: Literal["text", "yi", "x", "x1", "pct", "spct", "int", "flag", "date", "pp"]
+    tip: str
+
+
+class QuantStability(Base):
+    """把一个参数改一下重新选：入选几只，其中几只和原名单相同。"""
+
+    参数: str
+    原值: str | float
+    改为: str | float
+    入选: float
+    相同: float
+
+
+class QuantChange(Base):
+    """如果现在调仓会换谁；正式调仓的名单里是这次实际换了谁。"""
+
+    code: str
+    name: str
+    动作: Literal["调出", "调入"]
+    原因: str
+
+
+class QuantStrategy(QuantBrief):
+    summary: str
+    generated_at: str
+    report_period: str
+    previous_rebalance: str | None
+    rebalance_rule: str
+    next_rebalance: str
+    reminder: str
+    changes: list[QuantChange]
+    funnel: list[QuantStep]
+    params: list[QuantParam]
+    columns: list[QuantColumn]
+    stability: list[QuantStability]
+    notes: list[str]
+    sources: list[str]
+    table: Frame
+    imported_at: str | None
+    warnings: list[str]
+
+
 class Security(Base):
     code: str
     name: str

@@ -163,7 +163,8 @@ def test_wizard_flow(client, tmp_path):
     s = client.get("/api/system/status").json()
     assert s["workspace"]["name"] == "测试"
     states = {x["name"]: x["state"] for x in s["sources"]}
-    assert states == {"board_xlsx": "ok", "wb_results": "missing", "finance_db": "unconfigured"}
+    assert states == {"board_xlsx": "ok", "wb_results": "missing", "finance_db": "unconfigured",
+                      "quant_strategies": "unconfigured"}
     levels = {a["id"]: a["level"] for a in s["apps"]}
     assert levels == {"board": "full", "screen": "unavailable", "kb": "unavailable"}
 

@@ -15,6 +15,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/screen?tab=quarterly", /结果表生成/],
   ["/screen?tab=pbroe", /结果表生成/],
   ["/screen?tab=chip", /结果表生成/],
+  ["/screen?tab=quant", "PB-ROE 样例"],
   ["/kb?tab=ratings", "甲公司"],
   ["/kb?tab=catalysts", /扫描于/],
   ["/kb?tab=followups", /扫描于/],
@@ -52,7 +53,7 @@ for (const [path, text] of PAGES) {
   });
 }
 
-for (const path of ["/", "/board/overview", "/screen", "/kb", "/kb?tab=docs", "/data", "/tasks", "/stock/600519.SH"]) {
+for (const path of ["/", "/board/overview", "/screen", "/screen?tab=quant", "/kb", "/kb?tab=docs", "/data", "/tasks", "/stock/600519.SH"]) {
   test(`空工作区：${path}`, async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(`${EMPTY}/#${path}`);
@@ -62,6 +63,20 @@ for (const path of ["/", "/board/overview", "/screen", "/kb", "/kb?tab=docs", "/
     expect(errors).toEqual([]);
   });
 }
+
+test("量化策略：默认只看入选，切到候补能看到原因，勾选能加自选", async ({ page }) => {
+  await page.goto(`${FULL}/#/screen?tab=quant`);
+  const table = page.locator("table.ft").filter({ hasText: "负债率" });
+  await expect(table.getByText("乙银行")).toBeVisible();
+  await expect(table.getByText("丙电器")).toHaveCount(0);
+  await expect(page.getByText("如果现在调仓会换谁")).toBeVisible();
+  await expect(page.getByText("当前 ROE 7.0%，低于 9%")).toBeVisible();
+  await page.getByRole("button", { name: /^候补/ }).click();
+  await expect(table.getByText("候补：名次靠后")).toBeVisible();
+  await table.getByLabel("选中 丙电器").check();
+  await expect(page.getByText("已选 1 只")).toBeVisible();
+  await expect(page.getByText("只用当期数据选股。")).toBeVisible();
+});
 
 test("看板图表画出来了", async ({ page }) => {
   await page.goto(`${FULL}/#/board/overview`);

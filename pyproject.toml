@@ -61,8 +61,8 @@ target-version = "py312"
 "src/workbench/modules/board/engine.py" = ["B023", "BLE001", "F841", "RUF013", "RUF046", "S112"]
 
 [tool.mypy]
-# 先只管行情和财务两个模块（算错数影响最大），其余模块按需逐个加进来
-files = ["src/workbench/modules/mkt", "src/workbench/modules/fin"]
+# 先只管行情、财务和量化策略三个模块（算错数影响最大），其余模块按需逐个加进来
+files = ["src/workbench/modules/mkt", "src/workbench/modules/fin", "src/workbench/modules/quant"]
 follow_imports = "silent"
 warn_unused_ignores = true
 
