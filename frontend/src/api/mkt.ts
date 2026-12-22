@@ -1,10 +1,10 @@
 // 行情与汇率：/api/mkt/*、/api/stocks/{code}/quote。数据集 mkt.* 变化时随 STOCK_KEY / MKT_KEY 失效重取。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
+import type { AddResult } from "../lib/watch";
 import { STOCK_KEY } from "./fin";
 import { TASKS_KEY } from "./hooks";
 import type { RunInfo } from "./types";
-import type { AddResult } from "../lib/watch";
 
 export const MKT_KEY = ["mkt"] as const;
 
@@ -69,8 +69,6 @@ export interface QuotePayload {
 
 export interface MktSettings {
   watchlist: string[];
-  /** 自选代码 → 分组；保存设置时后端以已存的为准 */
-  groups: Record<string, string>;
   auto: boolean;
   include_kb: boolean;
   backfill_years: number;
@@ -149,7 +147,7 @@ export function useWatch() {
 export function useMktSettings() {
   return useQuery({
     queryKey: [...STOCK_KEY, "mkt-settings"],
-    queryFn: () => api.get<MktSettings>("/api/mkt/settings"),
+    queryFn: () => api.get<MktSettings & { groups: Record<string, string> }>("/api/mkt/settings"),
     retry: false,
     staleTime: 30_000,
   });
