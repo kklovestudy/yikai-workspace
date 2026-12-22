@@ -15,7 +15,7 @@ from workbench.modules.mkt import pipeline
 from workbench.server import create_app
 
 CODES = ("600519.SH", "0700.HK", "300750.SZ", "999999.SH")
-# 需要文件或编号的，由 test_docs.py 等各自调用
+# 要先有文档，单独测
 SKIP = {"/api/docs/{doc_id}/text"}
 
 
@@ -50,6 +50,17 @@ def test_declared_responses(tmp_path, monkeypatch, empty):
                     got.add(p)
     if not empty:
         assert set(paths) == got
+
+
+def test_doc_text(tmp_path, monkeypatch):
+    from workbench.api import docs
+
+    md = tmp_path / "a.md"
+    md.write_text("正文", encoding="utf-8")
+    monkeypatch.setattr(docs, "_file", lambda state, doc_id: md)
+    app = create_app(port=18765, token="t", kb_watch=False)
+    with TestClient(app, base_url="http://127.0.0.1:18765") as c:
+        assert c.get("/api/docs/x/text").json() == {"text": "正文"}
 
 
 def test_mismatch_is_reported(tmp_path, monkeypatch):
