@@ -37,6 +37,7 @@ export interface CoverageRow {
   implied: string;
   deviation: string;
   near_target: boolean;
+  price_source?: string | null;
 }
 
 export interface BriefCatalyst {

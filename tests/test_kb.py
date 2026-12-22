@@ -482,6 +482,7 @@ def test_watch_check_once(vault: Path, tmp_path: Path, monkeypatch):
         b = c.get("/api/home/brief").json()
         assert b["kb_reason"] is None
         assert {x["company"] for x in b["coverage"]["rows"]} == {"甲公司", "丁公司"}
+        assert all({"price_date", "price_source"} <= set(x) for x in b["coverage"]["rows"])  # 空间榜现价要能标日期和来源
         assert b["finance_db"]["status"] == "none"
         cov = c.get("/api/kb/coverage").json()["rows"]
         assert cov["600001.SH"]["company"] == "甲公司"

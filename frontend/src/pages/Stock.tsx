@@ -9,11 +9,13 @@ import { ApiError } from "../api/client";
 import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload, type WindowStat } from "../api/fin";
 import { Chart } from "../board/Chart";
 import { KbCompany } from "../components/KbProfile";
+import { DataDates } from "../components/DataDates";
 import { CompanyDocs } from "../components/Docs";
 import { QuoteCard, type PriceOverlay } from "../components/Quote";
 import { useKbCompany, type CompanyPayload } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
 import { fmt, type Fmt } from "../lib/fin";
+import { sourceName } from "../lib/provenance";
 import { useListCtx } from "../store/listctx";
 
 function css(name: string) {
@@ -84,6 +86,7 @@ export function Stock() {
       <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card"><h2 style={{ margin: 0 }}>{kbName ?? code} <small className="muted">{code}</small></h2><div className="banner warn">{msg}</div></div>
         <ResearchBrief kb={kb.data} code={code} onOpen={() => undefined} />
+        <DataDates code={code} profile={primaryProfile(kb.data, code)} />
         <QuoteCard code={code} overlay={overlay} />
         <KbCompany code={code} />
         <CompanyDocs code={code} name={kbName} />
@@ -107,6 +110,7 @@ export function Stock() {
         <>
           <Head d={d} kbName={kbName} />
           <ResearchBrief kb={kb.data} code={code} onOpen={() => setTab("res")} />
+          <DataDates code={pageCode} d={d} profile={primaryProfile(kb.data, pageCode)} />
           <div className="tabs">
             {TABS.map(([k, l]) => (
               <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>{l}{k === "res" && kb.data?.profiles[0]?.rating ? <small> {kb.data.profiles[0].rating}</small> : null}</button>
@@ -127,8 +131,9 @@ export function Stock() {
   );
 }
 
-function Kpi({ v, label, tip }: { v: string; label: string; tip?: string }) {
-  return <div className="kpi" title={tip || undefined}><b>{v}</b><span>{label}</span></div>;
+/** asof：这个数字按哪天的数据算，直接写在下面，不用悬停。 */
+function Kpi({ v, label, tip, asof }: { v: string; label: string; tip?: string; asof?: string }) {
+  return <div className="kpi" title={tip || undefined}><b>{v}</b><span>{label}</span>{asof && <small className="muted">{asof}</small>}</div>;
 }
 
 function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
@@ -139,6 +144,7 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
   const pick = (k: "market_cap" | "PB" | "动态PE" | "预测股息率") => (lv && lv[k] != null ? lv[k] : (m?.[k] as number | null));
   const snapTip = (k: string, f: Fmt) => (lv ? `wb 快照 ${date ?? "-"}：${fmt(m?.[k] as any, f)}` : "");
   const basis = lv && !lv.fallback ? `${lv.date} 收盘联动` : `快照 ${date ?? "-"}`;
+  const withE = `${basis} · 预期 ${d.meta.数据日期?.一致预期日期 ?? "日期未知"}`;
   const pair = s.market === "A" ? s.hk_code : s.a_code;
   return (
     <div className="card qhead">
@@ -153,11 +159,11 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
         </div>
         {m ? (
           <>
-            <Kpi v={fmt(pick("market_cap"), "yi")} label={`总市值(亿) · ${basis}`} tip={snapTip("market_cap", "yi")} />
-            <Kpi v={fmt(pick("PB"), "x")} label="PB（总市值 ÷ 最新归母净资产）" tip={snapTip("PB", "x")} />
-            <Kpi v={fmt(pick("动态PE"), "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} tip={snapTip("动态PE", "x1")} />
-            <Kpi v={fmt(pick("预测股息率"), "pct")} label="预测股息率" tip={snapTip("预测股息率", "pct")} />
-            <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3_mid"], "x")}`} />
+            <Kpi v={fmt(pick("market_cap"), "yi")} label="总市值(亿)" asof={basis} tip={snapTip("market_cap", "yi")} />
+            <Kpi v={fmt(pick("PB"), "x")} label="PB（总市值 ÷ 最新归母净资产）" asof={basis} tip={snapTip("PB", "x")} />
+            <Kpi v={fmt(pick("动态PE"), "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} asof={withE} tip={snapTip("动态PE", "x1")} />
+            <Kpi v={fmt(pick("预测股息率"), "pct")} label="预测股息率" asof={withE} tip={snapTip("预测股息率", "pct")} />
+            <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3_mid"], "x")}`} asof={`快照 ${date ?? "-"}`} />
           </>
         ) : (
           <small className="muted">{s.market === "HK" ? "纯港股不在财务工作台结果表里：财务序列和一致预期 PE 等二期接入财务数据库后补上；现在可看行情与公网 PE-TTM、筹码结构和研究一页纸。" : "财务工作台结果表里没有这只股票。"}</small>
@@ -277,7 +283,7 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
             {kv("股息率TTM", m.股息率TTM, "pct")}
             {kv("低估命中数", m.低估命中数, "int")}
           </dl>
-          <small className="muted">口径与 wb《工作台.xlsx》个股档案一致；E 为一致预期（亿元）。{y2 ? "" : ""}</small>
+          <small className="muted">口径与 wb《工作台.xlsx》个股档案一致；E 为一致预期（亿元）。这张卡按 wb 行情快照 {d.meta.数据日期?.行情快照日 ?? "日期未知"}、一致预期 {d.meta.数据日期?.一致预期日期 ?? "日期未知"} 计算，不随收盘联动。{y2 ? "" : ""}</small>
         </div>
       )}
       {qt && (
@@ -476,6 +482,7 @@ function ResearchBrief({ kb, code, onOpen }: { kb?: CompanyPayload; code: string
             <span title={p.upside == null ? p.upside_note : ""}><small className="muted">距目标价 </small><b>{upsideText(p.upside)}</b></span>
             {p.rating_date && <small className="muted">评级于 {p.rating_date}</small>}
             {p.anchor_note && <small className="muted">{p.anchor_note}</small>}
+            {p.price_date && <small className="muted">现价 {p.price_date} · {sourceName(p.price_source)}</small>}
           </>
         ) : <span className="muted">只有边际变化、没有公司主页（未评级）</span>}
         <button className="ghost" style={{ marginLeft: "auto" }} onClick={onOpen}>研究详情 →</button>
