@@ -22,6 +22,7 @@ from workbench.api import datasets as datasets_api
 from workbench.api import docs as docs_api
 from workbench.api import events as events_api
 from workbench.api import fin as fin_api
+from workbench.api import home as home_api
 from workbench.api import kb as kb_api
 from workbench.api import mkt as mkt_api
 from workbench.api import os as os_api
@@ -131,6 +132,7 @@ def create_app(
     app.include_router(kb_api.router)
     app.include_router(mkt_api.router)
     app.include_router(docs_api.router)
+    app.include_router(home_api.router)
     app.include_router(tasks_api.router)
     app.include_router(events_api.router)
 

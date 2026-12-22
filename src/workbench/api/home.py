@@ -1,0 +1,62 @@
+"""首页每日驾驶舱与防旧财务库（PRD 8、9）。
+
+- GET  /api/home/brief：过期判定、L1 空间榜与偏离提示、近 14 天催化剂与待核查、近 7 天边际变化流；
+- GET  /api/finance-db/guard：财务数据库是否比上次看到的旧（首页横幅、数据中心）；
+- POST /api/finance-db/guard/accept：以手上这份为准，更新记录。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+
+from workbench.api.deps import StateDep, TasksDep
+from workbench.modules import home
+from workbench.modules.fin import dbguard
+from workbench.workspace import KbConfig
+
+router = APIRouter(prefix="/api")
+
+
+def _db(state) -> Path | None:
+    p = state.source_path("finance_db")
+    return Path(p) if p else None
+
+
+def _guard(state) -> dict:
+    ws = state.current_workspace()
+    if not ws:
+        return {"status": "none", "message": "还没有打开工作区"}
+    try:
+        return dbguard.check(ws[0], _db(state))
+    except OSError as e:
+        return {"status": "unknown", "message": f"检查财务数据库失败：{e}"}
+
+
+@router.get("/home/brief")
+def home_brief(tasks: TasksDep, state: StateDep) -> dict:
+    kb = state.workspace.config.kb if state.workspace else KbConfig()
+    out = home.brief(tasks.store(), _db(state), kb)
+    g = _guard(state)
+    out["finance_db"] = g
+    if g.get("status") == "older":
+        out["freshness"].insert(0, {"key": "finance_db", "label": "财务数据库", "level": "warn", "link": "/data",
+                                    "status": "stale", "note": g["message"],
+                                    "latest": (g.get("current") or {}).get("latest_period"),
+                                    "expected": (g.get("recorded") or {}).get("latest_period")})
+    return out
+
+
+@router.get("/finance-db/guard")
+def guard(state: StateDep) -> dict:
+    return _guard(state)
+
+
+@router.post("/finance-db/guard/accept")
+def guard_accept(state: StateDep) -> dict:
+    ws = state.current_workspace()
+    db = _db(state)
+    if not ws or not db or not db.is_file():
+        raise HTTPException(409, "没有可确认的财务数据库")
+    return dbguard.accept(ws[0], db)

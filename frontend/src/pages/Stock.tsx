@@ -10,8 +10,9 @@ import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload
 import { Chart } from "../board/Chart";
 import { KbCompany } from "../components/KbProfile";
 import { CompanyDocs } from "../components/Docs";
-import { QuoteCard } from "../components/Quote";
-import { useKbCompany } from "../api/kb";
+import { QuoteCard, type PriceOverlay } from "../components/Quote";
+import { useKbCompany, type CompanyPayload } from "../api/kb";
+import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
 import { fmt, type Fmt } from "../lib/fin";
 import { useListCtx } from "../store/listctx";
 
@@ -27,6 +28,23 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
+/** 研究锚点：评级挂在本页代码上的那份优先，其次第一份。 */
+function primaryProfile(kb: CompanyPayload | undefined, code: string) {
+  const ps = kb?.profiles ?? [];
+  return ps.find((p) => p.code === code) ?? ps[0];
+}
+
+function overlayOf(kb: CompanyPayload | undefined, code: string): PriceOverlay | undefined {
+  const p = primaryProfile(kb, code);
+  if (!p && !kb?.timeline.length) return undefined;
+  return {
+    target: p && p.target_mid != null ? { mid: p.target_mid, low: p.target_low, high: p.target_high, currency: p.currency, raw: `${p.target_raw} ${p.currency}` } : null,
+    rating: p?.rating || p?.rating_raw || "",
+    ratingDate: p?.rating_date ?? "",
+    changes: (kb?.timeline ?? []).filter((c) => c.date).map((c) => ({ date: c.date, direction: c.direction, title: c.title })),
+  };
+}
+
 export function Stock() {
   const { code = "" } = useParams();
   const nav = useNavigate();
@@ -36,6 +54,8 @@ export function Stock() {
   const [tab, setTab] = useState<Tab>(() => (TABS.find(([k]) => k === sp.get("tab"))?.[0] ?? "overview") as Tab);
   const kb = useKbCompany(code);
   const kbName = kb.data?.profiles[0]?.company ?? kb.data?.timeline[0]?.company;
+  const pageCode = q.data?.security.code ?? code;
+  const overlay = useMemo(() => overlayOf(kb.data, pageCode), [kb.data, pageCode]);
   const inCtx = ctx && ctx.codes.includes(code) ? ctx : null;
   const idx = inCtx ? inCtx.codes.indexOf(code) : -1;
   const move = (d: number) => {
@@ -63,7 +83,8 @@ export function Stock() {
     return (
       <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card"><h2 style={{ margin: 0 }}>{kbName ?? code} <small className="muted">{code}</small></h2><div className="banner warn">{msg}</div></div>
-        <QuoteCard code={code} />
+        <ResearchBrief kb={kb.data} code={code} onOpen={() => undefined} />
+        <QuoteCard code={code} overlay={overlay} />
         <KbCompany code={code} />
         <CompanyDocs code={code} name={kbName} />
       </div>
@@ -85,12 +106,13 @@ export function Stock() {
       {!d ? <div className="card muted">读取中…</div> : (
         <>
           <Head d={d} kbName={kbName} />
+          <ResearchBrief kb={kb.data} code={code} onOpen={() => setTab("res")} />
           <div className="tabs">
             {TABS.map(([k, l]) => (
               <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>{l}{k === "res" && kb.data?.profiles[0]?.rating ? <small> {kb.data.profiles[0].rating}</small> : null}</button>
             ))}
           </div>
-          {tab === "overview" && <Overview d={d} />}
+          {tab === "overview" && <Overview d={d} overlay={overlay} />}
           {tab === "fin" && <Fin d={d} />}
           {tab === "chip" && <Chip d={d} />}
           {tab === "res" && (
@@ -105,13 +127,18 @@ export function Stock() {
   );
 }
 
-function Kpi({ v, label }: { v: string; label: string }) {
-  return <div className="kpi"><b>{v}</b><span>{label}</span></div>;
+function Kpi({ v, label, tip }: { v: string; label: string; tip?: string }) {
+  return <div className="kpi" title={tip || undefined}><b>{v}</b><span>{label}</span></div>;
 }
 
 function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
   const s = d.security, m = d.main;
   const date = d.meta.数据日期?.行情快照日;
+  const lv = d.live;
+  // 有最新收盘就按收盘联动，悬停看 wb 快照原值；没有行情时仍显示快照
+  const pick = (k: "market_cap" | "PB" | "动态PE" | "预测股息率") => (lv && lv[k] != null ? lv[k] : (m?.[k] as number | null));
+  const snapTip = (k: string, f: Fmt) => (lv ? `wb 快照 ${date ?? "-"}：${fmt(m?.[k] as any, f)}` : "");
+  const basis = lv && !lv.fallback ? `${lv.date} 收盘联动` : `快照 ${date ?? "-"}`;
   const pair = s.market === "A" ? s.hk_code : s.a_code;
   return (
     <div className="card qhead">
@@ -126,14 +153,14 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
         </div>
         {m ? (
           <>
-            <Kpi v={fmt(m.market_cap, "yi")} label={`总市值(亿) · 快照 ${date ?? "-"}`} />
-            <Kpi v={fmt(m.PB, "x")} label="PB（总市值 ÷ 最新归母净资产）" />
-            <Kpi v={fmt(m.动态PE, "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} />
-            <Kpi v={fmt(m.预测股息率, "pct")} label="预测股息率" />
+            <Kpi v={fmt(pick("market_cap"), "yi")} label={`总市值(亿) · ${basis}`} tip={snapTip("market_cap", "yi")} />
+            <Kpi v={fmt(pick("PB"), "x")} label="PB（总市值 ÷ 最新归母净资产）" tip={snapTip("PB", "x")} />
+            <Kpi v={fmt(pick("动态PE"), "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} tip={snapTip("动态PE", "x1")} />
+            <Kpi v={fmt(pick("预测股息率"), "pct")} label="预测股息率" tip={snapTip("预测股息率", "pct")} />
             <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3_mid"], "x")}`} />
           </>
         ) : (
-          <small className="muted">{s.market === "HK" ? "港股不在财务工作台结果表里，只显示筹码结构。" : "财务工作台结果表里没有这只股票。"}</small>
+          <small className="muted">{s.market === "HK" ? "纯港股不在财务工作台结果表里：财务序列和一致预期 PE 等二期接入财务数据库后补上；现在可看行情与公网 PE-TTM、筹码结构和研究一页纸。" : "财务工作台结果表里没有这只股票。"}</small>
         )}
       </div>
       {d.hits.length > 0 && (
@@ -144,7 +171,21 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
           ))}
         </div>
       )}
-      <small className="muted">这一栏的总市值、PB、动态PE 来自 wb 最近一次行情快照（{date ?? "-"}），和财务筛选页一致；每日行情与当日 PE-TTM / PB-MRQ 见下面“行情与当日估值”。</small>
+      {m && (lv ? (
+        lv.fallback || lv.ratio == null ? (
+          <small style={{ color: "var(--amber)" }} title={lv.process}>
+            这一栏沿用 wb 行情快照（{date ?? "-"}），没有按最新收盘联动：{lv.notes.join("；")}
+          </small>
+        ) : (
+          <small className="muted" title={lv.process}>
+            总市值、PB、动态PE、预测股息率按 {lv.date} 收盘相对 wb 行情快照（{date ?? "-"}）调整，总市值变化 {((lv.ratio - 1) * 100).toFixed(1)}%
+            {lv.share_ratio == null ? "（假设总股本不变）" : Math.abs(lv.share_ratio - 1) < 0.005 ? "（已核对总股本未变）" : "（含总股本变化）"}
+            ，和下面“行情与当日估值”同一天；悬停数字看快照原值，悬停这行看算法。财务筛选名单仍按快照。{lv.notes.join("；")}
+          </small>
+        )
+      ) : (
+        <small className="muted">这一栏来自 wb 最近一次行情快照（{date ?? "-"}），和财务筛选页一致；还没有{s.a_code && s.market === "HK" ? ` A 股 ${s.a_code} ` : "这只股票"}的每日行情，取数后会按最新收盘联动。</small>
+      ))}
     </div>
   );
 }
@@ -207,13 +248,13 @@ function Valuation({ code }: { code: string }) {
   );
 }
 
-function Overview({ d }: { d: StockPayload }) {
+function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
   const m = d.main, qt = d.quarterly;
   const [y1, y2, y3] = d.meta["E1~E3年份"] ?? [];
   const kv = (label: string, v: unknown, f: Fmt) => <><dt>{label}</dt><dd>{fmt(v as any, f)}</dd></>;
   return (
     <div className="grid g2">
-      <QuoteCard code={d.security.code} />
+      <QuoteCard code={d.security.code} overlay={overlay} />
       {d.security.market === "A" || d.security.a_code ? <Valuation code={d.security.a_code || d.security.code} /> : (
         <div className="card"><h3>历史估值分位</h3><div className="banner info"><span>财务数据库里没有港股，只显示 A 股的估值分位。</span></div></div>
       )}
@@ -411,5 +452,44 @@ function Chip({ d }: { d: StockPayload }) {
         </div>
       )}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- 首屏研究结论
+/** 首屏就看到判断：评级、目标价、空间、最近一条边际变化、下一个催化剂和待核查数；细节在“研究”标签。 */
+function ResearchBrief({ kb, code, onOpen }: { kb?: CompanyPayload; code: string; onOpen: () => void }) {
+  const p = primaryProfile(kb, code);
+  const last = kb?.timeline[0];
+  if (!p && !last) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  const next = (p?.catalysts ?? [])
+    .filter((c) => !c.overdue && (c.due || c.start) && (c.due || c.start) >= today)
+    .sort((a, b) => (a.start || a.due).localeCompare(b.start || b.due))[0];
+  return (
+    <div className="card kb resbrief">
+      <div className="row" style={{ gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+        {p ? (
+          <>
+            <span className={`pill ${ratingClass(p.rating)}`} style={{ fontSize: 15 }}>{p.rating || p.rating_raw || "未评级"}</span>
+            <span><small className="muted">目标价 </small><b>{p.target_raw ? `${p.target_raw} ${p.currency}` : "-"}</b></span>
+            <span title={p.price_date ? `${p.price_date} · ${p.price_source ?? ""}` : p.upside_note}><small className="muted">现价 </small>{priceText(p.price, p.price_currency)}</span>
+            <span title={p.upside == null ? p.upside_note : ""}><small className="muted">距目标价 </small><b>{upsideText(p.upside)}</b></span>
+            {p.rating_date && <small className="muted">评级于 {p.rating_date}</small>}
+            {p.anchor_note && <small className="muted">{p.anchor_note}</small>}
+          </>
+        ) : <span className="muted">只有边际变化、没有公司主页（未评级）</span>}
+        <button className="ghost" style={{ marginLeft: "auto" }} onClick={onOpen}>研究详情 →</button>
+      </div>
+      <div className="row" style={{ gap: 16, flexWrap: "wrap", fontSize: 13 }}>
+        {last && (
+          <span>
+            <small className="muted">最近边际变化 </small>{last.date}{" "}
+            <span className={`pill ${dirClass(last.direction)}`} title={last.direction_raw}>{dirText(last.direction, last.direction_raw)}</span> {last.title}
+          </span>
+        )}
+        {next && <span><small className="muted">下一个催化剂 </small>{next.date_raw}：{next.event}</span>}
+        {p && p.n_overdue > 0 && <span className="pill a">催化剂待核查 {p.n_overdue}</span>}
+      </div>
+    </div>
   );
 }

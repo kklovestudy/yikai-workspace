@@ -26,7 +26,9 @@ export function priceText(px: number | null, cur: string | null): string {
   return px == null ? "-" : `${px.toFixed(2)}${cur && cur !== "CNY" ? ` ${cur}` : ""}`;
 }
 
-export function upsideText(u: number | null): string {
+export function upsideText(u: number | null, note?: string | null): string {
+  // 评级日之后疑似除权时后端不给空间（目标价没复权），显示原因而不是“-”
+  if (u == null && note?.startsWith("疑似除权")) return "除权待核对";
   return u == null ? "-" : `${u > 0 ? "+" : ""}${(u * 100).toFixed(1)}%`;
 }
 

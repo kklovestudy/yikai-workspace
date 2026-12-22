@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from functools import lru_cache
+from itertools import pairwise
 from typing import Any
 
 import pandas as pd
@@ -124,15 +126,65 @@ class MktData:
             return None
         return _rec(x.sort_values(["date", "fetched_at"]).iloc[-1])
 
+    def valuation_on(self, code: str, date: str) -> dict | None:
+        """date 当天或之前最近一条主源估值（盘中价不算）；用来比同一来源前后两天的总股本。"""
+        v = self.table(VALUATION)
+        if v is None or v.empty:
+            return None
+        x = v[(v["code"] == code) & (v["date"] <= date)]
+        if "primary" in x:
+            x = x[x["primary"].fillna(False).astype(bool)]
+        if "intraday" in x:
+            x = x[~x["intraday"].fillna(False).astype(bool)]
+        if x.empty:
+            return None
+        return _rec(x.sort_values(["date", "fetched_at"]).iloc[-1])
 
-def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -> dict[str, Any]:
+    def closes(self, code: str, since: str) -> list[tuple[str, float]]:
+        q = self.table(QUOTE)
+        if q is None or q.empty:
+            return []
+        x = q[(q["code"] == code) & (q["date"] >= since)].sort_values("date")
+        return [(r.date, float(r.close)) for r in x.itertuples(index=False)]
+
+
+def price_limit(code: str) -> float | None:
+    """A 股单日涨跌停幅度：科创板、创业板 20%，北交所 30%，其余 10%（ST 5% 更窄，按 10% 算只会少报不会误报）。
+    港股没有涨跌停，返回 None。"""
+    c = code.split(".")[0]
+    if code.endswith(".HK"):
+        return None
+    if code.endswith(".BJ") or c[:1] in ("4", "8") or c.startswith("92"):
+        return 0.30
+    if c.startswith(("688", "689", "300", "301")):
+        return 0.20
+    return 0.10
+
+
+def limit_breaks(code: str, closes: list[tuple[str, float]]) -> list[dict]:
+    """不复权日线里单日跌幅超过涨跌停的日子：正常交易做不到，基本就是送转、拆股、大比例配股等除权。
+    返回 [{date, prev_date, change}]，跌幅留 1 个百分点余量避免四舍五入误报。港股没有涨跌停，不判。"""
+    lim = price_limit(code)
+    if lim is None:
+        return []
+    out = []
+    for (d0, c0), (d1, c1) in pairwise(closes):
+        if c0 > 0 and c1 / c0 - 1 < -(lim + 0.01):
+            out.append({"date": d1, "prev_date": d0, "change": c1 / c0 - 1})
+    return out
+
+
+def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
+                bars: int = 260) -> dict[str, Any]:
     """个股页“行情与当日估值”：最新收盘、涨跌、PE-TTM / PB-MRQ（标主源或换源）、汇率，
     港股另给 EPS 换算成港元后的 PE 和 A/H 溢价（A+H 才有）。"""
     code = sec["code"]
     ccy = price_currency(code)
-    bars = data.bars(code)
+    bars = data.bars(code, bars)
     out: dict[str, Any] = {"code": code, "currency": ccy, "bars": bars, "last": None, "valuation": None,
-                           "fx": None, "hk": None}
+                           "fx": None, "hk": None,
+                           # 不复权日线里的疑似除权日：走势图据此判断评级时的目标价还能不能直接画
+                           "ex_rights": limit_breaks(code, [(b[0], b[4]) for b in bars])}
     qm = data.manifest(QUOTE)
     out["fetched"] = {"version": qm.version if qm else None, "created_at": qm.created_at if qm else None,
                       "failed": (qm.extra.get("failed") or {}).get(code) if qm else None,
@@ -260,3 +312,80 @@ def price_lookup(data: MktData) -> dict[str, dict]:
     return data.latest_closes()
 
 
+
+
+def a_live(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -> dict[str, Any] | None:
+    """A 股估值按最新收盘联动（个股页页头）：wb 的总市值、PB、动态 PE、预测股息率都按行情快照日算，
+    快照可能已经过了一两周。联动的核心是总市值怎么变：
+
+    - 总市值比例 = 价格比例（最新收盘 ÷ 快照日收盘）× 股本比例；PB、动态PE × 总市值比例，预测股息率 ÷ 总市值比例
+      （净资产、利润、分红总额不因送转而变，所以都跟总市值走，而不是跟每股价格走）；
+    - 股本比例用同一来源（东财主源估值）快照日前后和最新一天的 总市值 ÷ 收盘 相除得到，口径一致、送转拆股都能反映；
+    - 取不到这两天的东财估值时假设股本不变；但如果快照日之后有单日跌幅超过涨跌停（不复权日线里只有除权会这样），
+      就不联动、直接用快照值并写明原因——宁可旧一点，也不把 10 转 10 的公司算成市值腰斩、股息率翻倍。
+
+    快照日没有 A 股收盘时用此前最近一天，并写明。只对 wb 个股主表里有的 A 股（含 A+H 公司的港股页，
+    数字仍是 A 股口径）给出；缺行情时返回 None。
+    """
+    a_code = sec.get("a_code") or ("" if (sec.get("code") or "").endswith(".HK") else sec.get("code"))
+    snap = ((fin_meta or {}).get("数据日期") or {}).get("行情快照日")
+    if not a_code or not main or not snap:
+        return None
+    last = data.latest_closes().get(a_code)
+    s_px, s_date = data.close_on(a_code, snap)
+    if not last or not s_px or s_px <= 0 or not last.get("price"):
+        return None
+    px_ratio = last["price"] / s_px
+    notes: list[str] = []
+    if s_date != snap:
+        notes.append(f"快照日 {snap} 没有 A 股收盘，按此前最近的 {s_date} 收盘对齐")
+    base = {"a_code": a_code, "date": last["date"], "close": last["price"], "snap_date": snap, "snap_close": s_px,
+            "snap_close_date": s_date, "price_ratio": px_ratio, "same_day": last["date"] <= snap, "notes": notes}
+
+    share_ratio, share_basis = _share_ratio(data, a_code, s_date, last)
+    breaks = limit_breaks(a_code, data.closes(a_code, s_date)) if not base["same_day"] else []
+    if share_ratio is None and breaks:
+        b = breaks[-1]
+        notes.append(f"{b['date']} 单日跌 {-b['change']:.1%}，超过涨跌停，疑似送转/拆股除权；"
+                     "没有取到前后两天的东财总市值来确认股本变化，总市值、PB、动态PE、预测股息率暂用快照值")
+        return {**base, "ratio": None, "share_ratio": None, "fallback": True, "ex_rights": breaks,
+                "market_cap": main.get("market_cap"), "PB": main.get("PB"), "动态PE": main.get("动态PE"),
+                "预测股息率": main.get("预测股息率"),
+                "process": f"快照日之后疑似除权，未联动：沿用 {snap} 快照值"}
+    sr = 1.0 if share_ratio is None else share_ratio
+    ratio = px_ratio * sr
+    scale = lambda k, inv=False: (None if main.get(k) is None else (main[k] / ratio if inv else main[k] * ratio))
+    if share_ratio is None:
+        how = "假设总股本不变"
+    elif abs(sr - 1) < 0.005:
+        how = f"总股本未变（{share_basis}）"
+    else:
+        how = f"总股本 × {sr:.4f}（{share_basis}）"
+        notes.append(f"快照日以来总股本变化 {sr - 1:+.1%}（送转、拆股或增发），已按股本变化调整，"
+                     "不是单看股价涨跌")
+    return {
+        **base, "ratio": ratio, "share_ratio": share_ratio, "fallback": False, "ex_rights": breaks,
+        "market_cap": scale("market_cap"), "PB": scale("PB"), "动态PE": scale("动态PE"),
+        "预测股息率": scale("预测股息率", inv=True),
+        "process": (f"总市值比例 = {last['date']} 收盘 {last['price']:.2f} ÷ 快照日 {s_date} 收盘 {s_px:.2f}"
+                    f" = {px_ratio:.4f}，{how}，合计 {ratio:.4f}：总市值、PB、动态PE × 比例，预测股息率 ÷ 比例"),
+    }
+
+
+def _share_ratio(data: MktData, a_code: str, s_date: str, last: dict) -> tuple[float | None, str]:
+    """同一来源（东财主源）两天的 总市值 ÷ 收盘 = 总股本，相除得到股本比例。
+    前一条要在快照日当天或之前 10 天内，后一条要和最新收盘同一天；任一条缺就返回 None。"""
+    v0 = data.valuation_on(a_code, s_date)
+    v1 = data.valuation_on(a_code, last["date"])
+    if not v0 or not v1 or v1.get("date") != last["date"] or v0.get("date") == v1.get("date"):
+        return None, ""
+    try:
+        gap = (dt.date.fromisoformat(s_date) - dt.date.fromisoformat(v0["date"])).days
+    except (TypeError, ValueError):
+        return None, ""
+    if gap > 10:
+        return None, ""
+    px0, px1, m0, m1 = v0.get("price"), v1.get("price"), v0.get("mcap"), v1.get("mcap")
+    if not all(isinstance(x, (int, float)) and x > 0 for x in (px0, px1, m0, m1)):
+        return None, ""
+    return (m1 / px1) / (m0 / px0), f"东财总市值 ÷ 收盘：{v0['date']} 与 {v1['date']} 相比"

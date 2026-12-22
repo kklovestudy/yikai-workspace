@@ -6,9 +6,16 @@ import type { RunInfo } from "./types";
 
 export const DOCS_KEY = ["docs"] as const;
 
+export interface DocCompany {
+  code: string;
+  name: string;
+}
+
 export interface DocMeta {
   title: string;
   type: string;
+  /** 关联的全部公司（第一家同时写进 company_code / company_name，兼容旧索引） */
+  companies: DocCompany[];
   company_code: string;
   company_name: string;
   industry: string;
@@ -84,5 +91,14 @@ export function useDocAction() {
     onSettled: (_d, _e, a) => {
       if (a.kind === "patch" || a.kind === "delete") void qc.invalidateQueries({ queryKey: DOCS_KEY });
     },
+  });
+}
+
+export function useDocText(id: string | null) {
+  return useQuery({
+    queryKey: [...DOCS_KEY, "text", id],
+    queryFn: () => api.get<{ text: string }>(`/api/docs/${encodeURIComponent(id!)}/text`),
+    enabled: !!id,
+    retry: false,
   });
 }

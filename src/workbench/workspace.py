@@ -64,6 +64,9 @@ class KbConfig(BaseModel):
     exclude: list[str] = Field(default_factory=list)
     stale_days: int = Field(default=90, ge=1, le=3650)
     pending_levels: list[str] = Field(default_factory=lambda: ["L1"])
+    # 统一投资语言：空间 ≥ buy_min 对应 Buy，< sell_max 对应 Sell（首页偏离提示用）
+    buy_min: float = Field(default=0.15, ge=0, le=5)
+    sell_max: float = Field(default=-0.10, ge=-1, le=0)
 
 
 class MktConfig(BaseModel):

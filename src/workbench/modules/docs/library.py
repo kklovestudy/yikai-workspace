@@ -51,11 +51,24 @@ class DocError(Exception):
     pass
 
 
+class DocCompany(BaseModel):
+    code: str = ""
+    name: str = ""
+
+
+MAX_COMPANIES = 12
+
+
 class DocMeta(BaseModel):
-    """前端补填 / 事后修改的元数据。"""
+    """前端补填 / 事后修改的元数据。
+
+    一篇文档可关联多家公司（PRD 5）：companies 是完整清单；company_code / company_name 保留为第一家，
+    兼容旧索引和只认单个公司的地方。只传旧字段时自动补成 companies。
+    """
 
     title: str = Field(min_length=1, max_length=200)
     type: str
+    companies: list[DocCompany] = Field(default_factory=list)
     company_code: str = ""
     company_name: str = ""
     industry: str = ""
@@ -66,7 +79,21 @@ class DocMeta(BaseModel):
     def _check(self) -> DocMeta:
         if self.type not in DOC_TYPES:
             raise ValueError(f"文档类型必填，可选：{'、'.join(DOC_TYPES)}")
-        if not (self.company_code.strip() or self.company_name.strip() or self.industry.strip()):
+        seen, comps = set(), []
+        for c in self.companies:
+            c = DocCompany(code=c.code.strip().upper(), name=c.name.strip())
+            k = c.code or c.name
+            if k and k not in seen:
+                seen.add(k)
+                comps.append(c)
+        if not comps and (self.company_code.strip() or self.company_name.strip()):
+            comps = [DocCompany(code=self.company_code.strip().upper(), name=self.company_name.strip())]
+        if len(comps) > MAX_COMPANIES:
+            raise ValueError(f"一篇文档最多关联 {MAX_COMPANIES} 家公司")
+        self.companies = comps
+        self.company_code = comps[0].code if comps else ""
+        self.company_name = comps[0].name if comps else ""
+        if not (comps or self.industry.strip()):
             raise ValueError("公司和行业至少填一项")
         if self.date:
             try:
@@ -119,11 +146,13 @@ def _code_in(stem: str, code: str, bare: str) -> bool:
 def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
     """master: 标的主数据记录（code, name, sw_l1, company_id）。返回建议的元数据和识别依据。"""
     stem = nfc(Path(name).stem)
-    out: dict[str, Any] = {"title": stem, "company_code": "", "company_name": "", "industry": "", "type": "",
+    out: dict[str, Any] = {"title": stem, "companies": [], "company_code": "", "company_name": "", "industry": "",
+                           "type": "",
                            "date": guess_date(stem), "basis": []}
     if out["date"]:
         out["basis"].append(f"日期 {out['date']} 取自文件名")
     best = None
+    found: dict[str, tuple[int, dict, str]] = {}
     for r in master or []:
         nm = (r.get("name") or "").replace(" ", "")
         code = r.get("code") or ""
@@ -132,6 +161,10 @@ def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
         hit_name = len(nm) >= 2 and nm in stem.replace(" ", "")
         if hit_code or hit_name:
             score = (2 if hit_code else 0) + len(nm)
+            cid = r.get("company_id") or code
+            prev = found.get(cid)
+            if prev is None or score > prev[0] or (score == prev[0] and not code.endswith(".HK")):
+                found[cid] = (score, r, "代码" if hit_code else "简称")
             # A+H 公司优先 A 股代码
             if best is None or score > best[0] or (score == best[0] and not code.endswith(".HK")):
                 best = (score, r, "代码" if hit_code else "简称")
@@ -139,7 +172,13 @@ def guess(name: str, master: list[dict] | None) -> dict[str, Any]:
         r = best[1]
         out.update(company_code=r.get("code") or "", company_name=(r.get("name") or "").replace(" ", ""),
                    industry=r.get("sw_l1") or "")
-        out["basis"].append(f"公司按{best[2]}识别为 {out['company_name']}（{out['company_code']}）")
+        ranked = sorted(found.values(), key=lambda x: -x[0])[:MAX_COMPANIES]
+        out["companies"] = [{"code": x[1].get("code") or "", "name": (x[1].get("name") or "").replace(" ", "")}
+                            for x in ranked]
+        # 第一家放识别得分最高的那家（和 company_code 一致）
+        out["companies"].sort(key=lambda c: c["code"] != out["company_code"])
+        names = "、".join(f"{c['name']}（{c['code']}）" for c in out["companies"])
+        out["basis"].append(f"公司按{best[2]}识别为 {names}")
     if not out["industry"]:
         ind = next((s for s in SW_L1 if s in stem), "")
         if ind:
@@ -177,8 +216,18 @@ def list_docs(ws: Path) -> list[dict]:
     out = []
     for d in load_index(ws)["docs"]:
         p = ws / d["path"]
-        out.append({**d, "missing": not p.is_file()})
+        out.append({**d, "companies": companies_of(d), "missing": not p.is_file()})
     return out
+
+
+def companies_of(d: dict) -> list[dict]:
+    """旧索引只有 company_code / company_name：补成一家公司的清单。"""
+    comps = d.get("companies")
+    if isinstance(comps, list) and comps:
+        return [{"code": c.get("code") or "", "name": c.get("name") or ""} for c in comps if isinstance(c, dict)]
+    if d.get("company_code") or d.get("company_name"):
+        return [{"code": d.get("company_code") or "", "name": d.get("company_name") or ""}]
+    return []
 
 
 def find(ws: Path, doc_id: str) -> dict:
@@ -375,5 +424,8 @@ def drop_upload(runtime: Path, uid: str) -> None:
 def for_company(docs: list[dict], keys: set[str], names: set[str]) -> list[dict]:
     keys = {k for k in keys if k}
     names = {n for n in names if n}
-    return [d for d in docs if (d.get("company_code") and d["company_code"] in keys)
-            or (not d.get("company_code") and d.get("company_name") in names)]
+
+    def hit(c: dict) -> bool:
+        return bool((c.get("code") and c["code"] in keys) or (not c.get("code") and c.get("name") in names))
+
+    return [d for d in docs if any(hit(c) for c in companies_of(d))]

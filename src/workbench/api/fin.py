@@ -70,10 +70,15 @@ def fin_view(view: str, tasks: TasksDep) -> dict:
 
 @router.get("/stocks/{code}")
 def stock(code: str, tasks: TasksDep) -> dict:
+    from workbench.modules.mkt.views import MktData, a_live
+
+    data = _data(tasks)
     try:
-        return stock_payload(_data(tasks), code)
+        out = stock_payload(data, code)
     except NoData as e:
         raise HTTPException(404, str(e)) from e
+    out["live"] = a_live(MktData(data.store), out["security"], out["main"], data.meta())
+    return out
 
 
 @router.get("/stocks/{code}/valuation")
@@ -129,7 +134,12 @@ def _doc_hits(state, q: str, limit: int = 8) -> list[dict]:
     except DocError:
         return []
     ql = q.lower()
-    keys = ("title", "company_name", "company_code", "industry", "type")
-    hits = [d for d in docs if any(ql in str(d.get(k) or "").lower() for k in keys)]
-    return [{k: d.get(k) for k in ("id", "title", "type", "company_name", "company_code", "industry", "date",
-                                   "missing")} for d in hits[:limit]]
+    keys = ("title", "industry", "type")
+
+    def text(d: dict) -> list[str]:
+        return [str(d.get(k) or "") for k in keys] + [f"{c.get('code', '')} {c.get('name', '')}"
+                                                       for c in d.get("companies") or []]
+
+    hits = [d for d in docs if any(ql in t.lower() for t in text(d))]
+    return [{k: d.get(k) for k in ("id", "title", "type", "company_name", "company_code", "companies", "industry",
+                                   "date", "missing")} for d in hits[:limit]]

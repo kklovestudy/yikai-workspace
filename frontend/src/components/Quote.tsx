@@ -1,6 +1,7 @@
 // 个股页“行情与当日估值”（技术设计 6.5、6.7）：最新收盘与涨跌、近一年收盘走势、PE-TTM / PB-MRQ（主源或换源打标）、
 // 汇率与日期；港股另给 EPS 换算成港元后的 PE 和 A/H 溢价，换算过程原样显示。数字全由后端算好。
-import { useMemo } from "react";
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
 import { usePull, useQuote, type QuotePayload } from "../api/mkt";
 import { useTasks } from "../api/hooks";
@@ -15,13 +16,24 @@ function css(name: string) {
 
 const ccyText = (c: string | null | undefined) => (c === "HKD" ? "港元" : c === "USD" ? "美元" : "元");
 
-export function QuoteCard({ code }: { code: string }) {
-  const q = useQuote(code);
+/** 叠在走势图上的研究锚点：目标价水平线、评级日竖线、边际变化打点（按影响方向着色）。 */
+export interface PriceOverlay {
+  target: { mid: number | null; low: number | null; high: number | null; currency: string; raw: string } | null;
+  rating: string;
+  ratingDate: string;
+  changes: { date: string; direction: string; title: string }[];
+}
+
+export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOverlay }) {
+  const [years, setYears] = useState(1);
+  const q = useQuote(code, years);
   const pull = usePull();
   const tasks = useTasks();
   const running = tasks.data?.runs.some((r) => r.task === "mkt.fetch" && (r.status === "queued" || r.status === "running"));
   const d = q.data;
-  const option = useMemo(() => (d && d.bars.length > 1 ? priceOption(d) : null), [d]);
+  const option = useMemo(() => (d && d.bars.length > 1 ? priceOption(d, overlay) : null), [d, overlay]);
+  const tgtSkip = overlay?.target?.mid != null && d && overlay.target.currency && overlay.target.currency !== d.currency;
+  const exAfter = d && overlay?.target?.mid != null ? exAfterRating(d, overlay) : undefined;
   const pullBtn = (
     <button disabled={running || pull.isPending} onClick={() => pull.mutate(code)} title="只取这一只的日线和当日估值，不改自选池">
       {running ? "取数中…" : "临时拉取"}
@@ -65,10 +77,28 @@ export function QuoteCard({ code }: { code: string }) {
             <div className="kpi"><b>{fmt(v?.pb_mrq, "x")}</b><span>PB-MRQ{v && !v.primary ? "（换源）" : ""}</span></div>
             <div className="kpi"><b>{fmt(v?.mcap, "yi")}</b><span>总市值（亿{ccyText(v?.currency)}）</span></div>
           </div>
-          {option && <Chart option={option} height={180} />}
+          {option && (
+            <>
+              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                <div className="seg">
+                  {[1, 3].map((y) => <button key={y} className={years === y ? "on" : ""} onClick={() => setYears(y)}>近 {y} 年</button>)}
+                </div>
+                {overlay && (
+                  <small className="muted">
+                    {overlay.target?.mid != null && !tgtSkip && !exAfter ? `虚线：目标价 ${overlay.target.raw}` : ""}
+                    {overlay.ratingDate ? ` · 竖线：评级日 ${overlay.ratingDate}` : ""}
+                    {overlay.changes.length ? ` · 圆点：边际变化（蓝正面 / 橙负面）` : ""}
+                    {tgtSkip ? ` · 目标价是 ${overlay.target!.currency}，与本页股价币种不同，不画` : ""}
+                    {!tgtSkip && exAfter ? ` · ${exAfter.date} 单日跌 ${(-exAfter.change * 100).toFixed(0)}%，疑似送转/拆股除权，评级时的目标价 ${overlay.target!.raw} 没有复权，不画` : ""}
+                  </small>
+                )}
+              </div>
+              <Chart option={option} height={overlay ? 240 : 180} />
+            </>
+          )}
           {v?.note && <div className="banner warn"><span>{v.note}</span></div>}
           <small className="muted">
-            日线来源：{last.source}（东方财富 → 腾讯 → 新浪自动换源）；估值 {v ? `${v.date} · ${v.source}` : "暂缺"}，PE、PB 锁定东方财富为主源。
+            日线来源：{last.source}（东方财富 → 腾讯 → 新浪自动换源），不复权：目标价也按不复权价比较，分红除权日会有缺口；估值 {v ? `${v.date} · ${v.source}` : "暂缺"}，PE、PB 锁定东方财富为主源。
             {hkd ? ` 汇率 HKD/CNY ${hkd.rate.toFixed(4)}（${hkd.kind}，${hkd.date}）。` : ""}
             {d.fetched.failed ? ` 最近一次取数失败、显示的是上次数据：${d.fetched.failed}` : ""}
           </small>
@@ -111,13 +141,58 @@ function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
   );
 }
 
-function priceOption(d: QuotePayload) {
+/** 评级日之后（评级日未知时看整段）出现的最后一次疑似除权：目标价是除权前的口径，和之后的不复权股价不可比。 */
+function exAfterRating(d: QuotePayload, ov: PriceOverlay) {
+  const xs = (d.ex_rights ?? []).filter((e) => !ov.ratingDate || e.date > ov.ratingDate);
+  return xs.length ? xs[xs.length - 1] : undefined;
+}
+
+function priceOption(d: QuotePayload, ov?: PriceOverlay) {
   const soft = css("--soft"), line = css("--line");
+  const dates = d.bars.map((b) => b[0]);
+  const closes = d.bars.map((b) => b[4]);
+  const at = (day: string) => dates.find((x) => x >= day);
+  const tgt = ov?.target && ov.target.mid != null && (!ov.target.currency || ov.target.currency === d.currency) && !exAfterRating(d, ov) ? ov.target : null;
+  const marks: any[] = [];
+  for (const e of d.ex_rights ?? []) {
+    marks.push({ xAxis: e.date, lineStyle: { color: css("--amber"), type: "dotted", width: 1 }, label: { formatter: "除权?", color: css("--amber"), position: "end", fontSize: 11 } });
+  }
+  const ys = [...closes];
+  if (tgt) {
+    marks.push({ yAxis: tgt.mid, name: "目标价", lineStyle: { color: css("--blue"), type: "dashed", width: 1.4 }, label: { formatter: `目标价 ${tgt.raw}`, color: css("--blue"), position: "insideEndTop" } });
+    ys.push(tgt.mid!);
+    for (const v of [tgt.low, tgt.high]) {
+      if (v != null && v !== tgt.mid) {
+        marks.push({ yAxis: v, lineStyle: { color: css("--blue"), type: "dotted", width: 1, opacity: 0.6 }, label: { show: false } });
+        ys.push(v);
+      }
+    }
+  }
+  const rd = ov?.ratingDate ? at(ov.ratingDate) : undefined;
+  if (rd) marks.push({ xAxis: rd, lineStyle: { color: soft, type: "solid", width: 1 }, label: { formatter: `评级 ${ov!.rating || ""}`, color: soft, position: "end", fontSize: 11 } });
+  const color = (dir: string) => (dir === "正面" ? css("--blue") : dir === "负面" ? css("--amber") : soft);
+  const pts = (ov?.changes ?? []).flatMap((c) => {
+    const x = at(c.date);
+    if (!x) return [];
+    return [{ value: [x, closes[dates.indexOf(x)]], name: c.title, date: c.date, dir: c.direction, itemStyle: { color: color(c.direction) } }];
+  });
+  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo) * 0.06 || hi * 0.05;
   return {
-    grid: { left: 48, right: 12, top: 10, bottom: 24 },
-    tooltip: { trigger: "axis" },
-    xAxis: { type: "category", data: d.bars.map((b) => b[0]), axisLabel: { color: soft } },
-    yAxis: { type: "value", scale: true, axisLabel: { color: soft }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
-    series: [{ type: "line", name: "收盘", data: d.bars.map((b) => b[4]), showSymbol: false, lineStyle: { color: css("--c1"), width: 1.4 } }],
+    grid: { left: 48, right: 12, top: rd || d.ex_rights?.length ? 26 : 16, bottom: 24 },
+    tooltip: {
+      trigger: "axis",
+      formatter: (ps: any[]) => {
+        const p = ps.find((x) => x.seriesName === "收盘");
+        const e = ps.filter((x) => x.seriesName === "边际变化");
+        return [`${p?.axisValue ?? ""} 收盘 ${p?.data ?? "-"}`, ...e.map((x) => `${x.data.dir || "影响未填"}：${x.data.name || ""}（${x.data.date}）`)].join("<br>");
+      },
+    },
+    xAxis: { type: "category", data: dates, axisLabel: { color: soft } },
+    yAxis: { type: "value", min: +(lo - pad).toFixed(2), max: +(hi + pad).toFixed(2), axisLabel: { color: soft, showMinLabel: false, showMaxLabel: false }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
+    series: [
+      { type: "line", name: "收盘", data: closes, showSymbol: false, lineStyle: { color: css("--c1"), width: 1.4 },
+        markLine: marks.length ? { silent: true, symbol: "none", data: marks } : undefined },
+      ...(pts.length ? [{ type: "scatter", name: "边际变化", data: pts, symbolSize: 9, z: 5 }] : []),
+    ],
   };
 }

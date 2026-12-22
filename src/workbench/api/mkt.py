@@ -63,7 +63,7 @@ def put_settings(body: MktConfig, state: StateDep) -> MktConfig:
 
 
 @router.get("/stocks/{code}/quote")
-def stock_quote_api(code: str, tasks: TasksDep) -> dict:
+def stock_quote_api(code: str, tasks: TasksDep, years: int = 1) -> dict:
     from workbench.modules.fin.views import FinData, NoData, resolve_code, stock_payload
 
     fd = FinData(tasks.store())
@@ -82,7 +82,7 @@ def stock_quote_api(code: str, tasks: TasksDep) -> dict:
         meta = fd.meta()
     except NoData:
         pass
-    return stock_quote(MktData(tasks.store()), sec, main, meta)
+    return stock_quote(MktData(tasks.store()), sec, main, meta, bars=260 * max(1, min(years, 3)))
 
 
 @router.post("/stocks/{code}/pull")

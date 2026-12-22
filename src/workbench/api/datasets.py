@@ -23,6 +23,73 @@ def list_datasets(tasks: TasksDep) -> list[DatasetInfo]:
     return st.list() if st else []
 
 
+@router.get("/groups")
+def list_groups(tasks: TasksDep) -> dict:
+    """数据中心按组展示：每组最近一次运行、组内各表、整组能否回滚；另列工作区里已不再读取的旧行情目录。"""
+    from workbench.datasets import groups as G
+    from workbench.datasets.routed import RoutedStore
+
+    st = tasks.store()
+    if not st:
+        return {"groups": [], "legacy": []}
+    infos = st.list()
+    by: dict[str, dict] = {}
+    for i in infos:
+        g = G.group_of(i.id)
+        e = by.setdefault(g.key, {"key": g.key, "label": g.label, "action": g.action, "where": g.where,
+                                  "datasets": []})
+        e["datasets"].append(i.model_dump())
+    out = []
+    for e in by.values():
+        g = G.group_of(e["datasets"][0]["id"])
+        run_id, ids = G.last_batch(st, g)
+        e["last_run"] = run_id
+        e["last_ids"] = ids
+        e["can_rollback"] = bool(ids) and all(next(d for d in e["datasets"] if d["id"] == x)["can_rollback"]
+                                              for x in ids)
+        out.append(e)
+    order = {g.key: n for n, g in enumerate(G.GROUPS)}
+    out.sort(key=lambda e: order.get(e["key"], 99))
+    legacy = st.legacy_shared() if isinstance(st, RoutedStore) else []
+    return {"groups": out, "legacy": legacy}
+
+
+@router.post("/groups/{key}/rollback")
+def rollback_group(key: str, tasks: TasksDep) -> dict:
+    from workbench.datasets import groups as G
+
+    try:
+        return G.rollback_group(_store(tasks), key)
+    except DatasetError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/{dataset_id}/sample")
+def sample(dataset_id: str, tasks: TasksDep, n: int = 20) -> dict:
+    """数据目录的样例预览：当前版本里的第一个 Parquet 文件（优先 data.parquet）的前 n 行和列清单。"""
+    from workbench.modules.fin.views import frame
+
+    st = _store(tasks)
+    try:
+        p = st.current_path(dataset_id)
+    except DatasetError as e:
+        raise HTTPException(400, str(e)) from e
+    if not p or not p.is_dir():
+        raise HTTPException(404, "这个数据集还没有生效的版本")
+    files = sorted(x.name for x in p.iterdir() if x.is_file() and x.name != "_manifest.json")
+    pq = sorted(p.glob("*.parquet"), key=lambda x: (x.name != "data.parquet", x.name))
+    if not pq:
+        return {"files": files, "file": None, "columns": [], "rows": [], "total": None}
+    import pyarrow.parquet as pqm
+
+    f = pqm.ParquetFile(pq[0])
+    total = f.metadata.num_rows
+    n = max(1, min(n, 200))
+    df = next(f.iter_batches(batch_size=n)).to_pandas() if total else f.schema_arrow.empty_table().to_pandas()
+    return {"files": files, "file": pq[0].name, "total": total, "dtypes": {str(k): str(v) for k, v in
+                                                                        df.dtypes.items()}, **frame(df.head(n))}
+
+
 @router.get("/{dataset_id}", response_model=DatasetInfo)
 def get_dataset(dataset_id: str, tasks: TasksDep) -> DatasetInfo:
     try:

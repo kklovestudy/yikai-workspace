@@ -27,6 +27,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from workbench.datasets import SNAPSHOTS_DIR, DatasetStore, Manifest, StagedVersion
+from workbench.datasets.routed import RoutedStore
 from workbench.events import EventBus
 
 log = logging.getLogger(__name__)
@@ -230,12 +231,13 @@ class TaskManager:
         self._runs: dict[str, _Run] = {}
         self._queues: dict[str, deque[str]] = {}
         self._group_busy: dict[str, str] = {}
-        self._stores: dict[Path, DatasetStore] = {}
+        self._stores: dict[Path, RoutedStore] = {}
         self._recovered: set[str] = set()
         self.draining = False
 
     # ---------------------------------------------------------------- 工作区与数据集
-    def store(self) -> DatasetStore | None:
+    def store(self) -> RoutedStore | None:
+        """工作区 snapshots/ 与本机环境目录 snapshots/（行情 mkt.*）合成一个仓库，见 datasets/routed.py。"""
         ws = self._workspace()
         if not ws:
             return None
@@ -243,7 +245,9 @@ class TaskManager:
         with self._lock:
             st = self._stores.get(root)
             if st is None:
-                st = DatasetStore(root, on_change=self._dataset_changed)
+                local = self._logs_dir(ws[1]).parent / SNAPSHOTS_DIR
+                st = RoutedStore(DatasetStore(root, on_change=self._dataset_changed),
+                                 DatasetStore(local, on_change=self._dataset_changed))
                 self._stores[root] = st
         self._ensure_recovered(ws[1], st)
         return st

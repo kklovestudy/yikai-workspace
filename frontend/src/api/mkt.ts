@@ -57,6 +57,8 @@ export interface QuotePayload {
   valuation: QuoteValuation | null;
   fx: Record<string, FxInfo> | null;
   hk: HkBlock | null;
+  /** 不复权日线里单日跌幅超过涨跌停的日子（疑似送转、拆股除权） */
+  ex_rights?: { date: string; prev_date: string; change: number }[];
   fetched: { version: string | null; created_at: string | null; failed: string | null; in_universe: boolean };
 }
 
@@ -97,10 +99,10 @@ export interface MktStatus {
   settings: MktSettings;
 }
 
-export function useQuote(code: string) {
+export function useQuote(code: string, years = 1) {
   return useQuery({
-    queryKey: [...STOCK_KEY, code, "quote"],
-    queryFn: () => api.get<QuotePayload>(`/api/stocks/${encodeURIComponent(code)}/quote`),
+    queryKey: [...STOCK_KEY, code, "quote", years],
+    queryFn: () => api.get<QuotePayload>(`/api/stocks/${encodeURIComponent(code)}/quote${years > 1 ? `?years=${years}` : ""}`),
     enabled: !!code,
     retry: false,
     staleTime: 60_000,

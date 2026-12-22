@@ -57,7 +57,63 @@ def kb_meta(tasks: TasksDep) -> dict:
 
 @router.get("/ratings")
 def kb_ratings(tasks: TasksDep, state: StateDep) -> dict:
-    return _run(views.ratings, _data(tasks), _db(state))
+    """评级表，每行另带财务筛选的交叉信息 fin（筛选命中、最新季报判断、PB-ROE 当期 PB 分位）。"""
+    from workbench.modules.fin.views import FinData, cross_signals
+
+    out = _run(views.ratings, _data(tasks), _db(state))
+    sig = cross_signals(FinData(tasks.store()), [views.a_code_of(r) for r in out["rows"]])
+    for r in out["rows"]:
+        r["a_code"] = views.a_code_of(r)
+        r["fin"] = sig.get(r["a_code"])
+    out["fin_ready"] = bool(sig)
+    return out
+
+
+@router.get("/ratings/pb")
+def kb_ratings_pb(tasks: TasksDep, state: StateDep) -> dict:
+    """评级表的 PB 历史分位（近 5 年）：逐只读财务数据库，较慢，所以和评级表分开取、按天缓存。"""
+    import datetime as dt
+    import math
+
+    from workbench.modules.fin import valuation
+    from workbench.modules.fin.views import FinData, NoData
+
+    db = _db(state)
+    if not db:
+        return {"ok": False, "reason": "此电脑没有登记财务数据库，不显示 PB 分位", "rows": {}}
+    data = _data(tasks)
+    fd = FinData(tasks.store())
+    try:
+        main = fd.table("个股主表")
+        snap = ((fd.meta().get("数据日期") or {}).get("行情快照日"))
+    except NoData:
+        main, snap = None, None
+    cur = dict(zip(main["code"], main["PB"], strict=False)) if main is not None and "PB" in main else {}
+    cd = dt.date.fromisoformat(snap) if snap else None
+    comp = _run(lambda d: d.table("kb.company_profile"), data)
+    codes = sorted({c for c in (views.a_code_of(r) for r in views.records(comp, ["code", "secondary_code"])) if c})
+    rows, reason = {}, None
+    for c in codes:
+        pb = cur.get(c)
+        pb = None if pb is None or math.isnan(pb) else float(pb)
+        res = valuation.pb_history(db, c, pb, cd if pb is not None else None)
+        if not res.get("ok"):
+            reason = reason or res.get("reason")
+            if "财务数据库" in (res.get("reason") or "") and "没有该标的" not in (res.get("reason") or ""):
+                break
+            continue
+        w = res["windows"]["5y"]
+        rows[c] = {"pct": w.get("percentile"), "current": w.get("current"), "freq": res["freq"]}
+    return {"ok": bool(rows), "reason": None if rows else reason, "rows": rows, "current_date": snap}
+
+
+@router.get("/coverage")
+def kb_coverage(tasks: TasksDep) -> dict:
+    """财务筛选的“覆盖/评级”列：没扫描知识库时返回空表，不报错。"""
+    try:
+        return {"ok": True, "rows": views.coverage_map(_data(tasks))}
+    except NoKb as e:
+        return {"ok": False, "reason": str(e), "rows": {}}
 
 
 @router.get("/catalysts")
