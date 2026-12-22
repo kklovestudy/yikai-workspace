@@ -30,8 +30,8 @@
 
 ```bash
 uv sync
-uv run ruff check . && uv run pytest -q            # 后端，全量约半分钟
-cd frontend && npm ci && npm test && npm run build # 前端，build 含类型检查
+uv run ruff check . && uv run mypy && uv run pytest -q            # 后端，全量约半分钟
+cd frontend && npm ci && npm run lint && npm test && npm run build # 前端，build 含类型检查
 npm run e2e                                        # 先 build；用合成样本打开每个页面（第一次要 npx playwright install chromium）
 ```
 

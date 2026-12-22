@@ -29,6 +29,9 @@ dev = [
     "ruff>=0.5",
     "httpx2",
     "python-calamine>=0.11.0",
+    "mypy>=2.5.0",
+    "types-requests>=2.33.0.20261030",
+    "types-pyyaml>=6.0.12.20261220",
 ]
 # 只在写研究脚本、跑 Notebook 时需要：uv sync --group research
 research = [
@@ -54,3 +57,19 @@ target-version = "py312"
 [tool.ruff.lint.per-file-ignores]
 # 原样搬来的 engine.py：计算代码逐字保留以便和原文件 diff，不按本仓库风格改
 "src/workbench/modules/board/engine.py" = ["B023", "BLE001", "F841", "RUF013", "RUF046", "S112"]
+
+[tool.mypy]
+# 先只管行情和财务两个模块（算错数影响最大），其余模块按需逐个加进来
+files = ["src/workbench/modules/mkt", "src/workbench/modules/fin"]
+follow_imports = "silent"
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# 没有类型信息的库按 Any 处理；pandas-stubs 对按行取值的误报太多，不用
+module = ["pandas.*", "duckdb.*", "pypinyin.*", "pyarrow.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# PR 22 正在改这个文件，合并后补上类型并删掉这一段
+module = "workbench.modules.mkt.views"
+ignore_errors = true

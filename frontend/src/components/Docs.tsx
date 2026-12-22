@@ -348,7 +348,7 @@ export function DocLibrary({ initialQ = "" }: { initialQ?: string }) {
   const [ind, setInd] = useState("");
   const [from, setFrom] = useState("");
   const [open, setOpen] = useState(false);
-  const docs = data?.docs ?? [];
+  const docs = useMemo(() => data?.docs ?? [], [data]);
   const inds = useMemo(() => [...new Set(docs.map((d) => d.industry).filter(Boolean))].sort(), [docs]);
   const shown = useMemo(() => {
     const ql = q.trim().toLowerCase();
