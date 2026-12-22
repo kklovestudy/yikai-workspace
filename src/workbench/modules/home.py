@@ -104,7 +104,7 @@ def _coverage(store, db_path: Path | None, kb_settings) -> dict[str, Any]:
         rows.append({k: x.get(k) for k in (
             "company", "code", "vault", "industry", "rating", "rating_raw", "target_raw", "target_adj", "target_factor", "currency", "price",
             "price_currency", "price_date", "upside", "upside_note", "rating_date", "latest_change_date",
-            "latest_change_direction", "n_overdue")} | sig)
+            "latest_change_direction", "price_source", "n_overdue")} | sig)
     return {"rows": rows, "price_date": r["price_date"], "levels": sorted(levels),
             "buy_min": kb_settings.buy_min, "sell_max": kb_settings.sell_max}
 
