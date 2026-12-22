@@ -141,6 +141,8 @@ ITEMS = [
     Item("equity_parent", "归母所有者权益", "亿元", "stock", "ths_total_equity_atoopc_stock", wind="eqy_belongto_parcomsh"),
     Item("dps_pretax", "每股股利(税前)", "元", "ratio", "ths_dividend_ps_stock", "period1", 1.0, wind="div_cashbeforetax"),
     Item("payout_ratio", "现金分红比例", "%", "ratio", "ths_dividend_ratio_stock", "period1", 1.0),
+    # Wind 代码待用户在函数向导里确认：先留空，取数表不生成这一列；在《指标字典》E 列填上后自动加列
+    Item("operating_profit", "营业利润", "亿元", "flow", ""),
     # 以下只来自旧库（无 iFinD 代码）
     Item("net_working_capital", "净营运资本(旧库口径)", "亿元", "stock", ""),
     Item("roe_deducted", "ROE(扣非/加权)", "%", "ratio", ""),
@@ -155,7 +157,12 @@ MKT_ITEMS = [
     ("dy_ttm", "股息率TTM", "%", "ths_dy_ttm_stock", lambda d: [d, "100"], 1.0, "dividendyield2", False),
     ("total_shares", "总股本", "亿股", "ths_total_shares_stock", lambda d: [d], 1e8, "total_shares", True),
     ("close", "收盘价(不复权)", "元", "ths_close_price_stock", lambda d: [d, "0", d], 1.0, "close", False),
+    ("amount_6m", "近半年日均成交额", "亿元", "", None, 1.0, "", False),   # Wind 代码待确认，同上
 ]
+
+# 后加的、Wind 代码还没核实的指标
+PENDING_WIND = ("operating_profit", "amount_6m")
+PENDING_NOTE = "Wind 代码待确认：用 Wind 函数向导查到后填进 E 列，下次更新时取数表会自动加上这一列"
 
 # ---------------------------------------------------------------- 读写参数文件
 HEAD_FILL = PatternFill("solid", fgColor="1F3864")
@@ -185,11 +192,13 @@ def _write_default_param_file():
     ws3.append(["指标键(勿改)", "中文名", "单位", "类型", "Wind字段代码（日常更新）", "iFinD代码（仅首次建库）", "说明"])
     for it in ITEMS:
         note = "" if it.wind else "Wind 取数表不含此项"
+        if it.key in PENDING_WIND:
+            note = PENDING_NOTE
         if it.key in ("net_working_capital", "roe_deducted"):
             note = "仅旧库历史数据"
         ws3.append([it.key, it.cn, it.unit, it.kind, it.wind, it.ifind, note])
     for key, cn, unit, _, _, _, wcode, _ in MKT_ITEMS:
-        ws3.append([key, cn, unit, "行情", wcode, "", "行情快照"])
+        ws3.append([key, cn, unit, "行情", wcode, "", PENDING_NOTE if key in PENDING_WIND else "行情快照"])
     _style_sheet(ws3, [22, 26, 8, 8, 30, 36, 40], edit_col=5)
     paths.CONFIG.mkdir(parents=True, exist_ok=True)
     wb.save(paths.PARAM_FILE)
@@ -234,6 +243,22 @@ class Params(dict):
         return str(self.get("exclude_st", "是")).strip() in ("是", "Y", "y", "1", "True", "true")
 
 
+def _append_pending_items(wb) -> bool:
+    """旧参数表的《指标字典》没有后加的指标，补在末尾，好让用户填 Wind 代码。"""
+    if "指标字典" not in wb.sheetnames:
+        return False
+    ws = wb["指标字典"]
+    have = {row[0] for row in ws.iter_rows(min_row=2, values_only=True) if row}
+    rows = [(it.key, it.cn, it.unit, it.kind) for it in ITEMS] + [(m[0], m[1], m[2], "行情") for m in MKT_ITEMS]
+    miss = [r for r in rows if r[0] in PENDING_WIND and r[0] not in have]
+    for r in miss:
+        ws.append([*r, "", "", PENDING_NOTE])
+        c = ws.cell(ws.max_row, 5)
+        c.fill = EDIT_FILL
+        c.font = EDIT_FONT
+    return bool(miss)
+
+
 def _append_missing_params():
     """新版本增加的参数：追加到已有《参数设置.xlsx》末尾（不改动已有行）。文件被 Excel 占用时跳过。"""
     try:
@@ -245,7 +270,8 @@ def _append_missing_params():
         ws = wb["参数"]
         have = {row[1] for row in ws.iter_rows(min_row=2, values_only=True) if row}
         miss = [r for r in PARAM_DEFAULTS if r[1] not in have]
-        if not miss:
+        dic = _append_pending_items(wb)
+        if not miss and not dic:
             return
         for g, k, v, cn, note in miss:
             ws.append([g, k, v, cn, note])

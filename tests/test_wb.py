@@ -118,6 +118,44 @@ def test_build_from_database_only(client, root, tmp_path):
     assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
 
 
+def test_new_columns_wait_for_wind_code(client, root):
+    """旧取数表没有新列照常导入；用户在参数表填上代码后，取数表自动加列，刷新后能入库。"""
+    import duckdb
+    import openpyxl
+
+    def keys():
+        wb = openpyxl.load_workbook(root / pipeline.WIND)
+        return [c.value for t in ("行情", "财务") if t in wb.sheetnames for c in wb[t][5]]
+
+    params = root / pipeline.PARAMS
+    wb = openpyxl.load_workbook(params)  # 旧参数表没有这两行
+    ws = wb["指标字典"]
+    for r in range(ws.max_row, 1, -1):
+        if ws.cell(r, 1).value in ("operating_profit", "amount_6m"):
+            ws.delete_rows(r)
+    wb.save(params)
+    _sources(client, finance_db=root / pipeline.DB)
+    assert _run(client, "fin.update")["status"] == "succeeded"
+    assert "mkt:amount_6m" not in keys()
+
+    wb = openpyxl.load_workbook(params)
+    ws = wb["指标字典"]
+    rows = {ws.cell(r, 1).value: r for r in range(2, ws.max_row + 1)}
+    ws.cell(rows["operating_profit"], 5).value = "code_a"
+    ws.cell(rows["amount_6m"], 5).value = "code_b"
+    wb.save(params)
+    assert _run(client, "fin.update")["status"] == "succeeded"
+    assert {"mkt:amount_6m", "fin:operating_profit"} <= set(keys())
+
+    refresh(root / pipeline.WIND, dt.date(2026, 12, 22), 1.1)
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    con = duckdb.connect(str(root / pipeline.DB), read_only=True)
+    got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m'").fetchone()
+    con.close()
+    assert got == (3, 6.0)
+
+
 # ---------------------------------------------------------------- 失败时原文件不动
 def _fake(monkeypatch, code):
     monkeypatch.setattr(pipeline, "_command", lambda root, mode: [sys.executable, "-c", code, str(root), mode])

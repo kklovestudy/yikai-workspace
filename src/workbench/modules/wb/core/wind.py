@@ -23,7 +23,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import db, paths
-from .config import ITEMS, MKT_ITEMS
+from .config import ITEMS, MKT_ITEMS, PENDING_WIND
 
 TEMPLATE_FILE = paths.TEMPLATE_FILE
 FIRST_ROW = 6
@@ -56,10 +56,15 @@ def _mkt_cols(wind_override):
             ("info:sw_l1", "申万一级行业", wind_override.get("sw_l1", "industry_sw_2021"), [td, '"industryType=1"'])]
     for key, cn, unit, _, _, _, wcode, money in MKT_ITEMS:
         wcode = wind_override.get(key, wcode)
+        if not wcode:                    # 代码还没确认的指标不生成列
+            continue
         if key == "market_cap":
             opts = ['"unit=100000000"', td, '"currencyType=Cur=CNY"', '"UnitMask=1"']
         elif money:                      # 总股本：单位 亿股
             opts = ['"unit=100000000"', td, '"UnitMask=1"']
+        elif key == "amount_6m":         # 交易日往前 6 个月到交易日的日均值
+            opts = ['"unit=100000000"', '"startDate="&TEXT(EDATE($C$2,-6),"yyyymmdd")',
+                    '"endDate="&TEXT($C$2,"yyyymmdd")', '"currencyType=Cur=CNY"', '"UnitMask=1"']
         elif key == "close":
             opts = [td, '"priceAdj=U"', '"currencyType=Cur=CNY"']
         else:
@@ -81,6 +86,19 @@ def _fin_cols():
             opts = [rd, '"rptType=1"', '"currencyType=Cur=CNY"']
         cols.append((f"fin:{it.key}", f"{it.cn}（{it.unit}）", it.wind, opts))
     return cols
+
+
+def missing_columns(path: Path, params) -> list[str]:
+    """参数表里已经填了 Wind 代码、但手上的取数表还没有的列（填好代码后靠它触发重建）。"""
+    wb = openpyxl.load_workbook(path, read_only=True)
+    want = {"行情": _mkt_cols(getattr(params, "wind_override", {})), "财务": _fin_cols()}
+    out = []
+    for title, cols in want.items():
+        if title in wb.sheetnames:
+            row = next(wb[title].iter_rows(min_row=5, max_row=5, values_only=True), ())
+            out += [cn for key, cn, _, _ in cols if key.split(":")[1] in PENDING_WIND and key not in row]
+    wb.close()
+    return out
 
 
 SHEETS = [
@@ -295,7 +313,7 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                                           "imported_at": now}))
             elif kind == "mkt":
                 item = rest[0]
-                if item in ("market_cap",):
+                if item in ("market_cap", "amount_6m"):
                     v = _auto_scale_money(v)
                 if item == "total_shares":
                     med = v.abs().median()
