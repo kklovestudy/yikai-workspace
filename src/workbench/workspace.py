@@ -70,9 +70,9 @@ class KbConfig(BaseModel):
 
 
 class MktConfig(BaseModel):
-    """行情取数设置（技术设计 6.5）：watchlist 是唯一可编辑的自选清单；覆盖池（研究知识库 L1）自动并入。"""
+    """行情取数设置（技术设计 6.5）：自选池在这里维护；覆盖池（研究知识库 L1）自动并入。"""
 
-    watchlist: list[str] = Field(default_factory=list)
+    watchlist: list[str] = Field(default_factory=list)  # 唯一可编辑的自选清单
     auto: bool = True  # 交易日收盘后自动取数、启动时补跑
     include_kb: bool = True  # 并入研究知识库里 kb.pending_levels 档位的覆盖公司
     backfill_years: int = Field(default=3, ge=1, le=10)
