@@ -196,23 +196,23 @@ def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | No
     港股另给 EPS 换算成港元后的 PE 和 A/H 溢价（A+H 才有）。"""
     code = sec["code"]
     ccy = price_currency(code)
-    bars = data.bars(code, bars)
-    out: dict[str, Any] = {"code": code, "currency": ccy, "bars": bars, "last": None, "valuation": None,
+    ks = data.bars(code, bars)
+    out: dict[str, Any] = {"code": code, "currency": ccy, "bars": ks, "last": None, "valuation": None,
                            "fx": None, "hk": None, "corp_actions": [],
                            # 不复权日线里的疑似除权日：走势图据此判断评级时的目标价还能不能直接画
-                           "ex_rights": limit_breaks(code, [(b[0], b[4]) for b in bars])}
-    if bars:  # 除权表能解释的不算“疑似”，另列在 corp_actions
+                           "ex_rights": limit_breaks(code, [(b[0], b[4]) for b in ks])}
+    if ks:  # 除权表能解释的不算“疑似”，另列在 corp_actions
         out["ex_rights"] = [b for b in out["ex_rights"] if data.adjust(code, b["prev_date"], b["date"]).blocked]
-        out["corp_actions"] = data.adjust(code, bars[0][0], bars[-1][0]).events
+        out["corp_actions"] = data.adjust(code, ks[0][0], ks[-1][0]).events
     qm = data.manifest(QUOTE)
     out["fetched"] = {"version": qm.version if qm else None, "created_at": qm.created_at if qm else None,
                       "failed": (qm.extra.get("failed") or {}).get(code) if qm else None,
                       "in_universe": bool(qm and code in (qm.extra.get("universe") or {}))}
-    if bars:
-        d, *_rest = bars[-1]
-        prev = bars[-2][4] if len(bars) > 1 else None
-        close = bars[-1][4]
-        out["last"] = {"date": d, "close": close, "prev_close": prev, "source": bars[-1][6],
+    if ks:
+        d, *_rest = ks[-1]
+        prev = ks[-2][4] if len(ks) > 1 else None
+        close = ks[-1][4]
+        out["last"] = {"date": d, "close": close, "prev_close": prev, "source": ks[-1][6],
                        "change": (close / prev - 1) if prev else None}
     val = data.valuation(code)
     if val:
@@ -337,7 +337,7 @@ def last_check(data: MktData) -> dict | None:
     if x is None or x.empty:
         return None
     d = x["date"].max()
-    return {"date": d, **xcheck.verdict([_rec(r) for r in x[x["date"] == d].to_dict("records")])}
+    return {"date": d, **xcheck.verdict([rec for r in x[x["date"] == d].to_dict("records") if (rec := _rec(r))])}
 
 
 def price_lookup(data: MktData) -> dict[str, dict]:
@@ -365,7 +365,7 @@ def a_live(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -
         return None
     last = data.latest_closes().get(a_code)
     s_px, s_date = data.close_on(a_code, snap)
-    if not last or not s_px or s_px <= 0 or not last.get("price"):
+    if not last or not s_px or not s_date or s_px <= 0 or not last.get("price"):
         return None
     px_ratio = last["price"] / s_px
     notes: list[str] = []
@@ -420,7 +420,9 @@ def _share_ratio(data: MktData, a_code: str, s_date: str, last: dict) -> tuple[f
         return None, ""
     if gap > 10:
         return None, ""
-    px0, px1, m0, m1 = v0.get("price"), v1.get("price"), v0.get("mcap"), v1.get("mcap")
-    if not all(isinstance(x, (int, float)) and x > 0 for x in (px0, px1, m0, m1)):
+    nums = [x for x in (v0.get("price"), v1.get("price"), v0.get("mcap"), v1.get("mcap"))
+            if isinstance(x, (int, float)) and x > 0]
+    if len(nums) < 4:
         return None, ""
+    px0, px1, m0, m1 = nums
     return (m1 / px1) / (m0 / px0), f"东财总市值 ÷ 收盘：{v0['date']} 与 {v1['date']} 相比"
