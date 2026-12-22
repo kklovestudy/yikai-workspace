@@ -8,6 +8,7 @@ import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
 import { Chart, type ChartHandle } from "../board/Chart";
 import { buildOption, esc, f2, f2s, hogLead, lastNotNull, setSkin, type PanelState } from "../board/charts";
 import { toLegacy, type Legacy } from "../board/legacy";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
 import { resolveTheme, useUi } from "../store/ui";
 
@@ -387,7 +388,11 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
       <section className="bpanel" id={p.id} key={p.id}><h2>{p.title}</h2>{p.desc && <div className="desc">{p.desc}</div>}
         {p.id === "m5" ? <LogbiasTable d={d} /> : <ForecastTable d={d} />}</section>
     );
-    else node = <ChartPanel key={`${p.id}-${page.version}`} p={p} d={d} sig={sig} asof={asof} themeKey={themeKey} />;
+    else node = (
+      <ErrorBoundary key={`${p.id}-${page.version}`} label={`“${p.title}”`} resetKey={d}>
+        <ChartPanel p={p} d={d} sig={sig} asof={asof} themeKey={themeKey} />
+      </ErrorBoundary>
+    );
     if (p.half) halves.push(node);
     else {
       flush();

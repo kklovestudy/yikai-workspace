@@ -1,0 +1,69 @@
+// 打开每个主要页面，确认渲染出了内容、没有脚本报错、没有掉进错误兜底。
+import { expect, test, type Page } from "@playwright/test";
+import { EMPTY, FULL } from "../playwright.config";
+
+/** [路由, 有数据时页面上必须出现的文字] */
+const PAGES: [string, string | RegExp][] = [
+  ["/", "今天要看什么"],
+  ["/board/overview", /数据截至/],
+  ["/board/rotation", /数据截至/],
+  ["/board/style", /数据截至/],
+  ["/board/topic", /数据截至/],
+  ["/screen?tab=low", /结果表生成/],
+  ["/screen?tab=real", /结果表生成/],
+  ["/screen?tab=narrative", /结果表生成/],
+  ["/screen?tab=quarterly", /结果表生成/],
+  ["/screen?tab=pbroe", /结果表生成/],
+  ["/screen?tab=chip", /结果表生成/],
+  ["/kb?tab=ratings", "甲公司"],
+  ["/kb?tab=catalysts", /扫描于/],
+  ["/kb?tab=followups", /扫描于/],
+  ["/kb?tab=pending", /扫描于/],
+  ["/kb?tab=docs", "文档库"],
+  ["/data", "数据中心"],
+  ["/tasks", "任务中心"],
+  ["/stock/600519.SH", "行情与当日估值"],
+  ["/stock/600519.SH?tab=fin", "600519.SH"],
+  ["/stock/600519.SH?tab=chip", "600519.SH"],
+  ["/stock/600519.SH?tab=res", "600519.SH"],
+  ["/stock/0700.HK", "0700.HK"],
+];
+
+function collectErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  return errors;
+}
+
+async function settle(page: Page) {
+  // SSE 长连接一直开着，不能等 networkidle；等“读取中 / 加载中”消失
+  await expect(page.locator("main.page").getByText(/^(读取中|加载中)…$/)).toHaveCount(0);
+}
+
+for (const [path, text] of PAGES) {
+  test(`有数据：${path}`, async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto(`${FULL}/#${path}`);
+    await expect(page.locator("main.page").getByText(text).first()).toBeVisible();
+    await settle(page);
+    await expect(page.locator(".crash")).toHaveCount(0);
+    await expect(page.locator("main.page .banner.err")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const path of ["/", "/board/overview", "/screen", "/kb", "/kb?tab=docs", "/data", "/tasks", "/stock/600519.SH"]) {
+  test(`空工作区：${path}`, async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto(`${EMPTY}/#${path}`);
+    await expect(page.locator("main.page")).not.toBeEmpty();
+    await settle(page);
+    await expect(page.locator(".crash")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("看板图表画出来了", async ({ page }) => {
+  await page.goto(`${FULL}/#/board/overview`);
+  await expect(page.locator(".bchart canvas").first()).toBeVisible();
+});

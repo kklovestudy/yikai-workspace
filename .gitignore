@@ -50,3 +50,5 @@ desktop.ini
 # ===== 前端 =====
 node_modules/
 *.tsbuildinfo
+test-results/
+playwright-report/
