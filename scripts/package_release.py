@@ -7,17 +7,21 @@
 
 合并到 main 后，.github/workflows/release.yml 也用它自动打标签、出包（--next-tag 算标签，--version 指定版本）。
 
-产物：output/invest-workbench-<版本>.zip，解压后双击 start.bat 即可。
-使用机不需要 Node.js、Git 或 gh；只需要 uv.exe（可放在 start.bat 旁边）。
+产物：output/invest-workbench-<版本>.zip，解压后双击 start.bat 即可，全程不联网：
+uv.exe、Python 和 Windows 版依赖（wheels/）都在包里。使用机不需要 Node.js、Git 或 gh。
+打包这一步要联网，在 Windows 和 Linux 上都能跑，需要 uv。
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import shutil
 import subprocess
 import sys
+import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -28,6 +32,16 @@ FRONTEND = ROOT / "frontend"
 TOP_FILES = ["pyproject.toml", "uv.lock", ".python-version", "start.bat", "start.sh", "README.md"]
 TREES = ["src/workbench", "frontend/dist"]
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
+
+# 随包带的 uv 和 Python：升级时改网址，同时换成发布页上的 SHA-256
+GH = "https://github.com/astral-sh"
+UV_URL = f"{GH}/uv/releases/download/0.11.32/uv-x86_64-pc-windows-msvc.zip"
+UV_SHA256 = "acfde570451cfdb8689fa159a138ee805ba4e241c466432750302c86254b0984"
+PYTHON_URL = (
+    f"{GH}/python-build-standalone/releases/download/20260718/"
+    "cpython-3.12.13%2B20260718-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+)
+PYTHON_SHA256 = "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c"
 
 
 def run(cmd: list[str], cwd: Path) -> str:
@@ -67,6 +81,61 @@ def build_frontend() -> None:
     run(["npm", "run", "build"], FRONTEND)
 
 
+def download(url: str, sha256: str, target: Path) -> Path:
+    """下载并核对 SHA-256；已下载过且一致就直接用。"""
+    def digest() -> str:
+        return hashlib.sha256(target.read_bytes()).hexdigest()
+
+    if target.is_file() and digest() == sha256:
+        return target
+    print("下载", url)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(url, timeout=120) as r, target.open("wb") as f:
+        shutil.copyfileobj(r, f)
+    if digest() != sha256:
+        target.unlink()
+        sys.exit(f"下载的文件校验不一致，已删除：{url}")
+    return target
+
+
+def pinned_names(requirements: str) -> list[str]:
+    return [ln.split("==")[0] for ln in requirements.splitlines() if "==" in ln[:80] and ln[0].isalnum()]
+
+
+def build_bundle(cache: Path) -> Path:
+    """准备离线安装要用的 uv.exe、python/、wheels/，返回所在目录（每次重建，避免混进旧依赖）。"""
+    uv_zip = download(UV_URL, UV_SHA256, cache / "uv.zip")
+    py_tgz = download(PYTHON_URL, PYTHON_SHA256, cache / "python.tar.gz")
+    bundle = cache / "bundle"
+    if bundle.exists():
+        shutil.rmtree(bundle)
+    wheels = bundle / "wheels"
+    wheels.mkdir(parents=True)
+    with zipfile.ZipFile(uv_zip) as z:
+        z.extract("uv.exe", bundle)
+    with tarfile.open(py_tgz) as t:
+        t.extractall(bundle, filter="data")  # 压缩包里顶层就是 python/
+
+    # 版本以 uv.lock 为准，再按 Windows 过滤平台条件（pip 只会按当前系统判断，不能直接用）
+    locked, req = cache / "locked.txt", wheels / "requirements.txt"
+    run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--no-header",
+         "-o", str(locked)], ROOT)
+    run(["uv", "pip", "compile", str(locked), "--no-deps", "--generate-hashes", "--no-header",
+         "--no-annotate", "--python-platform", "x86_64-pc-windows-msvc",
+         "--python-version", "3.12", "-o", str(req)], ROOT)
+    run(["uvx", "pip", "download", "--no-deps", "--require-hashes", "--only-binary", ":all:",
+         "--platform", "win_amd64", "--python-version", "3.12", "--implementation", "cp",
+         "--abi", "cp312", "--abi", "abi3", "--abi", "none",
+         "-d", str(wheels), "-r", str(req)], ROOT)
+    text = req.read_text(encoding="utf-8")
+    want, got = len(pinned_names(text)), len(list(wheels.glob("*.whl")))
+    if not want or want != got:
+        sys.exit(f"依赖没有下载齐：锁定 {want} 个，实际 {got} 个")
+    # start.bat 靠比较这个文件判断要不要重装，所以把 Python 版本也写进去
+    req.write_text(f"# {PYTHON_URL.rsplit('/', 1)[1]}\n{text}", encoding="utf-8", newline="\n")
+    return bundle
+
+
 def iter_files(root: Path = ROOT):
     for name in TOP_FILES:
         p = root / name
@@ -82,7 +151,7 @@ def iter_files(root: Path = ROOT):
                 yield p
 
 
-def build_zip(root: Path, out: Path, ver: str) -> tuple[Path, int]:
+def build_zip(root: Path, out: Path, ver: str, bundle: Path | None = None) -> tuple[Path, int]:
     name = f"invest-workbench-{ver}"
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"{name}.zip"
@@ -91,6 +160,10 @@ def build_zip(root: Path, out: Path, ver: str) -> tuple[Path, int]:
         for p in iter_files(root):
             z.write(p, f"{name}/{p.relative_to(root).as_posix()}")
             count += 1
+        for p in sorted(bundle.rglob("*")) if bundle else []:
+            if p.is_file():
+                z.write(p, f"{name}/{p.relative_to(bundle).as_posix()}")
+                count += 1
         z.writestr(f"{name}/VERSION", ver + "\n")
     return target, count
 
@@ -110,7 +183,9 @@ def main() -> int:
         return 0
     if not args.skip_build:
         build_frontend()
-    target, count = build_zip(ROOT, args.out, args.version or version())
+    target, count = build_zip(
+        ROOT, args.out, args.version or version(), build_bundle(ROOT / "output" / ".cache")
+    )
     size = target.stat().st_size / 1024 / 1024
     print(f"已生成 {target}（{count} 个文件，{size:.1f} MB）")
     return 0
