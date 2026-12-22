@@ -2,7 +2,7 @@
 
 - start（默认，start.bat / start.sh 调用）：单实例检测 → 选端口 → 在后台拉起 serve
   （Windows 用 pythonw，不留黑框）→ 轮询 /api/health → 打开 Edge 应用窗口。
-  15 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
+  进程退出或 60 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
 - serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
 - stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
 - mcp：投研助手的只读查询服务，由 Claude 客户端拉起，不用手动运行；
@@ -30,6 +30,7 @@ from workbench import PROGRAM_DIR, app_version
 from workbench.env import EnvError, env_dir, load_env, logs_dir
 from workbench.runtime import (
     clear_lock,
+    local_opener,
     pick_port,
     probe_health,
     read_lock,
@@ -37,7 +38,8 @@ from workbench.runtime import (
     write_lock,
 )
 
-STARTUP_TIMEOUT = 15.0
+# 进程中途退出会立刻报错，所以这里可以放宽：第一次启动时杀毒软件扫描依赖可能要几十秒
+STARTUP_TIMEOUT = 60.0
 WINDOW_SIZE = "1440,900"
 
 
@@ -255,6 +257,7 @@ def start(no_browser: bool = False) -> int:
     while time.monotonic() < deadline:
         if probe_health(port):
             print(f"已启动：http://127.0.0.1:{port}/")
+            print("如果没有弹出窗口，把上面的地址复制到浏览器打开。")
             open_window(port)
             return 0
         if proc.poll() is not None:
@@ -263,7 +266,9 @@ def start(no_browser: bool = False) -> int:
 
     print()
     print("=" * 60)
-    print(f"工作台没能启动（端口 {port}）。启动日志最后 20 行：")
+    code = proc.poll()
+    why = f"后台进程已退出，代码 {code}" if code is not None else f"等了 {STARTUP_TIMEOUT:.0f} 秒没有响应"
+    print(f"工作台没能启动（端口 {port}，{why}）。启动日志最后 20 行：")
     print("-" * 60)
     print(_tail(startup_log))
     print("-" * 60)
@@ -284,7 +289,7 @@ def _request_shutdown(port: int, token: str) -> bool:
         headers={"Content-Type": "application/json", "X-Workbench-Token": token},
     )
     try:
-        with urllib.request.urlopen(req, timeout=2) as r:
+        with local_opener.open(req, timeout=2) as r:
             return r.status == 200
     except Exception:  # noqa: BLE001
         return False

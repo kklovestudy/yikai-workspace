@@ -55,10 +55,14 @@ def clear_lock(only_pid: int | None = None) -> None:
         pass
 
 
+# 访问本机一律不走系统代理：Windows 的“本地地址不走代理”不含 127.0.0.1，绕出去会探活失败
+local_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def probe_health(port: int, timeout: float = 0.5) -> bool:
     """请求 /api/health，确认端口上跑的就是工作台。"""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as r:
+        with local_opener.open(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as r:
             return r.status == 200 and json.loads(r.read()).get("app") == APP_ID
     except Exception:  # noqa: BLE001
         return False

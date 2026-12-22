@@ -46,15 +46,14 @@ yikai-workspace/
 
 ### 使用机（含第二台电脑）
 
-1. 准备 `uv.exe`（[下载](https://docs.astral.sh/uv/getting-started/installation/)），放到发行包目录里或装到系统 PATH。
-2. 解压发行包 `invest-workbench-<版本>.zip` 到任意目录。
-3. 双击 `start.bat`。第一次会自动下载 Python 3.12 和锁定版本的依赖（窗口里能看到进度），之后几秒就能打开。
-4. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、财务工作台结果表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
+1. 把发行包 `invest-workbench-<版本>.zip` 整个解压到任意目录（不要在压缩包里直接双击）。包里自带 `uv.exe`、Python 和全部依赖，只支持 64 位 Windows。
+2. 双击 `start.bat`。第一次会用包里的文件装好运行环境，不联网，之后几秒就能打开。
+3. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、财务工作台结果表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
 
 第二台电脑按计时验收的完整步骤见 [docs/部署验收-第二台电脑.md](docs/部署验收-第二台电脑.md)。
 
 退出请点网页右上角“退出工作台”，或在程序目录运行 `.venv\Scripts\python.exe -m workbench stop`。
-**更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致 `uv sync` 失败。
+**更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致安装失败。新包建议解压到新目录，旧目录确认不用后再删。
 
 **下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
 [Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
@@ -63,7 +62,7 @@ yikai-workspace/
 直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
 启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
 
-> 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
+> 从 git 仓库启动（开发机）时要联网装依赖，下载 PyPI 或 Python 慢可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
 
 ### 让 Claude 查询工作台（投研助手）
@@ -101,7 +100,7 @@ cd frontend; npm run dev                              # 终端 2：打开 http:/
 uv run pytest; uv run ruff check .; uv run mypy  # 后端
 cd frontend; npm run lint; npm test; cd ..  # 前端
 cd frontend; npm run build; npm run e2e; cd ..  # 页面冒烟测试（第一次先 npx playwright install chromium）
-uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip
+uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip（要联网下载随包的 Python 和依赖）
 ```
 
 研究脚本和 Notebook 需要的 matplotlib、jupyterlab 放在 `research` 依赖组：`uv sync --group research`。
