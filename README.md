@@ -26,7 +26,7 @@ yikai-workspace/
 ├── scripts/                # 入口脚本，含 package_release.py（打发行包）
 ├── config/                 # 研究脚本的非敏感配置（settings.yaml、watchlist.yaml）
 ├── notes/                  # 研究笔记（Markdown，纳入版本管理）
-├── docs/                   # PRD 与技术设计
+├── docs/                   # 现状说明、决策记录、PRD；旧文档在 归档/
 ├── demo/                   # 界面 Demo（前端开发的蓝本）
 ├── data/  output/          # 本地数据与产出（git 忽略）
 ├── tests/                  # pytest
@@ -37,7 +37,7 @@ yikai-workspace/
 **什么放进 git**：代码、配置、研究笔记、小体量结果表。
 **什么不放进 git**：`.env` 及任何 token、`data/` 与 `output/` 下的数据、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
 
-工作台运行时还会用到两个**不在本仓库里**的目录（技术设计第 5 节）：
+工作台运行时还会用到两个**不在本仓库里**的目录（[现状说明](docs/tech/现状说明.md)第 5 节）：
 
 - **工作区**：你的研究设置（股票池、数据源逻辑名、快照），位置在首次启动向导里自选，例如 `D:\投研工作区`，可以整个复制到别的电脑。
   其中 `history/ratings/` 每天留一份评级和目标价（CSV，可用 Excel 打开），丢了补不回来，请定期备份工作区。
