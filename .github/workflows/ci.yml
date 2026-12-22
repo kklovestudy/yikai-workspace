@@ -18,6 +18,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: uv run ruff check .
+      - run: uv run mypy
       - run: uv run pytest -q
 
   frontend:
@@ -33,8 +34,30 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # 用合成样本起真实后端，在浏览器里打开每个页面
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: API types and page smoke tests
+        working-directory: frontend
+        run: |
+          npm ci
+          uv run python ../scripts/gen_api_types.py --check
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run e2e
 
   # 在 Windows 上走一遍 start.bat：uv sync → pythonw 后台启动 → /api/health → 退出
   windows-smoke:

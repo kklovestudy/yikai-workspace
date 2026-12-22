@@ -4,7 +4,7 @@ import { api } from "./client";
 import type { AddResult } from "../lib/watch";
 import { STOCK_KEY } from "./fin";
 import { TASKS_KEY } from "./hooks";
-import type { RunInfo } from "./types";
+import type { Res, RunInfo } from "./types";
 
 export const MKT_KEY = ["mkt"] as const;
 
@@ -67,12 +67,7 @@ export interface QuotePayload {
   watch_group?: string;
 }
 
-export interface MktSettings {
-  watchlist: string[];
-  auto: boolean;
-  include_kb: boolean;
-  backfill_years: number;
-}
+export type MktSettings = Res<"MktConfig">;
 
 export interface MktStatusRow {
   code: string;

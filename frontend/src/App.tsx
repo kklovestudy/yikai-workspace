@@ -1,18 +1,28 @@
-import { useEffect } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { HashRouter, Route, Routes } from "react-router-dom";
 import { useEventStream } from "./api/events";
 import { useSystemStatus } from "./api/hooks";
+import { PageBoundary } from "./components/ErrorBoundary";
 import { Shell } from "./components/Shell";
 import { Wizard } from "./components/Wizard";
-import { Board } from "./pages/Board";
-import { DataCenter } from "./pages/DataCenter";
-import { Home } from "./pages/Home";
-import { Kb } from "./pages/Kb";
+import { lazyPage } from "./lib/lazyPage";
 import { Placeholder } from "./pages/Placeholder";
-import { Screen } from "./pages/Screen";
-import { Stock } from "./pages/Stock";
-import { TaskCenter } from "./pages/TaskCenter";
 import { useUi } from "./store/ui";
+
+// 每个页面单独一个脚本文件，打开时才加载；图表库只有画图的页面用到
+const Home = lazyPage(() => import("./pages/Home").then((m) => m.Home));
+const Board = lazyPage(() => import("./pages/Board").then((m) => m.Board));
+const Screen = lazyPage(() => import("./pages/Screen").then((m) => m.Screen));
+const Kb = lazyPage(() => import("./pages/Kb").then((m) => m.Kb));
+const DataCenter = lazyPage(() => import("./pages/DataCenter").then((m) => m.DataCenter));
+const TaskCenter = lazyPage(() => import("./pages/TaskCenter").then((m) => m.TaskCenter));
+const Stock = lazyPage(() => import("./pages/Stock").then((m) => m.Stock));
+
+const page = (label: string, el: ReactNode) => (
+  <PageBoundary label={label}>
+    <Suspense fallback={<div className="muted">加载中…</div>}>{el}</Suspense>
+  </PageBoundary>
+);
 
 export function App() {
   const { data: status, isLoading, error } = useSystemStatus();
@@ -31,14 +41,14 @@ export function App() {
     <HashRouter>
       <Shell>
         <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/board" element={<Board />} />
-          <Route path="/board/:page" element={<Board />} />
-          <Route path="/screen" element={<Screen />} />
-          <Route path="/kb" element={<Kb />} />
-          <Route path="/data" element={<DataCenter />} />
-          <Route path="/tasks" element={<TaskCenter />} />
-          <Route path="/stock/:code" element={<Stock />} />
+          <Route path="/" element={page("首页", <Home />)} />
+          <Route path="/board" element={page("A股看板", <Board />)} />
+          <Route path="/board/:page" element={page("A股看板", <Board />)} />
+          <Route path="/screen" element={page("财务筛选", <Screen />)} />
+          <Route path="/kb" element={page("研究知识库", <Kb />)} />
+          <Route path="/data" element={page("数据中心", <DataCenter />)} />
+          <Route path="/tasks" element={page("任务中心", <TaskCenter />)} />
+          <Route path="/stock/:code" element={page("个股页", <Stock />)} />
           <Route path="*" element={<Placeholder title="页面不存在" milestone="—" note="请从左侧导航进入。" />} />
         </Routes>
       </Shell>

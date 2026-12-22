@@ -1,20 +1,13 @@
 // A股看板接口：/api/board（分页版本 + 关键信号）、/api/board/{page}（一个分页的序列、表格、图表元数据）。
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./client";
+import type { Res } from "./types";
 
 export const BOARD_KEY = ["board"] as const;
 
 export type PageKey = "overview" | "rotation" | "style" | "topic";
 
-export interface BoardPageInfo {
-  id: string;
-  key: PageKey;
-  label: string;
-  version: string | null;
-  data_date: string | null;
-  created_at: string | null;
-  quality: string | null;
-}
+export type BoardPageInfo = Omit<Res<"PageInfo">, "key"> & { key: PageKey };
 
 export interface Tag {
   key: "hot" | "dip" | "mid" | "none";
