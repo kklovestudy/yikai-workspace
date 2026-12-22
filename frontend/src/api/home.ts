@@ -24,6 +24,8 @@ export interface CoverageRow {
   rating: string;
   rating_raw: string;
   target_raw: string;
+  target_adj?: number | null;
+  target_factor?: number;
   currency: string;
   price: number | null;
   price_currency: string | null;

@@ -187,7 +187,7 @@ def test_doc_multi_company(tmp_path: Path):
 
 # ---------------------------------------------------------------- 送转 / 拆股后的估值联动
 class _LiveData:
-    """a_live 用到的 MktData 接口：latest_closes / close_on / closes / valuation_on。"""
+    """a_live 用到的 MktData 接口：latest_closes / close_on / closes / valuation_on / adjust（没有除权事件）。"""
 
     def __init__(self, closes, vals=()):
         self._c = sorted(closes)
@@ -203,6 +203,11 @@ class _LiveData:
 
     def closes(self, code, since):
         return [x for x in self._c if x[0] >= since]
+
+    def adjust(self, code, since, until):
+        from workbench.modules.mkt import corp
+
+        return corp.adjust(code, [], self._c, since, until)
 
     def valuation_on(self, code, date):
         xs = [v for v in self._v if v["date"] <= date]

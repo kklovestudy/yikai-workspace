@@ -167,6 +167,8 @@ class FakeHttp:
             return fx("em_ulist.json")
         if "qt.gtimg" in url:
             return fx("tencent_quote.txt")
+        if "datacenter" in url:
+            return fx("em_empty.json")
         if "chinamoney" in url:
             return fx("chinamoney_ccpr.json")
         if "sinajs" in url:

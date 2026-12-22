@@ -12,7 +12,7 @@ import { KbCompany } from "../components/KbProfile";
 import { CompanyDocs } from "../components/Docs";
 import { QuoteCard, type PriceOverlay } from "../components/Quote";
 import { useKbCompany, type CompanyPayload } from "../api/kb";
-import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
+import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { fmt, type Fmt } from "../lib/fin";
 import { useListCtx } from "../store/listctx";
 
@@ -37,8 +37,10 @@ function primaryProfile(kb: CompanyPayload | undefined, code: string) {
 function overlayOf(kb: CompanyPayload | undefined, code: string): PriceOverlay | undefined {
   const p = primaryProfile(kb, code);
   if (!p && !kb?.timeline.length) return undefined;
+  const f = p?.target_factor || 1;
   return {
-    target: p && p.target_mid != null ? { mid: p.target_mid, low: p.target_low, high: p.target_high, currency: p.currency, raw: `${p.target_raw} ${p.currency}` } : null,
+    // 走势图是不复权价，目标价线画折算到最新口径的值；折算不了就不画，原因在 blocked
+    target: p && p.target_mid != null ? { mid: p.target_mid / f, low: p.target_low == null ? null : p.target_low / f, high: p.target_high == null ? null : p.target_high / f, currency: p.currency, raw: `${targetText(p)} ${p.currency}`, blocked: p.target_blocked ? p.upside_note : "" } : null,
     rating: p?.rating || p?.rating_raw || "",
     ratingDate: p?.rating_date ?? "",
     changes: (kb?.timeline ?? []).filter((c) => c.date).map((c) => ({ date: c.date, direction: c.direction, title: c.title })),
@@ -471,9 +473,9 @@ function ResearchBrief({ kb, code, onOpen }: { kb?: CompanyPayload; code: string
         {p ? (
           <>
             <span className={`pill ${ratingClass(p.rating)}`} style={{ fontSize: 15 }}>{p.rating || p.rating_raw || "未评级"}</span>
-            <span><small className="muted">目标价 </small><b>{p.target_raw ? `${p.target_raw} ${p.currency}` : "-"}</b></span>
+            <span><small className="muted">目标价 </small><b>{p.target_raw ? `${targetText(p)} ${p.currency}` : "-"}</b></span>
             <span title={p.price_date ? `${p.price_date} · ${p.price_source ?? ""}` : p.upside_note}><small className="muted">现价 </small>{priceText(p.price, p.price_currency)}</span>
-            <span title={p.upside == null ? p.upside_note : ""}><small className="muted">距目标价 </small><b>{upsideText(p.upside)}</b></span>
+            <span title={p.upside_note}><small className="muted">距目标价 </small><b>{upsideText(p.upside, p.upside_note)}</b></span>
             {p.rating_date && <small className="muted">评级于 {p.rating_date}</small>}
             {p.anchor_note && <small className="muted">{p.anchor_note}</small>}
           </>

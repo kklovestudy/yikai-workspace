@@ -16,7 +16,7 @@ import {
   type RatingRow,
 } from "../api/kb";
 import { download, toCsv, type Col } from "../lib/fin";
-import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, upsideText, type RatingSort } from "../lib/kb";
+import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, targetText, upsideText, type RatingSort } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 import { DocLibrary } from "../components/Docs";
 
@@ -131,6 +131,7 @@ const RATING_CSV: Col[] = [
   { key: "coverage_level", label: "覆盖档位", fmt: "text" },
   { key: "rating", label: "评级", fmt: "text" },
   { key: "target_raw", label: "目标价", fmt: "text" },
+  { key: "target_adj", label: "除权折算后目标价", fmt: "x" },
   { key: "currency", label: "币种", fmt: "text" },
   { key: "rating_date", label: "评级日期", fmt: "text" },
   { key: "price", label: "现价", fmt: "x" },
@@ -255,7 +256,7 @@ function Ratings() {
                 <td><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small>{!r.matched && <small title="不在标的主数据里">未关联</small>}</td>
                 <td className="l"><small style={{ margin: 0 }}>{r.vault}</small> · {r.industry}</td>
                 <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
-                <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
+                <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                 <td>{r.rating_date || "-"}</td>
                 <td title={r.price_date ? `${r.price_date} · ${r.price_source ?? ""}` : r.upside_note}>{priceText(r.price, r.price_currency)}</td>
                 <td title={r.upside_note}>{upsideText(r.upside, r.upside_note)}</td>

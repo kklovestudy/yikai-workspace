@@ -40,6 +40,10 @@ export interface RatingRow {
   rating_legacy: string;
   target_raw: string;
   target_mid: number | null;
+  /** 折算到现价所在日口径的目标价；没有除权时等于 target_mid，折算不了为 null */
+  target_adj?: number | null;
+  target_factor?: number;
+  target_blocked?: boolean;
   target_is_range: boolean;
   currency: string;
   currency_inferred: boolean;

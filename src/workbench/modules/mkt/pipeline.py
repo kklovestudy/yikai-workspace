@@ -8,8 +8,9 @@ A+H 两个代码都取）；“临时拉取”只取传入的代码。
 2. 日线：每只证券从本地最新日期的下一天补到应取数日（新证券回补 backfill_years 年），
    东方财富 → 腾讯 → 新浪自动换源，记录来源；当天没取到新日期按停牌或休市记，不报错；
 3. 当日估值：东方财富主源（PE-TTM、PB-MRQ），失败的用腾讯兜底并标为换源；
-4. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
-5. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
+4. 除权事件：东方财富数据中心，每次整份重取（方案会更正）；取不到的证券保留旧事件，核对日期不前进；
+5. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
+6. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
    并记在日线 manifest 的 extra.failed，由定时检查补取（schedule.py）。
    全部来源都失败、一行新数据都没有时任务失败（旧数据不动）。
 """
@@ -31,11 +32,13 @@ from workbench.modules.mkt.timing import CAL, now_cn, target_date
 log = logging.getLogger(__name__)
 TASK_TYPE = "mkt.fetch"
 DATA_FILE = "data.parquet"
-QUOTE, VALUATION, FX = "mkt.daily_quote", "mkt.valuation", "mkt.fx"
-DATASETS = {QUOTE: "日行情（不复权）", VALUATION: "当日估值（PE-TTM、PB-MRQ）", FX: "汇率（1 外币兑人民币）"}
+QUOTE, VALUATION, FX, CORP = "mkt.daily_quote", "mkt.valuation", "mkt.fx", "mkt.corp_action"
+DATASETS = {QUOTE: "日行情（不复权）", VALUATION: "当日估值（PE-TTM、PB-MRQ）", FX: "汇率（1 外币兑人民币）",
+            CORP: "除权事件（分红送转、配股）"}
 QUOTE_COLS = ["code", "date", "open", "high", "low", "close", "volume", "amount", "currency", "source", "fetched_at"]
 VAL_COLS = ["code", "date", "price", "prev_close", "pe_ttm", "pb_mrq", "mcap", "currency", "source", "primary",
             "intraday", "fetched_at"]
+CORP_COLS = ["code", "ex_date", "kind", "share_ratio", "cash", "rights_price", "text", "source", "fetched_at"]
 FX_COLS = ["pair", "date", "rate", "source", "kind", "fetched_at"]
 
 
@@ -130,6 +133,28 @@ def _merge_valuation(old: pd.DataFrame, new: list[dict]) -> pd.DataFrame:
     both = both.assign(_r=rank).sort_values("_r", kind="stable").drop(columns="_r")
     both = both.drop_duplicates(["code", "date"], keep="last")
     return both.sort_values(["code", "date"]).reset_index(drop=True)
+
+
+def _fetch_corp(ctx, sources: Sources, secs: list[Sec], fetched_at: str, pull: bool) -> dict:
+    """取这批证券的除权事件并和旧表合并。取到的整份替换，没取到的和不在这次范围里的保留旧记录。"""
+    store = ctx.store
+    old = read_table(store, CORP, CORP_COLS)
+    m = store.info(CORP).manifest if store.current_version(CORP) else None
+    was = {k: dict((m.extra.get(k) if m else None) or {}) for k in ("checked", "failed")}
+    got, failed = sources.corp_actions(secs)
+    for why in sorted(set(failed.values())):
+        ctx.log(f"除权事件取数失败：{why}", "warn")
+    ok = {s.code for s in secs} - set(failed)
+    new = pd.DataFrame([{**asdict(a), "fetched_at": fetched_at} for a in got], columns=CORP_COLS)
+    keep = old[~old["code"].isin(ok)]
+    table = pd.concat([x for x in (keep, new) if len(x)], ignore_index=True) if len(keep) or len(new) else new
+    table = table.sort_values(["code", "ex_date", "kind", "text"]).reset_index(drop=True)
+    checked = was["checked"] | dict.fromkeys(ok, fetched_at[:10])
+    owed = ({c: e for c, e in was["failed"].items() if c not in ok} if pull else {}) | failed
+    cols = [c for c in CORP_COLS if c != "fetched_at"]
+    same = len(table) == len(old) and table[cols].astype(str).equals(old[cols].astype(str))
+    return {"table": table, "checked": checked, "failed": owed, "failed_now": failed,
+            "changed": bool(ok or m) and not (same and checked == was["checked"] and set(owed) == set(was["failed"]))}
 
 
 def make_sources() -> Sources:
@@ -232,6 +257,15 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
             r["intraday"] = r["date"] > targets[s.market].isoformat()
             new_vals.append({**r, "currency": s.currency, "fetched_at": fetched_at})
 
+    # ---------------- 除权事件
+    corp_note = ""
+    corp = None
+    if secs:
+        ctx.progress(78, "除权事件（东方财富数据中心）")
+        corp = _fetch_corp(ctx, sources, secs, fetched_at, pull)
+        if corp["failed_now"]:
+            corp_note = f"{len(corp['failed_now'])} 只的除权数据没核对到，沿用上次的"
+
     # ---------------- 汇率
     new_fx: list[dict] = []
     fx_note = ""
@@ -269,7 +303,7 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                 "行情与汇率都没有取到，保留上次数据",
                 [f"{c}：{e}" for c, e in list(failed.items())[:20]] + ([fx_note] if fx_note else []),
             )
-        if not owed_changed:
+        if not owed_changed and not (corp and corp["changed"]):
             ctx.set_summary(f"没有新数据（已是最新：A 股 {targets['A']}、港股 {targets['HK']}）" + notice)
             ctx.progress(100, "没有新数据")
             return
@@ -299,6 +333,13 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                    summary=f"当日估值 {len(new_vals)} 只" + (f"（{n_backup} 只换源）" if n_backup else ""),
                    extra={"label": DATASETS[VALUATION], **source_extra, "failed": val_fail,
                           "columns": VAL_COLS})
+    if corp and corp["changed"]:
+        sv = ctx.stage(CORP)
+        corp["table"].to_parquet(sv.path / DATA_FILE, index=False)
+        ctx.finish(sv, rows=len(corp["table"]), data_date=max(corp["checked"].values(), default=None),
+                   summary=f"{len(corp['checked'])} 只证券的除权事件",
+                   extra={"label": DATASETS[CORP], "checked": corp["checked"], "failed": corp["failed"],
+                          "columns": CORP_COLS})
     if new_fx:
         f = _merge(fx_old, new_fx, ["pair", "date", "kind"], FX_COLS)
         sv = ctx.stage(FX)
@@ -314,6 +355,8 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         parts.append(f"{len(failed)} 只取数失败、保留旧数据：" + "、".join(list(failed)[:8]))
     if val_fail:
         parts.append(f"{len(val_fail)} 只没有当日估值")
+    if corp_note:
+        parts.append(corp_note)
     if new_fx:
         parts.append("汇率已更新" + (f"（{fx_note}）" if fx_note else ""))
     elif fx_note:

@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { obsidianUrl, reveal, useKbCompany, type Change, type Profile, type Section } from "../api/kb";
 import { ApiError } from "../api/client";
 import { renderMd, type MdCtx } from "../lib/md";
-import { dirClass, dirText, fmtDays, priceText, ratingClass, upsideText } from "../lib/kb";
+import { dirClass, dirText, fmtDays, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 
 const COLLAPSED = new Set(["evidence", "valuation", "entry", "log", "intro"]);
 
@@ -75,9 +75,9 @@ function ProfileCard({ p }: { p: Profile }) {
         </div>
         <div className="kpis">
           <div className="kpi"><b><span className={`pill ${ratingClass(p.rating)}`} style={{ fontSize: 16 }}>{p.rating || p.rating_raw || "未评级"}</span></b><span>评级{p.rating_date ? ` · ${p.rating_date}` : ""}{p.rating_legacy && !p.rating ? ` · 旧字段 ${p.rating_legacy}` : ""}</span></div>
-          <div className="kpi"><b>{p.target_raw || "-"}</b><span>目标价 {p.currency}{p.target_is_range ? "（区间，空间按中值）" : ""}{p.currency_inferred ? "（币种按代码推断）" : ""}</span></div>
+          <div className="kpi"><b>{targetText(p)}</b><span>目标价 {p.currency}{p.target_is_range ? "（区间，空间按中值）" : ""}{p.currency_inferred ? "（币种按代码推断）" : ""}</span></div>
           <div className="kpi"><b>{priceText(p.price, p.price_currency)}</b><span>现价{p.price_date ? ` · ${p.price_date}` : ""}{p.price_source ? ` · ${p.price_source}` : ""}</span></div>
-          <div className="kpi"><b>{upsideText(p.upside)}</b><span>{p.upside == null ? p.upside_note || "距目标价" : "距目标价"}</span></div>
+          <div className="kpi"><b>{upsideText(p.upside, p.upside_note)}</b><span title={p.upside_note}>{p.upside == null ? p.upside_note || "距目标价" : "距目标价"}</span></div>
           <div className="kpi"><b>{p.last_updated || "-"}</b><span>最后更新 · {fmtDays(p.days_since_update)}</span></div>
           <div className="kpi"><b>{p.n_overdue ? <span className="pill a" style={{ fontSize: 16 }}>{p.n_overdue}</span> : "0"}</b><span>催化剂待核查 / 共 {p.n_catalysts}</span></div>
         </div>

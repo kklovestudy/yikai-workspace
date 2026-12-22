@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Catalyst, RatingRow } from "../api/kb";
-import { dirClass, dirText, groupByMonth, sortRatings, upsideText } from "./kb";
+import { dirClass, dirText, groupByMonth, sortRatings, targetText, upsideText } from "./kb";
 import { preprocess, renderMd } from "./md";
 
 const ctx = { vault: "食饮", folder: "甲公司_600001.SH" };
@@ -50,6 +50,10 @@ describe("kb", () => {
     expect(dirClass("")).toBe("u");
     expect(upsideText(0.123)).toBe("+12.3%");
     expect(upsideText(null)).toBe("-");
+    expect(upsideText(null, "疑似除权，不计算空间：……")).toBe("除权待核对");
+    expect(targetText({ target_raw: "30-35", target_adj: 16.25, target_factor: 2 })).toBe("30-35（除权折算 16.25）");
+    expect(targetText({ target_raw: "30-35", target_adj: 32.5, target_factor: 1 })).toBe("30-35");
+    expect(targetText({ target_raw: "", target_adj: null, target_factor: 1 })).toBe("-");
   });
   it("评级表排序：空值排最后", () => {
     const rows = [{ company: "a", upside: null }, { company: "b", upside: 0.2 }, { company: "c", upside: -0.1 }] as RatingRow[];
