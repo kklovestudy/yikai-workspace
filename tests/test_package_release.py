@@ -96,5 +96,7 @@ def test_英文系统的控制台也能打包(tmp_path):
         "p.sys.argv = ['x', '--version', 'v1']; p.main()"
     )
     env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
-    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True)
+    r = subprocess.run(
+        [sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, check=False
+    )
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
