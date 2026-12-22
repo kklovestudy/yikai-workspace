@@ -8,7 +8,7 @@ import { useSystemStatus } from "../api/hooks";
 import { obsidianUrl } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
-import { SummaryCards, Thermo } from "./Board";
+import { SummaryCards, Thermo } from "../board/Summary";
 
 export function Home() {
   const { data: s } = useSystemStatus();

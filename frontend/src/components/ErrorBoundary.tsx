@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
+import { ChunkError } from "../lib/lazyPage";
 
 interface Props {
   children: ReactNode;
@@ -36,8 +37,13 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error(`${this.props.label}出错`, error, info.componentStack);
   }
 
+  /** 外壳出错或页面脚本没加载到时，只有整页重新加载才有用 */
+  private needsReload() {
+    return !!this.props.reload || this.state.error instanceof ChunkError;
+  }
+
   retry = () => {
-    if (this.props.reload) {
+    if (this.needsReload()) {
       window.location.reload();
       return;
     }
@@ -53,7 +59,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <b>{this.props.label}显示出错</b>
         <span>原因：<code>{error.message || error.name}</code></span>
         <span className="sp">
-          <button onClick={this.retry}>{this.props.reload ? "重新加载" : "重试"}</button>
+          <button onClick={this.retry}>{this.needsReload() ? "重新加载" : "重试"}</button>
         </span>
       </div>
     );
