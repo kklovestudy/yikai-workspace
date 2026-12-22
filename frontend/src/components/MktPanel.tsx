@@ -39,9 +39,6 @@ export function MktPanel() {
       {save.error && <div className="banner err"><span>{(save.error as Error).message}</span></div>}
       {run.error && <div className="banner err"><span>{(run.error as Error).message}</span></div>}
       {failed.length > 0 && <div className="banner warn"><span>上次有 {failed.length} 只取数失败、保留了旧数据：{failed.join("、")}。详情见任务中心日志。</span></div>}
-      {data.xcheck && (data.xcheck.level === "ok"
-        ? <small className="muted">行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。</small>
-        : <div className="banner warn"><span>行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。以主源为准，请到行情软件里看一眼。</span></div>)}
       <div className="grid g2">
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b>自选池</b>
@@ -68,6 +65,9 @@ export function MktPanel() {
           <small className="muted">主源是外汇交易中心人民币汇率中间价；某天没有中间价（内地休市）时用最近一天并显示日期，整段取不到时用新浪即期价兜底并标“即期”。</small>
         </div>
       </div>
+      {data.xcheck && (data.xcheck.level === "ok"
+        ? <small className="muted">行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。</small>
+        : <div className="banner warn"><span>行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。以主源为准，请到行情软件里看一眼。</span></div>)}
       <div className="tw" style={{ maxHeight: 320 }}>
         <table className="ft">
           <thead><tr><th className="l nos">代码</th><th className="l nos">来自</th><th className="nos">最新日期</th><th className="nos">收盘</th><th className="nos">PE-TTM</th><th className="nos">PB-MRQ</th><th className="l nos">来源</th></tr></thead>

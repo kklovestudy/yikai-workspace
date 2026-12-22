@@ -10,9 +10,9 @@ from typing import Any
 
 import pandas as pd
 
-from workbench.modules.mkt import exright, xcheck
+from workbench.modules.mkt import exright
 from workbench.modules.mkt.currency import hk_pe, price_currency
-from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION, XCHECK
+from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION
 
 PAIRS = ("HKD/CNY", "USD/CNY")
 
@@ -310,6 +310,9 @@ def status(data: MktData, universe: dict[str, list[str]]) -> dict[str, Any]:
 
 def last_check(data: MktData) -> dict | None:
     """最近一次交叉核对的结论；还没有核对过返回 None。"""
+    from workbench.modules.mkt import xcheck
+    from workbench.modules.mkt.pipeline import XCHECK
+
     x = data.table(XCHECK)
     if x is None or x.empty:
         return None
