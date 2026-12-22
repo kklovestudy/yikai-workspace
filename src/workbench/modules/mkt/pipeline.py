@@ -160,9 +160,9 @@ def _cross_check(ctx, sources: Sources, secs: list[Sec], targets: dict, bars: pd
     bar = {r.code: (r.date, float(r.close), r.source) for r in last.itertuples(index=False)}
     out = []
     for s in picked:
-        e = em.get(s.code)
-        out += compare(s.code, bar.get(s.code), Snap(**e) if e and e["primary"] else None, tx.get(s.code),
-                              targets[s.market].isoformat())
+        main = em.get(s.code)
+        out += compare(s.code, bar.get(s.code), Snap(**main) if main and main["primary"] else None, tx.get(s.code),
+                       targets[s.market].isoformat())
     return out
 
 
