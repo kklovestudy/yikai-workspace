@@ -95,6 +95,8 @@ export interface MktStatus {
   rows: MktStatusRow[];
   datasets: Record<string, MktDatasetState | null>;
   fx: Record<string, FxInfo>;
+  /** 最近一次行情源交叉核对；还没有核对过为 null */
+  xcheck?: { date: string; level: "ok" | "warn" | "stop" | "none"; codes: number; text: string } | null;
   settings: MktSettings;
 }
 
