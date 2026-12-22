@@ -194,8 +194,8 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
             continue
         bars, errs = sources.bars(s, start, end)
         if bars:
-            for b in bars:
-                new_bars.append({**asdict(b), "currency": s.currency, "fetched_at": fetched_at})
+            for bar in bars:
+                new_bars.append({**asdict(bar), "currency": s.currency, "fetched_at": fetched_at})
             used[bars[0].source] = used.get(bars[0].source, 0) + 1
             if errs:
                 ctx.log(f"{s.code} 换源到 {bars[0].source}（{'；'.join(errs)}）", "warn")
