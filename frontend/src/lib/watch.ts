@@ -1,5 +1,6 @@
 // 自选分组的纯函数：分组名、勾选、按分组筛。页面和单元测试共用。
 import type { FinView } from "../api/fin";
+import type { Raw } from "../api/types";
 
 /** 和后端 workspace.py 的 WATCH_GROUPS 同一份，改一处要改两处。 */
 export const WATCH_GROUPS = ["核心跟踪", "财报线索", "观察"];
@@ -36,10 +37,7 @@ export function groupCounts(rows: PoolRow[]): [string, number][] {
   return [ALL, ...WATCH_GROUPS, ...extra, NO_GROUP].map((g) => [g, byGroup(rows, g).length]);
 }
 
-export interface AddResult {
-  added: string[];
-  kept: string[];
-}
+export type AddResult = Raw<"WatchAdded">;
 
 export function addedText(r: AddResult, group: string): string {
   return [

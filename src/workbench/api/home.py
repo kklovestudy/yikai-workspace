@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules import home
 from workbench.modules.fin import dbguard
@@ -34,7 +35,7 @@ def _guard(state) -> dict:
         return {"status": "unknown", "message": f"检查财务数据库失败：{e}"}
 
 
-@router.get("/home/brief")
+@router.get("/home/brief", responses=s.doc(s.Brief))
 def home_brief(tasks: TasksDep, state: StateDep) -> dict:
     kb = state.workspace.config.kb if state.workspace else KbConfig()
     out = home.brief(tasks.store(), _db(state), kb)
@@ -48,12 +49,12 @@ def home_brief(tasks: TasksDep, state: StateDep) -> dict:
     return out
 
 
-@router.get("/finance-db/guard")
+@router.get("/finance-db/guard", responses=s.doc(s.DbGuard))
 def guard(state: StateDep) -> dict:
     return _guard(state)
 
 
-@router.post("/finance-db/guard/accept")
+@router.post("/finance-db/guard/accept", responses=s.doc(s.DbGuard))
 def guard_accept(state: StateDep) -> dict:
     ws = state.current_workspace()
     db = _db(state)
