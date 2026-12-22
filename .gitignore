@@ -1,15 +1,11 @@
 # ===== 密钥与本地配置（绝不提交）=====
 .env
 .env.*
-!.env.example
 config/*.local.*
 config/token_config.json
 
-# ===== 数据与产出（体量大或含授权数据，只留目录占位）=====
+# ===== 数据与产出（体量大或含授权数据，不进仓库）=====
 data/**
-!data/README.md
-!data/*/
-!data/*/.gitkeep
 output/**
 !output/.gitkeep
 

@@ -4,7 +4,7 @@
 
 - **GitHub 私有仓库**：代码与笔记的唯一版本来源，所有变更通过 PR 审阅合并。
 - **本地 clone（Windows，`D:\Claude Workspace`）**：实际运行取数、分析和回测。
-- **数据与密钥不进 git**：密钥放 `.env`，原始数据放 `data/`（已忽略），研报原文放本地或网盘。
+- **数据与密钥不进 git**：研究数据在工作区目录，研报原文放本地或网盘。
 
 ## 目录结构
 
@@ -18,24 +18,23 @@ yikai-workspace/
 │   ├── workspace.py        # 工作区目录与 workspace.yaml
 │   ├── security.py         # Host / Origin / 启动令牌校验
 │   ├── osbridge/           # 本机桥接（路径选择弹窗用的目录浏览）
-│   ├── config.py           # 研究脚本用：读取 settings.yaml 与 .env
-│   ├── data_sources/       # 数据源接入（iFinD 等，工作台不调用）
-│   ├── analysis/  utils/
+│   ├── modules/            # 各应用：board 看板、fin 财务、kb 知识库、mkt 行情、docs 文档库
+│   ├── tasks/  datasets/   # 任务框架、带版本的数据集
+│   └── utils/
 ├── frontend/               # React + TypeScript + Vite；dist/ 不进 git
 ├── start.bat / start.sh    # 一键启动（Windows / Mac·Linux·UOS）
 ├── scripts/                # 入口脚本，含 package_release.py（打发行包）
-├── config/                 # 研究脚本的非敏感配置（settings.yaml、watchlist.yaml）
 ├── notes/                  # 研究笔记（Markdown，纳入版本管理）
 ├── docs/                   # PRD 与技术设计
 ├── demo/                   # 界面 Demo（前端开发的蓝本）
-├── data/  output/          # 本地数据与产出（git 忽略）
+├── output/                 # 发行包等本地产出（git 忽略）
 ├── tests/                  # pytest
 ├── pyproject.toml + uv.lock  # Python 依赖，由 uv 锁定
 └── .python-version         # Python 3.12
 ```
 
 **什么放进 git**：代码、配置、研究笔记、小体量结果表。
-**什么不放进 git**：`.env` 及任何 token、`data/` 与 `output/` 下的数据、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
+**什么不放进 git**：任何密钥和 token、`output/` 下的产出、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
 
 工作台运行时还会用到两个**不在本仓库里**的目录（技术设计第 5 节）：
 
@@ -118,15 +117,3 @@ uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版�
    git commit -m "笔记：更新 XXX"
    git push
    ```
-
-## 密钥配置
-
-所有密钥只写在仓库根目录的 `.env` 中（已被 `.gitignore` 忽略），代码通过
-`workbench.config.get_secret("变量名")` 读取，缺失时会提示去 `.env` 填写。
-不要把 token 写进代码、配置文件、提交信息，也不要发到聊天里。
-
-| 变量 | 说明 |
-| --- | --- |
-| `IFIND_REFRESH_TOKEN` | iFinD 数据接口 refresh_token，在 [官网](https://quantapi.10jqka.com.cn) 账号详情获取 |
-| `IFIND_ACCESS_TOKEN` | 可选，已有有效 access_token 时填写 |
-| `DATA_DIR` / `OUTPUT_DIR` | 可选，数据与产出目录，默认仓库内 `data/`、`output/` |
