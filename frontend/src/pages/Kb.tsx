@@ -188,7 +188,7 @@ function Ratings() {
   const [rating, setRating] = useState("");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: RatingSort; dir: 1 | -1 }>({ key: "upside", dir: -1 });
-  const rows = data?.rows ?? [];
+  const rows = useMemo(() => data?.rows ?? [], [data]);
   const vaults = useMemo(() => [...new Set(rows.map((r) => r.vault))], [rows]);
   const inds = useMemo(() => [...new Set(rows.map((r) => r.industry).filter(Boolean))].sort(), [rows]);
   const shown = useMemo(() => {

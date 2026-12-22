@@ -52,7 +52,8 @@ def latest_period(path: Path) -> tuple[str | None, str | None]:
     except Exception as e:  # noqa: BLE001
         return None, f"财务数据库暂时打不开（{str(e)[:80]}）"
     try:
-        v = con.execute("select max(period) from fin_latest").fetchone()[0]
+        row = con.execute("select max(period) from fin_latest").fetchone()
+        v: Any = row[0] if row else None
     except Exception as e:  # noqa: BLE001
         return None, f"读不出库内最新报告期（{str(e)[:80]}）"
     finally:

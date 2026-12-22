@@ -19,7 +19,7 @@ import json
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 import pandas as pd
@@ -64,6 +64,10 @@ class FinData:
         p = self.store.current_path(ds)
         return p if p and p.is_dir() else None
 
+    @overload
+    def table(self, name: str) -> pd.DataFrame: ...
+    @overload
+    def table(self, name: str, required: bool) -> pd.DataFrame | None: ...
     def table(self, name: str, required: bool = True) -> pd.DataFrame | None:
         p = self._path(DS[name])
         if not p:

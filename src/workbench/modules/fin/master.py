@@ -22,8 +22,8 @@ def _pinyin(name: str) -> tuple[str, str]:
         return "", ""
     if not name:
         return "", ""
-    init = "".join(lazy_pinyin(name, style=Style.FIRST_LETTER, errors=lambda x: list(x)))
-    full = "".join(lazy_pinyin(name, errors=lambda x: list(x)))
+    init = "".join(lazy_pinyin(name, style=Style.FIRST_LETTER, errors=lambda x: x))
+    full = "".join(lazy_pinyin(name, errors=lambda x: x))
     clean = lambda s: re.sub(r"[^0-9a-z]", "", s.lower())
     return clean(init), clean(full)
 
