@@ -1,0 +1,27 @@
+# 每月检查一次依赖更新，小版本合并成一个 PR；大版本单独看，不自动提。
+# 漏洞提醒是仓库设置，不在这个文件里：Settings → Advanced Security → Dependabot alerts。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: monthly }
+    groups:
+      frontend: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - { dependency-name: "*", update-types: ["version-update:semver-major"] }
+      # 和 Playwright 自带的浏览器版本绑定，手动升
+      - { dependency-name: "@playwright/test" }
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      backend: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - { dependency-name: "*", update-types: ["version-update:semver-major"] }
+      # 不能低于主力机 wb 写库用的版本，升级前要在主力机上核对
+      - { dependency-name: duckdb }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }
