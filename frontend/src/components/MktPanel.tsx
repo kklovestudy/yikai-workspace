@@ -54,6 +54,9 @@ export function MktPanel() {
             <button className="pri" disabled={!dirty || save.isPending} onClick={() => submit({ ...s, watchlist: codes })}>保存自选池</button>
             <small className="muted">新加的证券回补最近 {s.backfill_years} 年日线；代码写法随意，保存时统一成 600887.SH、2319.HK。这是唯一的自选清单；别的程序读工作区里自动生成的 config/pools/股票池.csv。</small>
           </div>
+          <div className="seg" aria-label="下表按自选分组筛">
+            {groupCounts(data.rows).map(([g, n]) => <button key={g} className={g === group ? "on" : ""} onClick={() => setGroup(g)}>{g} {n}</button>)}
+          </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b>汇率（1 外币兑人民币）</b>
@@ -69,9 +72,6 @@ export function MktPanel() {
           )}
           <small className="muted">主源是外汇交易中心人民币汇率中间价；某天没有中间价（内地休市）时用最近一天并显示日期，整段取不到时用新浪即期价兜底并标“即期”。</small>
         </div>
-      </div>
-      <div className="seg">
-        {groupCounts(data.rows).map(([g, n]) => <button key={g} className={g === group ? "on" : ""} onClick={() => setGroup(g)}>{g} {n}</button>)}
       </div>
       <div className="tw" style={{ maxHeight: 320 }}>
         <table className="ft">
