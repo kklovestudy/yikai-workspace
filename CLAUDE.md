@@ -33,6 +33,7 @@
 uv sync
 uv run ruff check . && uv run pytest -q            # 后端，全量约半分钟
 cd frontend && npm ci && npm test && npm run build # 前端，build 含类型检查
+npm run e2e                                        # 先 build；用合成样本打开每个页面（第一次要 npx playwright install chromium）
 ```
 
 - 修问题先写能复现的测试，再改代码。不跳过、不删除测试来换取通过。

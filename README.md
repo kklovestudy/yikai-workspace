@@ -92,6 +92,7 @@ cd frontend; npm run dev                              # 终端 2：打开 http:/
 ```powershell
 uv run pytest; uv run ruff check .        # 后端
 cd frontend; npm test; cd ..              # 前端
+cd frontend; npm run build; npm run e2e; cd ..  # 页面冒烟测试（第一次先 npx playwright install chromium）
 uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip
 ```
 
