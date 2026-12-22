@@ -22,7 +22,7 @@ CHANGE_DAYS = 7
 
 def _freshness(store, kb_settings) -> list[dict]:
     from workbench.modules.fin.views import FinData, NoData
-    from workbench.modules.mkt.views import MktData
+    from workbench.modules.mkt.views import MktData, last_check
 
     out: list[dict] = []
     if not store:
@@ -54,6 +54,10 @@ def _freshness(store, kb_settings) -> list[dict]:
                                         "、".join(f"{c}（{d or '无'}）" for c, d in list(lag.items())[:6]) +
                                         ("等" if len(lag) > 6 else "") + "；这些股票的现价、空间和估值不是最新的")
                 out.append(item)
+    x = last_check(mkt)
+    if x and x["bad"]:
+        out.append({"key": "mkt_xcheck", "label": "行情源核对", "level": "warn", "link": "/data", "status": "stale",
+                    "latest": x["date"], "expected": None, "note": f"{x['date']} {x['text']}"})
     # 财务结果
     try:
         meta = FinData(store).meta()

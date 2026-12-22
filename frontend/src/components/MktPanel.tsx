@@ -39,6 +39,9 @@ export function MktPanel() {
       {save.error && <div className="banner err"><span>{(save.error as Error).message}</span></div>}
       {run.error && <div className="banner err"><span>{(run.error as Error).message}</span></div>}
       {failed.length > 0 && <div className="banner warn"><span>上次有 {failed.length} 只取数失败、保留了旧数据：{failed.join("、")}。详情见任务中心日志。</span></div>}
+      {data.xcheck && (data.xcheck.level === "ok"
+        ? <small className="muted">行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。</small>
+        : <div className="banner warn"><span>行情源交叉核对 {data.xcheck.date}：{data.xcheck.text}。以主源为准，请到行情软件里看一眼。</span></div>)}
       <div className="grid g2">
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b>自选池</b>

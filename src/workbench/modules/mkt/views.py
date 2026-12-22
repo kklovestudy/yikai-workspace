@@ -10,9 +10,9 @@ from typing import Any
 
 import pandas as pd
 
-from workbench.modules.mkt import exright
+from workbench.modules.mkt import exright, xcheck
 from workbench.modules.mkt.currency import hk_pe, price_currency
-from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION
+from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION, XCHECK
 
 PAIRS = ("HKD/CNY", "USD/CNY")
 
@@ -305,7 +305,16 @@ def status(data: MktData, universe: dict[str, list[str]]) -> dict[str, Any]:
                                      "rows": m.rows, "summary": m.summary, "failed": m.extra.get("failed"),
                                      "targets": m.extra.get("targets"), "note": m.extra.get("note")}
     _, fx = data.fx_map()
-    return {"rows": rows, "datasets": ms, "fx": fx}
+    return {"rows": rows, "datasets": ms, "fx": fx, "xcheck": last_check(data)}
+
+
+def last_check(data: MktData) -> dict | None:
+    """最近一次交叉核对的结论；还没有核对过返回 None。"""
+    x = data.table(XCHECK)
+    if x is None or x.empty:
+        return None
+    d = x["date"].max()
+    return {"date": d, **xcheck.verdict([_rec(r) for r in x[x["date"] == d].to_dict("records")])}
 
 
 def price_lookup(data: MktData) -> dict[str, dict]:

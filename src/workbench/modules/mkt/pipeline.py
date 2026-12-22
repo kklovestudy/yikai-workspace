@@ -11,6 +11,7 @@ A+H 两个代码都取）；“临时拉取”只取传入的代码。
 4. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
 5. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
    并记在日线 manifest 的 extra.failed，由定时检查补取（schedule.py）。
+   抽几只和另一家来源交叉核对，多数对不上就停下等确认，见 xcheck.py；
    全部来源都失败、一行新数据都没有时任务失败（旧数据不动）。
 """
 
@@ -24,15 +25,18 @@ from pathlib import Path
 import pandas as pd
 
 from workbench.calendar import expiry_notice
+from workbench.modules.mkt import xcheck
 from workbench.modules.mkt.codes import CodeError, Sec, parse
-from workbench.modules.mkt.sources import Sources
+from workbench.modules.mkt.sources import Snap, Sources
 from workbench.modules.mkt.timing import CAL, now_cn, target_date
 
 log = logging.getLogger(__name__)
 TASK_TYPE = "mkt.fetch"
 DATA_FILE = "data.parquet"
 QUOTE, VALUATION, FX = "mkt.daily_quote", "mkt.valuation", "mkt.fx"
-DATASETS = {QUOTE: "日行情（不复权）", VALUATION: "当日估值（PE-TTM、PB-MRQ）", FX: "汇率（1 外币兑人民币）"}
+XCHECK = "mkt.xcheck"
+DATASETS = {QUOTE: "日行情（不复权）", VALUATION: "当日估值（PE-TTM、PB-MRQ）", FX: "汇率（1 外币兑人民币）",
+            XCHECK: "行情源交叉核对"}
 QUOTE_COLS = ["code", "date", "open", "high", "low", "close", "volume", "amount", "currency", "source", "fetched_at"]
 VAL_COLS = ["code", "date", "price", "prev_close", "pe_ttm", "pb_mrq", "mcap", "currency", "source", "primary",
             "intraday", "fetched_at"]
@@ -132,6 +136,24 @@ def _merge_valuation(old: pd.DataFrame, new: list[dict]) -> pd.DataFrame:
     return both.sort_values(["code", "date"]).reset_index(drop=True)
 
 
+def _cross_check(ctx, sources: Sources, secs: list[Sec], targets: dict, bars: pd.DataFrame, em: dict) -> list[dict]:
+    """抽样核对，返回逐项结果。em 是这次东财的快照 {代码: 字段}。核对本身失败不影响取数。"""
+    picked = xcheck.sample(secs, max(targets.values()))
+    try:
+        tx = {s.code: s for s in sources.snaps_backup(picked)}
+    except Exception as e:  # noqa: BLE001
+        ctx.log(f"交叉核对取数失败：{str(e)[:160]}", "warn")
+        return []
+    last = bars[bars["code"].isin([s.code for s in picked])].sort_values("date").groupby("code").tail(1)
+    bar = {r.code: (r.date, float(r.close), r.source) for r in last.itertuples(index=False)}
+    out = []
+    for s in picked:
+        e = em.get(s.code)
+        out += xcheck.compare(s.code, bar.get(s.code), Snap(**e) if e and e["primary"] else None, tx.get(s.code),
+                              targets[s.market].isoformat())
+    return out
+
+
 def make_sources() -> Sources:
     """按本机 env.yaml 的代理设置建来源；测试里替换这个函数即可离线跑。"""
     from workbench.env import load_env
@@ -206,10 +228,10 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
 
     # ---------------- 当日估值
     new_vals: list[dict] = []
+    got: dict[str, dict] = {}
     val_fail: list[str] = []
     if secs:
         ctx.progress(70, "当日估值（东方财富主源）")
-        got: dict[str, dict] = {}
         try:
             for sn in sources.snaps_primary(secs):
                 got[sn.code] = asdict(sn)
@@ -257,6 +279,20 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                 except Exception as e2:  # noqa: BLE001
                     ctx.log(f"即期汇率也失败：{str(e2)[:120]}", "warn")
 
+    # ---------------- 交叉核对（临时拉取不做）
+    checks: list[dict] = []
+    x_note = ""
+    if secs and not pull and (new_bars or new_vals):
+        ctx.progress(90, "和另一家行情源交叉核对")
+        em = {c: {k: v for k, v in r.items() if k in Snap.__dataclass_fields__} for c, r in got.items()}
+        checks = _cross_check(ctx, sources, secs, targets, _merge(q_old, new_bars, ["code", "date"], QUOTE_COLS), em)
+        v = xcheck.verdict(checks)
+        if v["level"] == "stop":
+            ctx.warn(f"行情源交叉核对多数对不上，可能是接口变了：{v['text']}。确认无误再生效，否则放弃这次取数")
+        elif v["level"] == "warn":
+            ctx.log(f"交叉核对：{v['text']}", "warn")
+        x_note = "今天没有做交叉核对（没有可比的数据）" if v["level"] == "none" else f"交叉核对：{v['text']}"
+
     # 失败标记：哪些证券的日线还欠着，定时检查据此补取。临时拉取只更新拉取的那几只
     pm = store.info(QUOTE).manifest if store.current_version(QUOTE) else None
     prev_failed = (pm.extra.get("failed") if pm else None) or {}
@@ -299,6 +335,13 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                    summary=f"当日估值 {len(new_vals)} 只" + (f"（{n_backup} 只换源）" if n_backup else ""),
                    extra={"label": DATASETS[VALUATION], **source_extra, "failed": val_fail,
                           "columns": VAL_COLS})
+    if checks:
+        x = _merge(read_table(store, XCHECK, xcheck.COLS), checks, ["date", "code", "field"], xcheck.COLS)
+        x = x[x["date"] >= (now.date() - dt.timedelta(days=xcheck.KEEP_DAYS)).isoformat()]
+        sv = ctx.stage(XCHECK)
+        x.to_parquet(sv.path / DATA_FILE, index=False)
+        ctx.finish(sv, rows=len(x), data_date=x["date"].max(), summary=x_note,
+                   extra={"label": DATASETS[XCHECK], "columns": xcheck.COLS})
     if new_fx:
         f = _merge(fx_old, new_fx, ["pair", "date", "kind"], FX_COLS)
         sv = ctx.stage(FX)
@@ -318,5 +361,7 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         parts.append("汇率已更新" + (f"（{fx_note}）" if fx_note else ""))
     elif fx_note:
         parts.append(fx_note)
+    if x_note:
+        parts.append(x_note)
     ctx.set_summary(" · ".join(parts) + notice)
     ctx.progress(100, "完成")
