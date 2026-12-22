@@ -63,7 +63,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
       <div className="card">
         <div className="ch"><h3>{s.name}</h3><small>{s.summary}</small></div>
         <div className="meta">
-          <span className={`pill ${s.kind === "调仓" ? "t" : "a"}`}>{s.kind === "调仓" ? "季度调仓名单" : "月度提示，持仓不动"}</span>
+          <span className={`pill ${s.kind === "调仓" ? "t" : "a"}`}>{s.kind === "调仓" ? "调仓名单" : "月度提示，持仓不动"}</span>
           <span>行情 {s.data_date}</span>
           <span>财报 {s.report_period}</span>
           <span>生成于 {s.generated_at.slice(0, 16).replace("T", " ")}</span>
