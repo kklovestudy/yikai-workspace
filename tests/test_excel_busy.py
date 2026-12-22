@@ -1,4 +1,4 @@
-"""Excel 占用检测：~$ 锁文件 + Windows 只读不共享句柄。Windows 上的用例在 CI 的 windows 任务里真跑。"""
+"""Excel 占用检测：~$ 锁文件 + Windows 只读句柄试开。Windows 上的用例在 CI 的 windows 任务里真跑。"""
 
 import os
 import sys
@@ -9,7 +9,7 @@ from workbench.sources import excel
 from workbench.sources.excel import check_excel_busy, lock_files
 from workbench.state import _probe_path
 
-win_only = pytest.mark.skipif(sys.platform != "win32", reason="只读不共享句柄只在 Windows 上有意义")
+win_only = pytest.mark.skipif(sys.platform != "win32", reason="句柄共享方式只在 Windows 上有意义")
 
 
 @pytest.fixture
@@ -74,10 +74,65 @@ def test_probe_path_ignores_non_excel(tmp_path, monkeypatch):
 
 
 # ---- 真实 Windows 句柄
+def _win_hold(path, access, share):
+    """用指定的访问权限和共享方式打开并持有，返回关闭函数。"""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.CreateFileW(str(path), access, share, None, 3, 0x80, None)
+    assert h not in (None, wintypes.HANDLE(-1).value), ctypes.get_last_error()
+    return lambda: k32.CloseHandle(h)
+
+
+READ, WRITE, DELETE = 0x80000000, 0x40000000, 0x00010000
+SHARE_NONE, SHARE_READ, SHARE_ALL = 0, 1, 7
+
+
 @win_only
-def test_windows_open_handle_is_detected(xlsx):
-    with open(xlsx, "rb"):  # Python 的 open 允许共享读写；我们的探测要求独占，必然失败
+@pytest.mark.parametrize("access", [READ, READ | DELETE])
+def test_windows_readers_do_not_block(xlsx, access):
+    """同步盘上传、杀毒、索引，或工作台自己在读：都只是读，不能报“被占用”。"""
+    close = _win_hold(xlsx, access, SHARE_ALL)
+    try:
+        assert check_excel_busy(xlsx).state == "free"
+    finally:
+        close()
+
+
+@win_only
+def test_windows_concurrent_probe_does_not_block(xlsx):
+    """页面轮询状态和任务检查可能同时探测同一个文件，互相不能误报。"""
+    close = _win_hold(xlsx, READ, SHARE_READ)
+    try:
+        assert check_excel_busy(xlsx).state == "free"
+    finally:
+        close()
+
+
+@win_only
+@pytest.mark.parametrize(
+    ("access", "share"),
+    [(READ | WRITE, SHARE_READ), (READ | WRITE, SHARE_ALL), (READ, SHARE_NONE)],
+)
+def test_windows_writer_or_exclusive_is_detected(xlsx, access, share):
+    """有写权限的（Excel 编辑、同步盘正在写）和独占的仍然要拦下。"""
+    close = _win_hold(xlsx, access, share)
+    try:
         assert check_excel_busy(xlsx).state == "locked"
+    finally:
+        close()
     assert check_excel_busy(xlsx).state == "free"
 
 
@@ -85,8 +140,11 @@ def test_windows_open_handle_is_detected(xlsx):
 def test_windows_held_lock_file_means_excel(xlsx):
     lock = xlsx.parent / "~$database01.xlsx"
     lock.write_bytes(b"owner")
-    with open(lock, "rb"):
+    close = _win_hold(lock, READ | WRITE, SHARE_READ)
+    try:
         assert check_excel_busy(xlsx).state == "open_in_excel"
+    finally:
+        close()
     assert check_excel_busy(xlsx).state == "stale_lock"
 
 
