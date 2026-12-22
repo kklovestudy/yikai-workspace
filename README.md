@@ -57,15 +57,15 @@ yikai-workspace/
 退出请点网页右上角“退出工作台”，或在程序目录运行 `.venv\Scripts\python.exe -m workbench stop`。
 **更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致 `uv sync` 失败。
 
+**下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
+[Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
+另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。网页左下角显示当前版本号。
+
 直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
 启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
 
 > 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
-
-**下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
-[Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
-另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。网页左下角显示当前版本号。
 
 ### 开发机
 
