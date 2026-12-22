@@ -23,6 +23,7 @@ export function MktPanel() {
   if (!data || !s) return <div className="card"><h3>行情与汇率</h3><small className="muted">读取中…</small></div>;
   const q = data.datasets["mkt.daily_quote"], fx = data.fx;
   const failed = q?.failed && !Array.isArray(q.failed) ? Object.keys(q.failed) : [];
+  const gaps = Object.entries(q?.gaps ?? {});
   const codes = text.split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean);
   const dirty = codes.join(",") !== s.watchlist.join(",");
   const submit = (next: MktSettings) =>
@@ -39,6 +40,7 @@ export function MktPanel() {
       {save.error && <div className="banner err"><span>{(save.error as Error).message}</span></div>}
       {run.error && <div className="banner err"><span>{(run.error as Error).message}</span></div>}
       {failed.length > 0 && <div className="banner warn"><span>上次有 {failed.length} 只取数失败、保留了旧数据：{failed.join("、")}。详情见任务中心日志。</span></div>}
+      {gaps.length > 0 && <div className="banner warn"><span>{gaps.length} 只的日线中间缺数、还没补上，下次取数再试：{gaps.map(([c, xs]) => `${c}（${xs.map(([a, b]) => (a === b ? a : `${a}～${b}`)).join("、")}）`).join("；")}</span></div>}
       <div className="grid g2">
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b>自选池</b>
