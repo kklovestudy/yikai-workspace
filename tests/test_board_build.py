@@ -139,6 +139,7 @@ def test_build_task_and_api(client, sample):
     assert client.get("/api/board/overview").status_code == 404
     idx = client.get("/api/board").json()
     assert [p["key"] for p in idx["pages"]] == ["overview", "rotation", "style", "topic"]
+    assert idx["findings"] is None and idx["findings_error"] is None
     assert idx["signals"] is None and all(p["version"] is None for p in idx["pages"])
 
     _register(client, sample)
@@ -151,6 +152,8 @@ def test_build_task_and_api(client, sample):
     assert all(p["version"] for p in idx["pages"])
     assert idx["signals"]["asof"] == idx["pages"][0]["data_date"]
     assert idx["source"]["file"] == "database01.xlsx"
+    assert idx["findings_error"] is None
+    assert any(c["id"] == "ind_stop" for c in idx["findings"]["triggered"])
 
     page = client.get("/api/board/overview").json()
     assert page["label"] == "总览与大势"

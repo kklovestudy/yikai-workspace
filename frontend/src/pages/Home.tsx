@@ -11,6 +11,7 @@ import { CoreTrack } from "../components/CoreTrack";
 import { obsidianUrl } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
+import { FindingsPanel } from "../board/Findings";
 import { SummaryCards, Thermo } from "../board/Summary";
 
 export function Home() {
@@ -39,11 +40,12 @@ export function Home() {
       {b && <StaleBanner items={b.freshness} />}
       <div className="card">
         <div className="ch">
-          <h3>大势温度计</h3>
+          <h3>看板核心结论</h3>
           <Link to="/board" style={{ fontSize: 13 }}>A股看板 →</Link>
         </div>
         {sig ? (
           <>
+            <FindingsPanel f={board.findings} error={board.findings_error} compact />
             <Thermo c={sig} />
             <SummaryCards c={sig} link={false} />
           </>

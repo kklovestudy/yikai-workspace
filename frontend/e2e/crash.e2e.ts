@@ -41,6 +41,7 @@ test("一张图出错，同页其他图照常", async ({ page }) => {
   });
   await page.goto("/#/board/overview");
   await expect(page.locator(".crash")).toHaveCount(1);
+  await page.locator("#n3").scrollIntoViewIfNeeded(); // 图滚到附近才画
   await expect(page.locator(".bchart canvas").first()).toBeVisible();
 });
 

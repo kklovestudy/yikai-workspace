@@ -68,3 +68,25 @@ table.lb td.cool { background: var(--stop-bg); color: var(--stop-ink); }
 table.lb td.d5.up { color: #2a7b6f; } table.lb td.d5.down { color: #b7791f; }
 table.lb .hlt { background: var(--hlt-bg); }
 table.lb tr:hover td { background-color: var(--row-hover); }
+
+/* 核心结论 */
+.findings { background: var(--panel); border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.findings.compact { border: 0; padding: 0; margin-bottom: 14px; }
+.findings .fh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13px; color: var(--soft); }
+.findings .fh h2 { font-size: 18px; color: var(--ink); }
+.findings .fh b { color: var(--ink); font-family: var(--font-num); }
+.findings .fw { color: var(--warm-ink); background: var(--warm-bg); padding: 0 6px; border-radius: 3px; }
+.fcols { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.fcol h3 { font-size: 13px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+.fcol.opportunity h3 { color: var(--cool-ink); border-color: var(--cool-ink); }
+.fcol.risk h3 { color: var(--hot-ink); border-color: var(--hot-ink); }
+.fcol p { margin: 8px 0 0; font-size: 13px; color: var(--soft); }
+.fcol ul { list-style: none; margin: 0; padding: 0; }
+.fcol li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fcol li:last-child { border-bottom: 0; }
+.fcol li a { color: var(--ink); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.fcol .fv { font-size: 15px; font-weight: 700; }
+.fcol .fn { font-size: 13px; }
+.fcol .fmeta { font-size: 12px; color: var(--soft); }
+.fcol .fmeta b { color: var(--ink); font-family: var(--font-num); }
+table.frules th, table.frules td { text-align: left; }

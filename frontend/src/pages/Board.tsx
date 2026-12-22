@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // A股看板：4 个分页（总览与大势、行业轮动、风格与大类、行业专题），图表口径与旧看板 A股看板.html 一致。
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { useBoardIndex, useBoardPage, type BoardPage, type PageKey, type Panel, type Signals } from "../api/board";
 import { ApiError } from "../api/client";
 import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
@@ -9,6 +9,7 @@ import { Chart, type ChartHandle } from "../board/Chart";
 import { buildOption, esc, f2, f2s, hogLead, lastNotNull, setSkin, type PanelState } from "../board/charts";
 import { toLegacy, type Legacy } from "../board/legacy";
 import { Card, Thermo, SummaryCards } from "../board/Summary";
+import { FindingsPanel } from "../board/Findings";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
 import { resolveTheme, useUi } from "../store/ui";
@@ -311,6 +312,12 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
     }
   }
   flush();
+  // 从核心结论点过来：分页加载好以后滚到对应的图。图表高度固定，不会再把位置顶开
+  const loc = useLocation();
+  const target = (loc.state as { panel?: string } | null)?.panel;
+  useEffect(() => {
+    if (target) document.getElementById(target)?.scrollIntoView({ behavior: "smooth" });
+  }, [target, loc.key]);
   return (
     <>
       <nav className="anchors">
@@ -357,6 +364,7 @@ export function Board() {
       <div className="btabs">
         {TABS.map((t) => <Link key={t.key} to={`/board/${t.key}`} className={t.key === key ? "on" : ""}>{t.label}</Link>)}
       </div>
+      {idx.data && <FindingsPanel f={idx.data.findings} error={idx.data.findings_error} page={key === "overview" ? undefined : key} />}
       {q.isLoading && <div className="muted">加载中…</div>}
       {notBuilt && (
         <div className="card">
