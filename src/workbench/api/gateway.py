@@ -39,8 +39,11 @@ class _SafeRoute(APIRoute):
 router = APIRouter(prefix="/api/gateway", route_class=_SafeRoute)
 
 
+Preset = Literal["magpie", "ollama", "custom"]
+
+
 class LastProbe(BaseModel):
-    status: str
+    status: Literal["ok", "auth_required", "unreachable", "invalid_response"]
     message: str
     base_url: str
     groups: int
@@ -50,7 +53,7 @@ class LastProbe(BaseModel):
 
 class GatewayView(BaseModel):
     enabled: bool
-    preset: str
+    preset: Preset
     base_url: str
     allow_remote: bool
     models: dict[str, str]
@@ -70,7 +73,7 @@ class GatewayPatch(BaseModel):
     """只改给出的字段。"""
 
     enabled: bool | None = None
-    preset: Literal["magpie", "ollama", "custom"] | None = None
+    preset: Preset | None = None
     base_url: str | None = None
     allow_remote: bool | None = None
     models: dict[str, str] | None = None
@@ -85,7 +88,7 @@ class ProbeBody(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     allow_remote: bool | None = None
-    preset: Literal["magpie", "ollama", "custom"] | None = None
+    preset: Preset | None = None
 
     def form(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in ("base_url", "api_key", "allow_remote", "preset")}

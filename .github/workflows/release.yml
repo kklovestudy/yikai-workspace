@@ -1,0 +1,44 @@
+name: Release
+
+# main 上的 CI 全部通过后，打一个日期标签并附上发行包，主力机可以下载任意一版退回。
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(git tag --points-at HEAD 'v*')" ]; then
+            echo "这个提交已经发布过"
+            exit 0
+          fi
+          tag=$(python scripts/package_release.py --next-tag)
+          python scripts/package_release.py --version "$tag"
+          gh release create "$tag" "output/invest-workbench-$tag.zip" \
+            --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes

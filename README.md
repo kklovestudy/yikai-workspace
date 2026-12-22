@@ -4,7 +4,7 @@
 
 - **GitHub 私有仓库**：代码与笔记的唯一版本来源，所有变更通过 PR 审阅合并。
 - **本地 clone（Windows，`D:\Claude Workspace`）**：实际运行取数、分析和回测。
-- **数据与密钥不进 git**：密钥放 `.env`，原始数据放 `data/`（已忽略），研报原文放本地或网盘。
+- **数据与密钥不进 git**：研究数据在工作区目录，研报原文放本地或网盘。
 
 ## 目录结构
 
@@ -18,26 +18,25 @@ yikai-workspace/
 │   ├── workspace.py        # 工作区目录与 workspace.yaml
 │   ├── security.py         # Host / Origin / 启动令牌校验
 │   ├── osbridge/           # 本机桥接（路径选择弹窗用的目录浏览）
-│   ├── config.py           # 研究脚本用：读取 settings.yaml 与 .env
-│   ├── data_sources/       # 数据源接入（iFinD 等，工作台不调用）
-│   ├── analysis/  utils/
+│   ├── modules/            # 各应用：board 看板、fin 财务、kb 知识库、mkt 行情、docs 文档库
+│   ├── tasks/  datasets/   # 任务框架、带版本的数据集
+│   └── utils/
 ├── frontend/               # React + TypeScript + Vite；dist/ 不进 git
 ├── start.bat / start.sh    # 一键启动（Windows / Mac·Linux·UOS）
 ├── scripts/                # 入口脚本，含 package_release.py（打发行包）
-├── config/                 # 研究脚本的非敏感配置（settings.yaml、watchlist.yaml）
 ├── notes/                  # 研究笔记（Markdown，纳入版本管理）
-├── docs/                   # PRD 与技术设计
+├── docs/                   # 现状说明、决策记录、PRD；旧文档在 归档/
 ├── demo/                   # 界面 Demo（前端开发的蓝本）
-├── data/  output/          # 本地数据与产出（git 忽略）
+├── output/                 # 发行包等本地产出（git 忽略）
 ├── tests/                  # pytest
 ├── pyproject.toml + uv.lock  # Python 依赖，由 uv 锁定
 └── .python-version         # Python 3.12
 ```
 
 **什么放进 git**：代码、配置、研究笔记、小体量结果表。
-**什么不放进 git**：`.env` 及任何 token、`data/` 与 `output/` 下的数据、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
+**什么不放进 git**：任何密钥和 token、`output/` 下的产出、研报 PDF、Excel/Parquet 等大文件、`frontend/dist/`。
 
-工作台运行时还会用到两个**不在本仓库里**的目录（技术设计第 5 节）：
+工作台运行时还会用到两个**不在本仓库里**的目录（[现状说明](docs/tech/现状说明.md)第 5 节）：
 
 - **工作区**：你的研究设置（股票池、数据源逻辑名、快照），位置在首次启动向导里自选，例如 `D:\投研工作区`，可以整个复制到别的电脑。
   其中 `history/ratings/` 每天留一份评级和目标价（CSV，可用 Excel 打开），丢了补不回来，请定期备份工作区。
@@ -56,6 +55,10 @@ yikai-workspace/
 
 退出请点网页右上角“退出工作台”，或在程序目录运行 `.venv\Scripts\python.exe -m workbench stop`。
 **更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致 `uv sync` 失败。
+
+**下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
+[Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
+另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。网页左下角显示当前版本号。
 
 直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
 启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
@@ -95,8 +98,8 @@ cd frontend; npm run dev                              # 终端 2：打开 http:/
 测试与打包：
 
 ```powershell
-uv run pytest; uv run ruff check .        # 后端
-cd frontend; npm test; cd ..              # 前端
+uv run pytest; uv run ruff check .; uv run mypy  # 后端
+cd frontend; npm run lint; npm test; cd ..  # 前端
 cd frontend; npm run build; npm run e2e; cd ..  # 页面冒烟测试（第一次先 npx playwright install chromium）
 uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip
 ```
@@ -123,16 +126,3 @@ uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版�
    git commit -m "笔记：更新 XXX"
    git push
    ```
-
-## 密钥配置
-
-所有密钥只写在仓库根目录的 `.env` 中（已被 `.gitignore` 忽略），代码通过
-`workbench.config.get_secret("变量名")` 读取，缺失时会提示去 `.env` 填写。
-不要把 token 写进代码、配置文件、提交信息，也不要发到聊天里。
-
-| 变量 | 说明 |
-| --- | --- |
-| `IFIND_REFRESH_TOKEN` | iFinD 数据接口 refresh_token，在 [官网](https://quantapi.10jqka.com.cn) 账号详情获取 |
-| `IFIND_ACCESS_TOKEN` | 可选，已有有效 access_token 时填写 |
-| `WORKBENCH_GATEWAY_API_KEY` | 可选，本机模型网关的 Key。要设成系统环境变量，写在 `.env` 里工作台读不到；也可以在数据中心填写 |
-| `DATA_DIR` / `OUTPUT_DIR` | 可选，数据与产出目录，默认仓库内 `data/`、`output/` |

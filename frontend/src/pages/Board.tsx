@@ -288,7 +288,7 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
     halves = [];
   };
   for (const p of panels) {
-    let node: ReactNode = null;
+    let node: ReactNode;
     if (p.kind === "summary") node = sig ? <div id="summary" key={p.id}><Thermo c={sig} /><SummaryCards c={sig} /></div> : null;
     else if (p.kind === "head") node = (
       <div className="bhead" id={p.id} key={p.id}><h2>{p.title}</h2>{p.desc && <p>{p.desc}</p>}
