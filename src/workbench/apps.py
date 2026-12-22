@@ -31,7 +31,7 @@ class AppDecl:
 
 APPS: tuple[AppDecl, ...] = (
     AppDecl("board", "A股看板", ("board_xlsx",), "board"),
-    AppDecl("screen", "财务筛选", ("wb_results",), "fin"),
+    AppDecl("screen", "财务筛选", ("finance_db",), "fin"),
     AppDecl("kb", "研究知识库", ("obsidian:*",), "kb"),
 )
 

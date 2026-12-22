@@ -79,6 +79,15 @@ def test_master_and_search(tmp_path):
     assert search(m, "") == []
 
 
+def test_master_new_stock_without_name(tmp_path):
+    """新股刚加进代码表时没有简称和行业，不能让整次读取失败。"""
+    main = read_results(write_results(tmp_path / "r")).tables["个股主表"].copy()
+    main.loc[0, ["name", "sw_l1"]] = float("nan")
+    m = build_master(main, None)
+    row = m[m["code"] == main.loc[0, "code"]].iloc[0]
+    assert (row["name"], row["sw_l1"], row["py"]) == ("", "", "")
+
+
 # ---------------------------------------------------------------- 任务与接口
 @pytest.fixture
 def client(tmp_path, monkeypatch):

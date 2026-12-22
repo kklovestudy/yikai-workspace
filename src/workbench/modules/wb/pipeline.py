@@ -1,0 +1,344 @@
+"""财务数据的两个任务（技术设计 6.3）。
+
+- fin.update 更新财务数据：Wind 取数表 → 写进 finance.duckdb → 计算 → 网页数据。用户点按钮才运行，
+  是“外部数据只读”唯一的例外；
+- fin.build 从数据库生成财务结果：只有 finance.duckdb 也能算出网页数据，不改原文件。
+
+两个任务都在副本上运行 core。更新时，结果通过检查后才备份并替换原文件，见 files.py。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from workbench.modules.fin import dbguard
+from workbench.modules.fin.contract import META_FILE, Results, quality_warnings, read_results
+from workbench.modules.fin.pipeline import ingest, prev_state
+from workbench.modules.wb import files
+from workbench.sources.excel import check_excel_busy
+from workbench.utils.fileio import atomic_write_text
+
+UPDATE, BUILD = "fin.update", "fin.build"
+RESULTS = Path("导出") / "工作台结果"
+PARAMS = Path("_系统") / "配置" / "参数设置.xlsx"
+DB = Path("_系统") / "数据" / "finance.duckdb"
+WIND = "Wind取数表.xlsx"
+BOOK = "工作台.xlsx"
+INBOX = "收件箱"
+# 工作区里的参数副本：换电脑时随工作区走，不用再单独复制参数表
+WS_PARAMS = Path("config") / "财务参数.xlsx"
+STEPS = {"①": 15, "②": 45, "③": 48, "④": 52}
+
+
+@dataclass(frozen=True)
+class Layout:
+    """用户手上的文件。root 是原来的“财务工作台”文件夹；数据库单独放在别处时没有。"""
+
+    db: Path
+    root: Path | None
+
+    @property
+    def params(self) -> Path | None:
+        p = self.root / PARAMS if self.root else None
+        return p if p and p.is_file() else None
+
+
+def layout_of(db: Path) -> Layout:
+    root = db.parents[2] if len(db.parents) > 2 else None
+    return Layout(db, root if root and root / DB == db else None)
+
+
+def _blocked(msg: str, details: list[str] | None = None) -> Exception:
+    from workbench.tasks import TaskBlocked
+
+    return TaskBlocked(msg, details)
+
+
+def _database(ctx) -> Layout:
+    db = ctx.source_path("finance_db")
+    if not db or not db.is_file():
+        raise _blocked("本机没有登记财务数据库，或文件不存在")
+    try:
+        files.recover(db, lambda t: ctx.log(t, "warn"))
+    except (files.RecoveryError, OSError) as e:
+        raise _blocked(str(e)) from e
+    guard = dbguard.check(ctx.workspace, db)
+    if guard["status"] == "older":
+        raise _blocked(f"{guard['message']}。确认要用手上这份，先到首页点“以手上这份为准”")
+    if guard["status"] == "unknown":
+        raise _blocked(guard["message"])
+    return layout_of(db)
+
+
+def _wind(ctx, lay: Layout) -> Path:
+    p = ctx.source_path("wind_xlsx")
+    if not p and lay.root:
+        p = lay.root / WIND
+    if not p or not p.is_file():
+        raise _blocked("没有找到 Wind 取数表，请在数据中心登记")
+    return p
+
+
+def _check_closed(paths: list[Path]) -> None:
+    for p in paths:
+        if p.is_file():
+            busy = check_excel_busy(p)
+            if busy.busy:
+                raise _blocked(f"{p.name}：{busy.detail}")
+
+
+def _copy_db(lay: Layout, root: Path) -> files.Sig:
+    sig = files.copy_stable(lay.db, root / DB)
+    wal = files.wal_of(lay.db)
+    if wal.is_file():  # 上次没有正常关闭时，最后的改动还在 .wal 里
+        files.copy_stable(wal, files.wal_of(root / DB))
+    return sig
+
+
+def _copy_params(ctx, lay: Layout, root: Path) -> None:
+    """参数优先用财务工作台里的《参数设置.xlsx》，并在工作区留一份；没有就用工作区那份。"""
+    (root / PARAMS).parent.mkdir(parents=True, exist_ok=True)
+    keep = ctx.workspace / WS_PARAMS
+    if lay.params:
+        shutil.copy2(lay.params, root / PARAMS)
+        if not keep.is_file() or keep.read_bytes() != lay.params.read_bytes():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            tmp = keep.with_name(f".{keep.name}.tmp")
+            shutil.copyfile(lay.params, tmp)
+            os.replace(tmp, keep)
+    elif keep.is_file():
+        shutil.copy2(keep, root / PARAMS)
+        ctx.log(f"参数用工作区里的副本：{WS_PARAMS.as_posix()}")
+    else:
+        ctx.log("没有找到参数表，折现率、筛选阈值等用默认值", "warn")
+
+
+def _command(root: Path, mode: str) -> list[str]:
+    return [sys.executable, "-m", "workbench.modules.wb.run", str(root), mode]
+
+
+def _run_core(ctx, root: Path, mode: str) -> list[str]:
+    """运行 core，把它的输出转成任务日志。出错、取消都会结束那个进程。"""
+    src = str(Path(__file__).resolve().parents[3])
+    path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": path}
+    proc = subprocess.Popen(
+        _command(root, mode),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        env=env,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert proc.stdout is not None
+    out: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            out.put(line.rstrip())
+        out.put(None)
+
+    reader = threading.Thread(target=pump, name="wb-output", daemon=True)
+    reader.start()
+    lines: list[str] = []
+    try:
+        while True:
+            ctx.check_cancel()
+            try:
+                line = out.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            if not line.strip():
+                continue
+            text = line.strip().replace(str(root), "").strip()
+            lines.append(text)
+            ctx.log(text, "warn" if "⚠" in text else "info")
+            if text[0] in STEPS:
+                ctx.progress(STEPS[text[0]], text)
+        code = proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        reader.join(5)
+        proc.stdout.close()
+    if code:
+        raise _blocked("计算没有完成，当前数据不变", lines[-3:])
+    bad = [t for t in lines if "⚠" in t or "取数表里还没有数值" in t]
+    if bad:
+        raise _blocked("计算中有步骤没有成功，当前数据不变", bad)
+    return lines
+
+
+def _results(ctx, root: Path, book: Path | None) -> Results:
+    """按契约核对算出的结果；顺手把 meta.json 里的工作簿路径从副本改成真实位置。"""
+    f = root / RESULTS / META_FILE
+    if f.is_file():
+        meta = json.loads(f.read_text(encoding="utf-8"))
+        meta["workbook"] = str(book) if book else None
+        atomic_write_text(f, json.dumps(meta, ensure_ascii=False, indent=2))
+    res = read_results(root / RESULTS)
+    if res.blocking:
+        raise _blocked("算出的结果不完整，当前数据不变", [str(i) for i in res.blocking])
+    for i in res.issues:
+        ctx.log(str(i), "warn")
+    err = (res.meta.get("PB-ROE") or {}).get("错误")
+    if err and str(err).startswith("计算出错"):
+        raise _blocked("PB-ROE 选股没有算出来，当前数据不变", [str(err)])
+    return res
+
+
+def _source(lay: Layout, db: Path, res: Results) -> dict:
+    return {
+        "logical_name": "finance_db",
+        "folder": str(lay.db),
+        "fingerprint": dbguard.fingerprint(db),
+        "generated_at": res.generated_at,
+        "host": res.meta.get("host"),
+    }
+
+
+def fin_build(ctx) -> None:
+    """任务中心「从数据库生成财务结果」。不改用户的任何文件。"""
+    from workbench.workspace import runtime_dir
+
+    lay = _database(ctx)
+    base = runtime_dir(ctx.workspace_id) / "cache" / "fin-build"
+    root = base / ctx.run_id
+    shutil.rmtree(base, ignore_errors=True)  # 上次被强行结束时留下的副本；同组任务不会同时跑
+    base.mkdir(parents=True, exist_ok=True)
+    short = files.need_space(base, int(lay.db.stat().st_size * 1.3) + 200_000_000)
+    if short:
+        raise _blocked(short)
+    try:
+        ctx.progress(3, "复制财务数据库")
+        _copy_db(lay, root)
+        _copy_params(ctx, lay, root)
+        fp = dbguard.fingerprint(root / DB)
+        ctx.progress(10, "计算")
+        lines = _run_core(ctx, root, "build")
+        if any("新一期调仓已建档" in t for t in lines):
+            ctx.log("新一期 PB-ROE 调仓只算进了网页，没有写回数据库；点“更新财务数据”才会正式存档", "warn")
+        res = _results(ctx, root, None)
+        source = {**_source(lay, root / DB, res), "fingerprint": fp}
+        ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _items(lay: Layout, root: Path, wind: Path, sent: dict[Path, files.Sig]) -> list[files.Item]:
+    """要替换的文件，数据库排第一：它最可能正被别的程序开着，换不了就什么都还没动。"""
+    out = []
+    if files.wal_of(lay.db).is_file():
+        out.append(files.Item(files.wal_of(lay.db), None))
+    out.append(files.Item(lay.db, root / DB))
+    if files.signature(root / WIND) != sent[root / WIND]:  # 证券列表有变化时会重建
+        out.append(files.Item(wind, root / WIND))
+    if not lay.root:
+        return out
+    if lay.params and files.signature(root / PARAMS) != sent[root / PARAMS]:  # 补了新参数
+        out.append(files.Item(lay.params, root / PARAMS))
+    out.append(files.Item(lay.root / BOOK, root / BOOK))
+    # 结果表目录没有 meta.json 时，读取方知道正在写，所以先删它、最后写它
+    live = lay.root / RESULTS
+    names = {p.name for p in (root / RESULTS).glob("*.parquet")}
+    if (live / META_FILE).is_file():
+        out.append(files.Item(live / META_FILE, None))
+    out += [files.Item(p, None) for p in sorted(live.glob("*.parquet")) if p.name not in names]
+    out += [files.Item(live / n, root / RESULTS / n) for n in sorted(names)]
+    out.append(files.Item(live / META_FILE, root / RESULTS / META_FILE))
+    for sub in ("已入库", "更新日志"):
+        for p in sorted((root / "_系统" / sub).glob("*")):
+            dst = lay.root / "_系统" / sub / p.name
+            if p.is_file() and not dst.exists():
+                out.append(files.Item(dst, p))
+    for p in sorted((lay.root / INBOX).glob("*.xls*")):  # 已入库的从收件箱移走，“已入库”里有一份
+        if root / INBOX / p.name in sent and not (root / INBOX / p.name).exists():
+            out.append(files.Item(p, None))
+    return out
+
+
+def fin_update(ctx) -> None:
+    """任务中心和财务筛选页「更新财务数据」。"""
+    lay = _database(ctx)
+    wind = _wind(ctx, lay)
+    books = [wind, *([lay.root / BOOK, lay.root / PARAMS] if lay.root else [])]
+    inbox = []
+    if lay.root:
+        inbox = [p for p in sorted((lay.root / INBOX).glob("*.xls*")) if not p.name.startswith("~$")]
+    _check_closed([*books, *inbox])
+
+    base = files.base_dir(lay.db)
+    work = base / "进行中"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    short = files.need_space(work, int(lay.db.stat().st_size * 2.4) + 300_000_000)
+    if short:
+        raise _blocked(short)
+    root = work / ctx.run_id
+    try:
+        ctx.progress(3, "复制财务数据库和取数表")
+        live = {lay.db: _copy_db(lay, root), wind: files.copy_stable(wind, root / WIND)}
+        _copy_params(ctx, lay, root)
+        for p in inbox:
+            live[p] = files.copy_stable(p, root / INBOX / p.name)
+        if lay.params:
+            live[lay.params] = files.signature(lay.params)
+        copies = [root / WIND, root / PARAMS, *(root / INBOX / p.name for p in inbox)]
+        sent = {p: files.signature(p) for p in copies}
+        ctx.progress(10, "入库和计算，通常一两分钟")
+        lines = _run_core(ctx, root, "update")
+        res = _results(ctx, root, lay.root / BOOK if lay.root else None)
+        doubts = quality_warnings(res, *prev_state(ctx.store))
+        if doubts and not ctx.params.get("force"):
+            raise _blocked(
+                "数据检查有疑问，数据库和网页都没有改动。核对取数表后重跑；确认没问题，到任务中心点“忽略检查运行”",
+                doubts,
+            )
+        for d in doubts:
+            ctx.log(f"已按要求忽略：{d}", "warn")
+        ingest(ctx, res, _source(lay, root / DB, res), [])
+
+        ctx.check_cancel()
+        ctx.progress(94, "备份并替换数据库")
+        _check_closed([*books, *inbox])
+        moved = [p.name for p, s in live.items() if files.signature(p) != s]
+        if moved:
+            raise _blocked(f"更新期间 {'、'.join(moved)} 又被改过，没有覆盖它，请重新运行")
+        backup = base / "备份" / ctx.run_id
+        try:
+            files.publish(_items(lay, root, wind, sent), backup)
+        except files.RecoveryError as e:
+            raise _blocked(str(e)) from e
+        except OSError as e:
+            raise _blocked(
+                f"替换文件没有成功，已恢复成更新前的样子：{e}。可能有别的程序正开着数据库或 Excel"
+            ) from e
+        ctx.log(f"更新前的文件已备份到 {backup}")
+        files.prune(lay.db)
+        notes = [t for t in lines if "未刷新" in t]
+        if notes:
+            ctx.log("取数表里有分表没有刷新，这部分沿用旧数据", "warn")
+        same = any("内容与上次导入完全相同" in t for t in lines)
+        dates = res.meta.get("数据日期") or {}
+        ctx.set_summary(
+            f"行情 {dates.get('行情快照日')} · 一致预期 {dates.get('一致预期日期')} · 财报 {dates.get('财务最新报告期')}"
+            + (" · 取数表和上次相同，只重新计算" if same else "")
+            + (" · 有分表没有刷新，看日志" if notes else "")
+        )
+        ctx.progress(100, "完成")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

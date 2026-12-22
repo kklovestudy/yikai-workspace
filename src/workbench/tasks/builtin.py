@@ -4,6 +4,8 @@
   写 board.overview / rotation / style / topic 四个分页数据集，见 modules/board/pipeline.py；
 - fin.import：读取财务结果（M2），按契约读 wb 导出的 Parquet 结果表 → 写 fin.* 数据集和
   标的主数据 ref.security_master，见 modules/fin/pipeline.py；
+- fin.update：更新财务数据，把刷新好的 Wind 取数表写进 finance.duckdb 并重新计算；fin.build：只用数据库生成
+  财务结果，换了新的数据库时自动运行。见 modules/wb/pipeline.py；
 - quant.import：读取策略结果，按约定读各量化策略写出的 strategy.json → 每个策略一个 quant.<id> 数据集，
   见 modules/quant/pipeline.py；
 - kb.scan：扫描研究知识库（M3），只读各 Obsidian 库第一层公司目录的公司主页和边际变化 →
@@ -33,6 +35,7 @@ from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.modules.quant.pipeline import quant_import
+from workbench.modules.wb.pipeline import fin_build, fin_update
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -129,8 +132,30 @@ REGISTRY: dict[str, TaskDef] = {
             requires=("board_xlsx",),
         ),
         TaskDef(
+            type="fin.update",
+            label="更新财务数据",
+            group="fin",
+            run=fin_update,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="把刷新并保存好的 Wind 取数表写进财务数据库，重新计算财务筛选、兑现率、PB-ROE 和筹码，"
+            "并更新网页。先在副本上算，成功后备份再替换，失败时原文件不动",
+            requires=("finance_db",),
+            params={"force": "忽略数据检查的疑问（个股数量变化大、缺总市值等）"},
+        ),
+        TaskDef(
+            type="fin.build",
+            label="从数据库生成财务结果",
+            group="fin",
+            run=fin_build,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="只用财务数据库算出网页数据，不改数据库。从另一台电脑复制来新的数据库后会自动运行",
+            requires=("finance_db",),
+        ),
+        TaskDef(
             type="fin.import",
-            label="读取财务结果",
+            label="读取财务结果（旧方式）",
             group="fin",
             run=fin_import,
             after=history.capture,

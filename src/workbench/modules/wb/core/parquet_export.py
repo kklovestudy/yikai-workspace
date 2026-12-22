@@ -111,7 +111,7 @@ def _write(df: pd.DataFrame, name: str, out_dir) -> int:
 def master_table(m: pd.DataFrame) -> pd.DataFrame:
     t = _cols(m.sort_values("market_cap", ascending=False), MASTER)
     for c in FLAGS:
-        t[c] = _flag(t[c].fillna(False))
+        t[c] = _flag(t[c].fillna(False)) if c != "is_st" else _flag(t[c].fillna(False))
     t["低估命中数"] = t["低估命中数"].astype("Int8")
     t["兑现型_满足条件数"] = t["兑现型_满足条件数"].astype("Int8")
     for c in ("兑现率_样本年数", "亏损年数"):

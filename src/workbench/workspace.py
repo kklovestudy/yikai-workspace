@@ -49,12 +49,21 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
     "board_xlsx": SourceDecl(
         label="看板取数表", kind="file", hint="Wind 取数的 Excel，例如 database01.xlsx"
     ),
-    "wb_results": SourceDecl(
-        label="财务工作台结果表",
-        kind="dir",
-        hint="wb 导出的 Parquet 结果目录：财务工作台\\导出\\工作台结果",
+    "wind_xlsx": SourceDecl(
+        label="Wind 取数表",
+        kind="file",
+        hint="Wind取数表.xlsx，更新财务数据时读取；放在财务工作台文件夹里的可以不登记",
     ),
-    "finance_db": SourceDecl(label="财务数据库", kind="file", hint="finance.duckdb，工作台只读"),
+    "finance_db": SourceDecl(
+        label="财务数据库",
+        kind="file",
+        hint="finance.duckdb；只在你点“更新财务数据”时写入，写之前先备份",
+    ),
+    "wb_results": SourceDecl(
+        label="财务工作台结果表（可不登记）",
+        kind="dir",
+        hint="旧方式：财务工作台\\导出\\工作台结果。登记了财务数据库就不需要它",
+    ),
     "quant_strategies": SourceDecl(
         label="量化策略目录",
         kind="dir",

@@ -78,6 +78,13 @@ def create_app(
 
             watcher = KbWatcher(state, app.state.tasks)
             watcher.start()
+        # 财务数据库：换了新的一份时自动生成网页数据（技术设计 6.3）
+        db_watcher = None
+        if kb_watch:
+            from workbench.modules.wb.watch import DbWatcher
+
+            db_watcher = DbWatcher(state, app.state.tasks)
+            db_watcher.start()
         # 行情取数：启动后补跑，之后每 10 分钟看是否到了新的应取数日（技术设计 6.5）
         sched = None
         if mkt_auto:
@@ -88,6 +95,8 @@ def create_app(
         yield
         if watcher:
             watcher.stop()
+        if db_watcher:
+            db_watcher.stop()
         if sched:
             sched.stop()
         # uvicorn 退出时：取消还在跑的任务（等待确认的保留到下次启动），结束 SSE 连接

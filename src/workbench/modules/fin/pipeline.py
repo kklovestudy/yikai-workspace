@@ -1,7 +1,8 @@
 """财务结果读取管道（技术设计 6.3）：探测 → 按契约整份读取 → 校验 → 写 fin.* 暂存版本 →
 校验通过即生效（警告级等待确认）→ 合并标的主数据 ref.security_master。
 
-MVP 不在工作台里重算，wb 算好的结果原样落成数据集；名单与《工作台.xlsx》同期对账见
+结果可以来自 wb 导出的目录（fin.import），也可以由 modules/wb 从数据库算出（fin.update、fin.build），
+落成数据集的步骤是同一套（ingest）；名单与《工作台.xlsx》同期对账见
 scripts/reconcile_fin.py。
 """
 
@@ -19,6 +20,7 @@ from workbench.modules.fin.contract import (
     META_DATASET,
     META_FILE,
     TABLES,
+    Results,
     quality_warnings,
     read_results,
 )
@@ -70,17 +72,25 @@ def fin_import(ctx) -> None:
     )
     ctx.check_cancel()
 
-    store = ctx.store
-    prev_main = _prev(store, "fin.stock_main")
-    warnings = quality_warnings(res, _prev_meta(store), prev_main.rows if prev_main else None)
-    meta = res.meta
-    dates = meta.get("数据日期") or {}
     source = {
         "logical_name": "wb_results",
         "folder": str(folder),
         "generated_at": res.generated_at,
-        "host": meta.get("host"),
+        "host": res.meta.get("host"),
     }
+    ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
+
+
+def prev_state(store) -> tuple[dict | None, int | None]:
+    """当前网页数据的元信息和个股数，给 quality_warnings 对比用。"""
+    main = _prev(store, "fin.stock_main")
+    return _prev_meta(store), main.rows if main else None
+
+
+def ingest(ctx, res: Results, source: dict, warnings: list[str]) -> None:
+    """把一份通过契约的结果写成 fin.* 和标的主数据的暂存版本。"""
+    meta = res.meta
+    dates = meta.get("数据日期") or {}
 
     total = len(res.tables) + 2
     for k, (name, df) in enumerate(res.tables.items()):

@@ -110,6 +110,11 @@ function TaskRow({ t, busy, onRun }: { t: TaskTypeInfo; busy: boolean; onRun: (p
             运行（模拟警告）
           </button>
         )}
+        {"force" in t.params && (
+          <button disabled={disabled} title={why ?? t.params.force} onClick={() => onRun({ force: true })}>
+            忽略检查运行
+          </button>
+        )}
         <button className="pri" disabled={disabled} title={why} onClick={() => onRun()}>
           运行
         </button>

@@ -769,6 +769,12 @@ export interface components {
             generated_at: string;
             /** Host */
             host?: string;
+            /** Workbook */
+            workbook?: string | null;
+            /** Notes */
+            notes?: string[];
+            /** 一致预期折扣 */
+            "\u4E00\u81F4\u9884\u671F\u6298\u6263"?: number | null;
             "\u6570\u636E\u65E5\u671F": components["schemas"]["FinDates"];
             /** 基准年 */
             "\u57FA\u51C6\u5E74": number;
@@ -800,6 +806,14 @@ export interface components {
             "\u672C\u671F\u53D8\u52A8"?: string | null;
             /** 相对上期 */
             "\u76F8\u5BF9\u4E0A\u671F"?: string | null;
+            /** 实时监测快照 */
+            "\u5B9E\u65F6\u76D1\u6D4B\u5FEB\u7167"?: string | null;
+            /** 分组规则 */
+            "\u5206\u7EC4\u89C4\u5219"?: string | null;
+            /** 调仓月份 */
+            "\u8C03\u4ED3\u6708\u4EFD"?: number[];
+            /** 错误 */
+            "\u9519\u8BEF"?: string | null;
             /** 参数 */
             "\u53C2\u6570"?: {
                 [key: string]: unknown;

@@ -1,0 +1,308 @@
+"""计算层：从数据库读出 → 单季化 / 兑现率 / 波动率 / DCF 反算 / 低估与兑现型筛选。
+
+所有结果都是 DataFrame，供工作台和报告共用。金额单位：亿元。
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import numpy as np
+import pandas as pd
+
+from . import dcf
+from .config import Params
+
+
+# ================================================================ 读数
+def fin_wide(con, items: list[str] | None = None, since: int = 2018) -> pd.DataFrame:
+    q = "select code, period, item, value from fin_latest where year(period) >= ?"
+    df = con.execute(q, [since]).df()
+    if items:
+        df = df[df["item"].isin(items)]
+    w = df.pivot_table(index=["code", "period"], columns="item", values="value", aggfunc="first").reset_index()
+    w["period"] = pd.to_datetime(w["period"])
+    w["year"] = w["period"].dt.year
+    w["q"] = w["period"].dt.month // 3
+    return w
+
+
+FLOW_ITEMS = ["revenue", "operating_cost", "net_profit_parent", "np_deducted", "selling_expense", "admin_expense",
+              "rd_expense", "fin_expense", "operating_cash_flow", "capex"]
+
+
+def single_quarter(w: pd.DataFrame) -> pd.DataFrame:
+    """累计值 → 单季值（Q1=Q1；Q2=H1−Q1；Q3=Q3−H1；Q4=年报−Q3）。前一期缺失则为空。"""
+    cols = [c for c in FLOW_ITEMS if c in w.columns]
+    w = w.sort_values(["code", "period"]).copy()
+    prev = w.groupby(["code", "year"])[cols].shift(1)
+    prev_q = w.groupby(["code", "year"])["q"].shift(1)
+    sq = w[["code", "period", "year", "q"]].copy()
+    for c in cols:
+        v = w[c] - prev[c]
+        v = v.where(prev_q == w["q"] - 1)
+        sq[c] = np.where(w["q"] == 1, w[c], v)
+    return sq
+
+
+def latest_mkt(con) -> tuple[pd.DataFrame, dt.date | None]:
+    d = con.execute("select max(trade_date) from mkt_snap where item='market_cap'").fetchone()[0]
+    if d is None:
+        return pd.DataFrame(columns=["code"]), None
+    df = con.execute("""
+        select code, item, value from (
+          select *, row_number() over (partition by code, item order by
+                 case source when 'wind' then 1 when 'ifind' then 2 else 3 end) rn
+          from mkt_snap where trade_date = ?) where rn = 1""", [d]).df()
+    return df.pivot_table(index="code", columns="item", values="value").reset_index(), d
+
+
+def consensus_at(con, asof: dt.date | None = None, source="wind_west90") -> tuple[pd.DataFrame, dt.date | None]:
+    """某一快照（默认最新）的 E1..E3 均值与标准差，宽表。"""
+    if asof is None:
+        asof = con.execute("select max(asof_date) from cons_snap where source=?", [source]).fetchone()[0]
+    if asof is None:
+        return pd.DataFrame(columns=["code"]), None
+    df = con.execute("select code, fiscal_year, item, value from cons_snap where asof_date=? and source=?",
+                     [asof, source]).df()
+    df["col"] = df["item"] + "_" + df["fiscal_year"].astype(str)
+    return df.pivot_table(index="code", columns="col", values="value").reset_index(), asof
+
+
+# ================================================================ 兑现率
+def realisation(con, p: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """兑现率 = 全年实际归母净利润 ÷ 当年 Q1 末（3 月 31 日前后）卖方一致预期。
+
+    预期快照选取：同一年度、截止日在 3/1–4/30 之间、离 3/31 最近的一次；
+    同时存在 90 天领先预测与旧库口径时优先 90 天领先预测。
+    返回 (逐年明细长表, 每只股票汇总)。
+    """
+    cons = con.execute("""
+        select code, fiscal_year as y, asof_date, value as e_q1, source,
+               row_number() over (partition by code, fiscal_year order by
+                   case source when 'wind_west90' then 1 else 2 end,
+                   abs(date_diff('day', asof_date, make_date(fiscal_year, 3, 31)))) rn
+        from cons_snap
+        where item = 'np_mean' and year(asof_date) = fiscal_year
+          and month(asof_date) between 3 and 4 and not (month(asof_date) = 4 and day(asof_date) > 30)
+          and source in ('wind_west90', 'wind_legacy')""").df()
+    cons = cons[cons["rn"] == 1]
+    act = con.execute("""
+        select code, year(period) as y, value as act from fin_latest
+        where item = 'net_profit_parent' and month(period) = 12 and day(period) = 31""").df()
+    d = cons.merge(act, on=["code", "y"], how="inner")
+    d = d[d["e_q1"] > 0]
+    d["ratio"] = d["act"] / d["e_q1"]
+    years = int(p["my_years"])
+    last_full = int(act["y"].max()) if len(act) else dt.date.today().year - 1
+    recent = d[d["y"] > last_full - years]
+    g = recent.groupby("code")["ratio"]
+    s = pd.DataFrame({
+        "兑现率_样本年数": g.count(),
+        "兑现率_中位数": g.median(),
+        "兑现率_均值": g.mean(),
+        "兑现率_最差": g.min(),
+        "兑现率_最好": g.max(),
+        "兑现率_±10%内占比": recent.assign(h=(recent["ratio"] - 1).abs() <= 0.10).groupby("code")["h"].mean(),
+    }).reset_index()
+    return d.sort_values(["code", "y"]), s
+
+
+def earnings_volatility(con, p: Params) -> pd.DataFrame:
+    """业绩波动率 = 最近 N 年归母净利润对数增速的标准差（任一年亏损则记“曾亏损”，不计算）。"""
+    n = int(p["my_vol_years"])
+    a = con.execute("""select code, year(period) as y, value as np from fin_latest
+                       where item='net_profit_parent' and month(period)=12""").df()
+    if a.empty:
+        return pd.DataFrame(columns=["code"])
+    last = int(a["y"].max())
+    a = a[a["y"] > last - n].sort_values(["code", "y"])
+
+    def one(s):
+        v = s["np"].values
+        loss = int((v <= 0).sum())
+        if len(v) < 3:
+            return pd.Series({"业绩波动率": np.nan, "亏损年数": loss, "波动率样本年数": len(v)})
+        if loss:
+            return pd.Series({"业绩波动率": np.nan, "亏损年数": loss, "波动率样本年数": len(v)})
+        return pd.Series({"业绩波动率": float(np.std(np.diff(np.log(v)), ddof=1)), "亏损年数": 0,
+                          "波动率样本年数": len(v)})
+
+    return a.groupby("code")[["np"]].apply(one).reset_index()
+
+
+# ================================================================ 主表：估值 + 叙事 + 筛选
+def master(con, p: Params) -> dict:
+    sec = con.execute("select code, name, sw_l1, is_st, list_date from security where coalesce(active, true)").df()
+    mkt, mkt_date = latest_mkt(con)
+    cons, cons_date = consensus_at(con)
+    base = p.base_year(cons_date or dt.date.today())
+    y1, y2, y3 = base + 1, base + 2, base + 3
+
+    # 最新一期资产负债表（以归母权益有值的最新报告期为准）
+    bs_items = ["equity_parent", "cash", "trading_fin_assets", "lt_loan", "bonds_payable", "total_assets",
+                "total_liabilities", "st_loan", "ncl_due_1y"]
+    bs = con.execute(f"""
+        with e as (select code, max(period) as period from fin_latest where item='equity_parent' group by code)
+        select f.code, e.period as bs_period, f.item, f.value from fin_latest f join e using (code, period)
+        where f.item in ({",".join("'" + i + "'" for i in bs_items)})""").df()
+    bsw = bs.pivot_table(index=["code", "bs_period"], columns="item", values="value").reset_index()
+
+    ann = con.execute(f"""select code, year(period) as y, item, value from fin_latest
+        where month(period)=12 and item in ('net_profit_parent','payout_ratio','dps_pretax')
+          and year(period) between {base - 1} and {base}""").df()
+    annw = ann.pivot_table(index="code", columns=["item", "y"], values="value")
+    annw.columns = [f"{a}_{b}" for a, b in annw.columns]
+    annw = annw.reset_index()
+
+    m = sec.merge(mkt, on="code", how="left").merge(bsw, on="code", how="left") \
+        .merge(annw, on="code", how="left").merge(cons, on="code", how="left")
+    for c in [f"np_mean_{y}" for y in (y1, y2, y3)] + [f"np_std_{y3}", f"net_profit_parent_{base}",
+                                                        f"payout_ratio_{base}", f"dps_pretax_{base}",
+                                                        "market_cap", "total_shares", "dy_ttm"] + bs_items:
+        if c not in m:
+            m[c] = np.nan
+
+    m["E0"] = m[f"net_profit_parent_{base}"]
+    m["E1"], m["E2"], m["E3"] = m[f"np_mean_{y1}"], m[f"np_mean_{y2}"], m[f"np_mean_{y3}"]
+    hc = float(p["e_haircut"])
+    E1, E2, E3 = m["E1"] * hc, m["E2"] * hc, m["E3"] * hc
+    V = m["market_cap"]
+    m["分歧度"] = m[f"np_std_{y3}"] / m["E3"].abs()
+    m.loc[m[f"np_std_{y3}"] <= 0, "分歧度"] = np.nan
+    m["动态PE"] = np.where(E1 > 0, V / E1, np.nan)
+
+    N, t1, g = int(p["N"]), int(p["t1"]), float(p["g"])
+    for tag, r in p.rates.items():
+        L, mode = dcf.solve_L(V, E1, E2, E3, r, g, N, t1)
+        m[f"L_{tag}"] = L
+        m[f"mode_{tag}"] = mode
+        m[f"L/E3_{tag}"] = np.where(E3 > 0, L / E3, np.nan)
+    m["L/E0"] = np.where(m["E0"] > 0, m["L_mid"] / m["E0"], np.nan)
+    m["过渡期年化增速"] = np.where((E3 > 0) & (m["L_mid"] > 0), (m["L_mid"] / E3) ** (1 / N) - 1, np.nan)
+    th = [float(p[f"nt_{i}"]) for i in range(5)]
+    m["叙事类型"] = [dcf.narrative(le, e0, e1, md, th) for le, e0, e1, md in
+                   zip(m["L/E3_mid"], m["E0"], E1, m["mode_mid"])]
+    m["商业模式"] = m["code"].map(p.biz_models).fillna("")
+
+    # ---- 估值类
+    fin_ind = p.financial_industries
+    is_fin = m["sw_l1"].isin(fin_ind)
+    m["PB"] = np.where(m["equity_parent"] > 0, V / m["equity_parent"], np.nan)
+    tfa = m["trading_fin_assets"]
+    m["交易性金融资产缺失"] = tfa.isna() & m["cash"].notna()
+    m["净现金"] = (m["cash"].fillna(0) + tfa.fillna(0) - m["lt_loan"].fillna(0) - m["bonds_payable"].fillna(0))
+    m.loc[m["cash"].isna() | is_fin, "净现金"] = np.nan
+    m["净现金/总市值"] = m["净现金"] / V
+    m["预测PE"] = m["动态PE"]
+    payout = m[f"payout_ratio_{base}"] / 100
+    alt = m[f"dps_pretax_{base}"] * m["total_shares"] / m["E0"]
+    payout = payout.where(payout.notna(), alt.where(m["E0"] > 0))
+    m["分红率"] = payout
+    m["预测股息率"] = np.where((E1 > 0) & (payout >= 0), E1 * payout / V, np.nan)
+    m["股息率TTM"] = m["dy_ttm"] / 100
+
+    # ---- 兑现率 & 波动率
+    real_detail, real = realisation(con, p)
+    vol = earnings_volatility(con, p)
+    m = m.merge(real, on="code", how="left").merge(vol, on="code", how="left")
+
+    # 兑现折扣版 L/E3：E1..E3 × 个股历史兑现率中位数（限制在 0.5–1.2）
+    disc = m["兑现率_中位数"].clip(0.5, 1.2).where(m["兑现率_样本年数"] >= int(p["my_min_years"]))
+    Ld, md = dcf.solve_L(V, E1 * disc, E2 * disc, E3 * disc, p.rates["mid"], g, N, t1)
+    m["L/E3_兑现折扣"] = np.where((E3 * disc) > 0, Ld / (E3 * disc), np.nan)
+
+    # ---- 兑现型：模板规则
+    m["兑现型_模板规则"] = (
+        m["动态PE"].between(float(p["tpl_pe_min"]), float(p["tpl_pe_max"]))
+        & m["L/E3_mid"].between(float(p["tpl_le3_min"]), float(p["tpl_le3_max"]))
+        & (m["E0"] > 0) & (E1 >= m["E0"] * float(p["tpl_e1e0_min"]))
+        & (m["分歧度"].isna() | (m["分歧度"] <= float(p["tpl_div_max"])))
+        & (m["mode_mid"] == "geo"))
+    # ---- 兑现型：我的规则（L/E3 + 兑现率 + 波动率）
+    c_le3 = m["L/E3_mid"].between(float(p["my_le3_min"]), float(p["my_le3_max"]))
+    c_real = (m["兑现率_样本年数"] >= int(p["my_min_years"])) & (m["兑现率_中位数"] >= float(p["my_real_med_min"])) \
+        & (m["兑现率_最差"] >= float(p["my_real_worst_min"]))
+    c_vol = m["业绩波动率"] <= float(p["my_vol_max"])
+    m["条件_L/E3"], m["条件_兑现率"], m["条件_波动率"] = c_le3, c_real, c_vol
+    m["兑现型_我的规则"] = c_le3 & c_real & c_vol & (m["mode_mid"] == "geo")
+    m["兑现型_满足条件数"] = c_le3.astype(int) + c_real.astype(int) + c_vol.astype(int)
+
+    # ---- 低估命中
+    m["命中_PB"] = m["PB"] < float(p["pb_max"])
+    m["命中_净现金"] = m["净现金/总市值"] >= float(p["netcash_min"])
+    m["命中_预测股息率"] = m["预测股息率"] >= float(p["fdy_min"])
+    m["命中_预测PE"] = m["预测PE"].between(float(p["fpe_min"]), float(p["fpe_max"]))
+    m["低估命中数"] = m[["命中_PB", "命中_净现金", "命中_预测股息率", "命中_预测PE"]].sum(axis=1)
+
+    if p.exclude_st:
+        m["纳入筛选"] = ~m["is_st"].fillna(False)
+    else:
+        m["纳入筛选"] = True
+
+    meta = {"mkt_date": mkt_date, "cons_date": cons_date, "base": base, "years": (y1, y2, y3),
+            "haircut": hc}
+    return {"master": m, "real_detail": real_detail, "meta": meta}
+
+
+# ================================================================ 季报跟踪
+def quarterly_tracking(con, p: Params, w: pd.DataFrame | None = None) -> pd.DataFrame:
+    """最新报告期：单季同比、YTD 对全年一致预期的完成度（与去年同期季节性对比）。"""
+    if w is None:
+        w = fin_wide(con, ["revenue", "net_profit_parent", "operating_cash_flow"], since=dt.date.today().year - 3)
+    sq = single_quarter(w)
+    latest = w.groupby("code")["period"].max().rename("最新报告期").reset_index()
+    cur = w.merge(latest, left_on=["code", "period"], right_on=["code", "最新报告期"])
+    cur = cur[["code", "period", "year", "q", "revenue", "net_profit_parent", "operating_cash_flow"]]
+    cur.columns = ["code", "period", "year", "q", "YTD营收", "YTD归母净利", "YTD经营现金流"]
+    ly = w[["code", "year", "q", "revenue", "net_profit_parent"]].copy()
+    ly["year"] += 1
+    ly.columns = ["code", "year", "q", "去年同期YTD营收", "去年同期YTD归母净利"]
+    lya = w[w["q"] == 4][["code", "year", "net_profit_parent"]].copy()
+    lya["year"] += 1
+    lya.columns = ["code", "year", "去年全年归母净利"]
+    t = cur.merge(ly, on=["code", "year", "q"], how="left").merge(lya, on=["code", "year"], how="left")
+    s_now = sq[["code", "year", "q", "revenue", "net_profit_parent"]].rename(
+        columns={"revenue": "单季营收", "net_profit_parent": "单季归母净利"})
+    s_ly = s_now.copy()
+    s_ly["year"] += 1
+    s_ly = s_ly.rename(columns={"单季营收": "去年同季营收", "单季归母净利": "去年同季归母净利"})
+    t = t.merge(s_now, on=["code", "year", "q"], how="left").merge(s_ly, on=["code", "year", "q"], how="left")
+    cons, _ = consensus_at(con)
+    t["当年一致预期"] = [cons.set_index("code").get(f"np_mean_{y}", pd.Series(dtype=float)).get(c, np.nan)
+                    if len(cons) else np.nan for c, y in zip(t["code"], t["year"])]
+
+    def yoy(a, b):
+        return np.where(b > 0, a / b - 1, np.nan)
+
+    t["单季营收同比"] = yoy(t["单季营收"], t["去年同季营收"])
+    t["单季归母同比"] = yoy(t["单季归母净利"], t["去年同季归母净利"])
+    t["YTD归母同比"] = yoy(t["YTD归母净利"], t["去年同期YTD归母净利"])
+    t["完成度"] = np.where(t["当年一致预期"] > 0, t["YTD归母净利"] / t["当年一致预期"], np.nan)
+    t["去年同期完成度"] = np.where(t["去年全年归母净利"] > 0, t["去年同期YTD归母净利"] / t["去年全年归母净利"], np.nan)
+    t["剩余需完成"] = t["当年一致预期"] - t["YTD归母净利"]
+    rem_ly = t["去年全年归母净利"] - t["去年同期YTD归母净利"]
+    t["剩余期隐含同比"] = np.where((rem_ly > 0) & (t["q"] < 4), t["剩余需完成"] / rem_ly - 1, np.nan)
+    t["季节性外推全年"] = np.where(t["去年同期完成度"] > 0.15, t["YTD归母净利"] / t["去年同期完成度"], np.nan)
+    t["外推/一致预期"] = np.where(t["当年一致预期"] > 0, t["季节性外推全年"] / t["当年一致预期"], np.nan)
+    return t
+
+
+def industry_summary(m: pd.DataFrame) -> pd.DataFrame:
+    x = m[m["纳入筛选"] & m["sw_l1"].notna()].copy()
+    x["E3_pos"] = x["E3"].where(x["mode_mid"] == "geo")
+    x["L_pos"] = x["L_mid"].where(x["mode_mid"] == "geo")
+    g = x.groupby("sw_l1")
+    out = pd.DataFrame({
+        "公司数": g.size(),
+        "总市值": g["market_cap"].sum(),
+        "有预期公司数": g["E3_pos"].count(),
+        "合计E3": g["E3_pos"].sum(),
+        "合计L(10%)": g["L_pos"].sum(),
+        "PB中位数": g["PB"].median(),
+        "动态PE中位数": g["动态PE"].median(),
+        "兑现率中位数": g["兑现率_中位数"].median(),
+        "低估命中≥2家数": g["低估命中数"].apply(lambda s: int((s >= 2).sum())),
+        "兑现型(我的规则)家数": g["兑现型_我的规则"].sum(),
+    })
+    out["合计L/E3"] = out["合计L(10%)"] / out["合计E3"]
+    return out.reset_index().sort_values("总市值", ascending=False)
