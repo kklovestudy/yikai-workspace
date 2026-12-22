@@ -63,9 +63,10 @@ if exist "%STAMP%" del "%STAMP%"
 "%UV%" pip sync --no-config --offline --no-cache --no-index --find-links wheels --require-hashes --link-mode copy --compile-bytecode --python ".venv\Scripts\python.exe" "wheels\requirements.txt" || goto install_failed
 rem Relative to site-packages, so it needs no build step.
 >".venv\Lib\site-packages\workbench.pth" echo ..\..\..\src
-rem Verify, and let antivirus scan the libraries now instead of during the 15 s startup check.
+rem Verify, and let antivirus scan the libraries now instead of during the startup check.
 ".venv\Scripts\python.exe" -c "import workbench.server" || goto install_failed
 copy /b /y "wheels\requirements.txt" "%STAMP%" >nul || goto install_failed
+set "FIRST_RUN=1"
 goto run
 
 :install_failed
@@ -81,5 +82,11 @@ exit /b 1
 if errorlevel 1 (
   if not "%WORKBENCH_NO_PAUSE%"=="1" pause
   exit /b 1
+)
+rem Keep the address on screen after the first install, in case no window shows up.
+if defined FIRST_RUN if not "%WORKBENCH_NO_PAUSE%"=="1" (
+  echo.
+  echo Setup finished. You can close this window, the workbench keeps running.
+  pause
 )
 endlocal
