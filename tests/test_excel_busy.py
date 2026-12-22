@@ -36,16 +36,24 @@ def test_lock_file_means_open_elsewhere(xlsx):
 
 
 def test_share_violation_reported(xlsx, monkeypatch):
-    monkeypatch.setattr(excel, "_try_exclusive", lambda p: excel.ERROR_SHARING_VIOLATION)
+    monkeypatch.setattr(excel, "_try_open", lambda p: excel.ERROR_SHARING_VIOLATION)
     r = check_excel_busy(xlsx)
     assert r.state == "locked" and r.busy
+
+
+def test_locked_message_names_the_program(xlsx, monkeypatch):
+    monkeypatch.setattr(excel, "_try_open", lambda p: excel.ERROR_SHARING_VIOLATION)
+    monkeypatch.setattr(excel, "_holders", lambda p: ["某同步盘"])
+    assert "某同步盘" in check_excel_busy(xlsx).detail
+    monkeypatch.setattr(excel, "_holders", lambda p: [])
+    assert "没查到是哪个程序" in check_excel_busy(xlsx).detail
 
 
 def test_stale_lock_on_windows_logic(xlsx, monkeypatch):
     """模拟 Windows：锁文件在但没人持有，主文件也能独占打开 → 残留锁，不阻断。"""
     (xlsx.parent / "~$database01.xlsx").write_bytes(b"owner")
     monkeypatch.setattr(excel.os, "name", "nt")
-    monkeypatch.setattr(excel, "_try_exclusive", lambda p: 0)
+    monkeypatch.setattr(excel, "_try_open", lambda p: 0)
     r = check_excel_busy(xlsx)
     assert r.state == "stale_lock" and not r.busy
 
@@ -55,13 +63,13 @@ def test_held_lock_on_windows_logic(xlsx, monkeypatch):
     lock.write_bytes(b"owner")
     monkeypatch.setattr(excel.os, "name", "nt")
     monkeypatch.setattr(
-        excel, "_try_exclusive", lambda p: excel.ERROR_SHARING_VIOLATION if p == lock else 0
+        excel, "_try_open", lambda p: excel.ERROR_SHARING_VIOLATION if p == lock else 0
     )
     assert check_excel_busy(xlsx).state == "open_in_excel"
 
 
 def test_probe_path_reports_busy(xlsx, monkeypatch):
-    monkeypatch.setattr(excel, "_try_exclusive", lambda p: excel.ERROR_SHARING_VIOLATION)
+    monkeypatch.setattr(excel, "_try_open", lambda p: excel.ERROR_SHARING_VIOLATION)
     r = _probe_path(str(xlsx), "file")
     assert r["state"] == "busy" and "占用" in r["detail"]
 
@@ -69,7 +77,7 @@ def test_probe_path_reports_busy(xlsx, monkeypatch):
 def test_probe_path_ignores_non_excel(tmp_path, monkeypatch):
     f = tmp_path / "finance.duckdb"
     f.write_bytes(b"x")
-    monkeypatch.setattr(excel, "_try_exclusive", lambda p: excel.ERROR_SHARING_VIOLATION)
+    monkeypatch.setattr(excel, "_try_open", lambda p: excel.ERROR_SHARING_VIOLATION)
     assert _probe_path(str(f), "file")["state"] == "ok"
 
 
@@ -134,6 +142,16 @@ def test_windows_writer_or_exclusive_is_detected(xlsx, access, share):
     finally:
         close()
     assert check_excel_busy(xlsx).state == "free"
+
+
+@win_only
+def test_windows_holders_finds_this_process(xlsx):
+    assert excel._holders(xlsx) == []
+    close = _win_hold(xlsx, READ | WRITE, SHARE_ALL)
+    try:
+        assert excel._holders(xlsx)  # 就是正在跑测试的 Python
+    finally:
+        close()
 
 
 @win_only
