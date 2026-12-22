@@ -12,7 +12,7 @@
 yikai-workspace/
 ├── src/workbench/          # Python 代码包
 │   ├── server.py           # 工作台后端入口（FastAPI，只监听 127.0.0.1）
-│   ├── launcher.py         # python -m workbench start / serve / stop
+│   ├── launcher.py         # python -m workbench start / serve / stop / gateway
 │   ├── api/                # REST 接口（/api/...）
 │   ├── env.py              # 本机环境目录与 env.yaml
 │   ├── workspace.py        # 工作区目录与 workspace.yaml
@@ -41,7 +41,7 @@ yikai-workspace/
 
 - **工作区**：你的研究设置（股票池、数据源逻辑名、快照），位置在首次启动向导里自选，例如 `D:\投研工作区`，可以整个复制到别的电脑。
   其中 `history/ratings/` 每天留一份评级和目标价（CSV，可用 Excel 打开），丢了补不回来，请定期备份工作区。
-- **本机环境目录**：`%LOCALAPPDATA%\InvestWorkbench\`，记这台电脑上的数据源路径（`env.yaml`）、日志、缓存，不复制。
+- **本机环境目录**：`%LOCALAPPDATA%\InvestWorkbench\`，记这台电脑上的数据源路径和模型网关设置（`env.yaml`）、网关 Key（`gateway.secret`）、日志、缓存，不复制。
 
 ## 启动工作台
 
@@ -62,6 +62,11 @@ yikai-workspace/
 
 > 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
+
+### 接入本机 AI 模型网关（可选）
+
+工作台可以连接你电脑上的 Magpie 或其他 OpenAI 兼容网关，默认关闭，在数据中心的“本机 AI 模型网关”里按三步设置。
+接入步骤、隐私边界和调用记录见 [docs/tech/模型网关.md](docs/tech/模型网关.md)。应急关闭：`.venv\Scripts\python.exe -m workbench gateway off`。
 
 ### 开发机
 
@@ -124,4 +129,5 @@ uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版�
 | --- | --- |
 | `IFIND_REFRESH_TOKEN` | iFinD 数据接口 refresh_token，在 [官网](https://quantapi.10jqka.com.cn) 账号详情获取 |
 | `IFIND_ACCESS_TOKEN` | 可选，已有有效 access_token 时填写 |
+| `WORKBENCH_GATEWAY_API_KEY` | 可选，本机模型网关的 Key。要设成系统环境变量，写在 `.env` 里工作台读不到；也可以在数据中心填写 |
 | `DATA_DIR` / `OUTPUT_DIR` | 可选，数据与产出目录，默认仓库内 `data/`、`output/` |

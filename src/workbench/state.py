@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from workbench.env import EnvConfig, load_env, save_env
+from workbench.env import EnvConfig, load_env, update_env
 from workbench.sources.excel import EXCEL_SUFFIXES, check_excel_busy
 from workbench.workspace import (
     SourceDecl,
@@ -78,8 +78,7 @@ class AppState:
             self._switch_to(path)
 
     def _switch_to(self, path: Path) -> None:
-        self.env = self.env.model_copy(update={"workspace": str(path)})
-        save_env(self.env)
+        self.env = update_env(workspace=str(path))
         self._open_from_env()
 
     def update_workspace(self, cfg: WorkspaceConfig) -> None:
@@ -101,9 +100,7 @@ class AppState:
                     sources[k] = v.strip()
                 else:
                     sources.pop(k, None)
-            self.env = self.env.model_copy(update={"sources": sources})
-            save_env(self.env)
-            self.env = load_env()
+            self.env = update_env(sources=sources)
 
     def add_source(self, name: str, decl: SourceDecl, path: str | None) -> None:
         """声明逻辑名（已有则保留）并可同时登记本机路径，整个过程持锁。"""

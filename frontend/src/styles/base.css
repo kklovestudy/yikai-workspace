@@ -18,7 +18,7 @@ button.warn { background: var(--claret); border-color: var(--claret); color: var
 button.ghost { border-color: transparent; background: transparent; }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
-input[type="text"], input[type="search"], select {
+input[type="text"], input[type="search"], input[type="password"], select {
   border: 1px solid var(--line); background: var(--panel); border-radius: 0;
   padding: 6px 8px; min-height: 34px; font-size: 14px;
 }
@@ -99,7 +99,7 @@ kbd { font: 12px/1 inherit; border: 1px solid var(--line); padding: 2px 5px; mar
 .opt { border: 1px solid var(--line); padding: 12px; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; background: var(--panel); text-align: left; }
 .opt.on { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.row > input[type="text"] { flex: 1; }
+.row > input[type="text"], .row > input[type="password"] { flex: 1; }
 
 .srcgrid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 .scard { border: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); }

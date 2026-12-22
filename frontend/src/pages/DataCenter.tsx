@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { useAcceptDb, useDbGuard } from "../api/home";
 import { useDataGroups, useDatasetSample, useGroupRollback, useSystemStatus, type DataGroup } from "../api/hooks";
 import type { DatasetInfo } from "../api/types";
+import { GatewayPanel } from "../components/GatewayPanel";
 import { MktPanel } from "../components/MktPanel";
 import { AddObsidianLib, SourceRow } from "../components/SourceRows";
 import { AppLevelList } from "../components/Status";
@@ -41,6 +42,7 @@ export function DataCenter() {
       </div>
       {s.workspace && <div className="fin"><MktPanel /></div>}
       {s.workspace && <Catalog />}
+      <GatewayPanel />
       <div className="grid g2">
         <div className="card">
           <div className="ch"><h3>应用在这台电脑上的可用级别</h3></div>
