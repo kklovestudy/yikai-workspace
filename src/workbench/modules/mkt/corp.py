@@ -49,14 +49,14 @@ def adjust(code: str, actions: list[dict], closes: list[tuple[str, float]], sinc
     explained: set[str] = set()
     mine = sorted((a for a in actions if since < a["ex_date"] <= until), key=lambda a: a["ex_date"])
     for ex, rows in groupby(mine, key=lambda a: a["ex_date"]):
-        rows = list(rows)
-        text = "；".join(r["text"] for r in rows)
-        if any(r["share_ratio"] is None for r in rows):
+        same = list(rows)
+        text = "；".join(r["text"] for r in same)
+        if any(r["share_ratio"] is None for r in same):
             out.blocked = f"疑似除权，不计算空间：{ex} 的方案“{text}”读不出比例，请核对后更新目标价和评级日期"
             return out
-        ratio = sum(r["share_ratio"] for r in rows)
-        cash = sum(r["cash"] or 0.0 for r in rows)
-        paid = sum(r["share_ratio"] * r["rights_price"] for r in rows if r["rights_price"])
+        ratio = sum(r["share_ratio"] for r in same)
+        cash = sum(r["cash"] or 0.0 for r in same)
+        paid = sum(r["share_ratio"] * r["rights_price"] for r in same if r["rights_price"])
         i = bisect_left(days, ex)
         base = closes[i - 1][1] - cash if i > 0 else None  # 除息后、送转配股前
         after = closes[i] if i < len(days) and days[i] <= until else None
