@@ -1,10 +1,10 @@
 // 个股页“数据日期”条：本页每类数字的日期和来源，日期对不上时单独提示。
 import type { StockPayload } from "../api/fin";
-import type { RatingRow } from "../api/kb";
+import type { Profile } from "../api/kb";
 import { useQuote } from "../api/mkt";
 import { dateGaps, priceDay, stockSources } from "../lib/provenance";
 
-export function DataDates({ code, d, profile }: { code: string; d?: StockPayload; profile?: RatingRow }) {
+export function DataDates({ code, d, profile }: { code: string; d?: StockPayload; profile?: Profile }) {
   const q = useQuote(code);
   const xs = stockSources(d, q.data, profile);
   const gaps = dateGaps(d, q.data, profile);

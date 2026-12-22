@@ -16,12 +16,13 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.codes import CodeError, normalize
 from workbench.modules.mkt.pipeline import TASK_TYPE, universe
 from workbench.modules.mkt.views import MktData, status, stock_quote
-from workbench.tasks.manager import TaskConflict, TaskError
+from workbench.tasks.manager import RunInfo, TaskConflict, TaskError
 from workbench.workspace import WATCH_GROUPS, MktConfig
 
 log = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ def _ws(state):
     return ws
 
 
-@router.get("/mkt/status")
+@router.get("/mkt/status", responses=s.doc(s.MktStatus))
 def mkt_status(tasks: TasksDep, state: StateDep) -> dict:
     ws = _ws(state)
     store = tasks.store()
@@ -71,7 +72,7 @@ def _export(tasks, state) -> None:
         log.warning("股票池清单没有更新", exc_info=True)
 
 
-@router.get("/pool")
+@router.get("/pool", responses=s.doc(s.PoolPayload))
 def get_pool(tasks: TasksDep, state: StateDep) -> dict:
     ws = _ws(state)
     try:
@@ -80,7 +81,7 @@ def get_pool(tasks: TasksDep, state: StateDep) -> dict:
         raise HTTPException(409, str(e)) from e
 
 
-@router.get("/pool/track")
+@router.get("/pool/track", responses=s.doc(s.TrackPayload))
 def track_group(tasks: TasksDep, state: StateDep, group: str = WATCH_GROUPS[0]) -> dict:
     """首页「核心跟踪」：一个自选分组的最新收盘、涨跌和估值。"""
     ws = _ws(state)
@@ -116,7 +117,7 @@ def _group(group: str | None) -> str | None:
     return group
 
 
-@router.post("/pool/watchlist")
+@router.post("/pool/watchlist", responses=s.doc(s.WatchAdded))
 def add_watch_batch(body: WatchBatch, tasks: TasksDep, state: StateDep) -> dict:
     """筛选表勾选后一次加多只；有一个代码认不出来就整批不加。"""
     _ws(state)
@@ -125,7 +126,7 @@ def add_watch_batch(body: WatchBatch, tasks: TasksDep, state: StateDep) -> dict:
     return out
 
 
-@router.put("/pool/watchlist/{code}")
+@router.put("/pool/watchlist/{code}", responses=s.doc(s.WatchState))
 def add_watch(code: str, tasks: TasksDep, state: StateDep, body: WatchBody | None = None) -> dict:
     _ws(state)
     c = _codes([code])[0]
@@ -134,7 +135,7 @@ def add_watch(code: str, tasks: TasksDep, state: StateDep, body: WatchBody | Non
     return {"code": c, "watched": True, "group": group}
 
 
-@router.delete("/pool/watchlist/{code}")
+@router.delete("/pool/watchlist/{code}", responses=s.doc(s.WatchState))
 def remove_watch(code: str, tasks: TasksDep, state: StateDep) -> dict:
     _ws(state)
     c = _codes([code])[0]
@@ -143,7 +144,7 @@ def remove_watch(code: str, tasks: TasksDep, state: StateDep) -> dict:
     return {"code": c, "watched": False, "group": ""}
 
 
-@router.get("/stocks/{code}/quote")
+@router.get("/stocks/{code}/quote", responses=s.doc(s.QuotePayload))
 def stock_quote_api(code: str, tasks: TasksDep, state: StateDep, years: int = 1) -> dict:
     from workbench.modules.fin.views import FinData, NoData, resolve_code, stock_payload
 
@@ -169,7 +170,7 @@ def stock_quote_api(code: str, tasks: TasksDep, state: StateDep, years: int = 1)
     return out
 
 
-@router.post("/stocks/{code}/pull")
+@router.post("/stocks/{code}/pull", responses=s.doc(RunInfo))
 def stock_pull(code: str, tasks: TasksDep) -> dict:
     try:
         c = normalize(code)

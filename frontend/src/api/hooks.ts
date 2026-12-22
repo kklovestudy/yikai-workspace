@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { DatasetInfo, LogLine, RunInfo, SystemStatus, TasksOverview } from "./types";
+import type { Raw, DatasetInfo, LogLine, RunInfo, SystemStatus, TasksOverview } from "./types";
 
 export const STATUS_KEY = ["system", "status"] as const;
 export const TASKS_KEY = ["tasks"] as const;
@@ -70,16 +70,7 @@ export function useRollback() {
   });
 }
 
-export interface DataGroup {
-  key: string;
-  label: string;
-  action: string;
-  where: "workspace" | "local";
-  datasets: DatasetInfo[];
-  last_run: string | null;
-  last_ids: string[];
-  can_rollback: boolean;
-}
+export type DataGroup = Omit<Raw<"DataGroup">, "datasets"> & { datasets: DatasetInfo[] };
 
 export function useDataGroups() {
   return useQuery({
@@ -91,7 +82,7 @@ export function useDataGroups() {
 export function useGroupRollback() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (key: string) => api.post<{ rolled_back: Record<string, string> }>(`/api/datasets/groups/${encodeURIComponent(key)}/rollback`),
+    mutationFn: (key: string) => api.post<Raw<"GroupRolledBack">>(`/api/datasets/groups/${encodeURIComponent(key)}/rollback`),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
@@ -99,14 +90,7 @@ export function useGroupRollback() {
   });
 }
 
-export interface DatasetSample {
-  files: string[];
-  file: string | null;
-  total: number | null;
-  dtypes?: Record<string, string>;
-  columns: string[];
-  rows: (string | number | null)[][];
-}
+export type DatasetSample = Raw<"DatasetSample">;
 
 export function useDatasetSample(id: string | null) {
   return useQuery({

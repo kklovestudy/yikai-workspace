@@ -8,6 +8,32 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AhPremium */
+        AhPremium: {
+            /** A Price */
+            a_price: number;
+            /** A Date */
+            a_date: string;
+            /** H Date */
+            h_date: string | null;
+            /** H Price Cny */
+            h_price_cny: number;
+            /** Premium */
+            premium: number;
+            /** Process */
+            process: string;
+        };
+        /** AppHit */
+        AppHit: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Path */
+            path: string;
+            /** Py */
+            py: string;
+        };
         /** AppStatus */
         AppStatus: {
             /** Id */
@@ -35,6 +61,323 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** Brief */
+        Brief: {
+            /** Today */
+            today: string;
+            /** Freshness */
+            freshness: components["schemas"]["Freshness"][];
+            coverage: components["schemas"]["BriefCoverage"] | null;
+            catalysts: components["schemas"]["BriefCatalysts"] | null;
+            changes: components["schemas"]["BriefChanges"] | null;
+            /** Kb Reason */
+            kb_reason: string | null;
+            finance_db: components["schemas"]["DbGuard"];
+        };
+        /**
+         * BriefCatalysts
+         * @description broad：日期宽泛（跨度超过 days 天）且区间覆盖今天的，单独一栏。
+         */
+        BriefCatalysts: {
+            /** Upcoming */
+            upcoming: components["schemas"]["Catalyst"][];
+            /** Broad */
+            broad: components["schemas"]["Catalyst"][];
+            /** Overdue */
+            overdue: components["schemas"]["Catalyst"][];
+            /** Days */
+            days: number;
+        };
+        /** BriefChange */
+        BriefChange: {
+            /** Vault */
+            vault: string;
+            /** Vault Dir */
+            vault_dir: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Date */
+            date: string;
+            /** Seq */
+            seq: number;
+            /** Title */
+            title: string;
+            /** Direction */
+            direction: string;
+            /** Direction Raw */
+            direction_raw: string;
+            /** Path */
+            path: string;
+        };
+        /** BriefChanges */
+        BriefChanges: {
+            /** Rows */
+            rows: components["schemas"]["BriefChange"][];
+            /** Days */
+            days: number;
+            /** Since */
+            since: string;
+        };
+        /** BriefCoverage */
+        BriefCoverage: {
+            /** Rows */
+            rows: components["schemas"]["CoverageRow"][];
+            /** Price Date */
+            price_date: string | null;
+            /** Levels */
+            levels: string[];
+            /** Buy Min */
+            buy_min: number;
+            /** Sell Max */
+            sell_max: number;
+        };
+        /** Catalyst */
+        Catalyst: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Event */
+            event: string;
+            /** Date Raw */
+            date_raw: string;
+            /** Start */
+            start: string;
+            /** Due */
+            due: string;
+            /** Type */
+            type: string;
+            /** Status */
+            status: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Path */
+            path: string;
+            /** Company Id */
+            company_id: string;
+            /** Vault Dir */
+            vault_dir: string;
+        };
+        /** CatalystBase */
+        CatalystBase: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Event */
+            event: string;
+            /** Date Raw */
+            date_raw: string;
+            /** Start */
+            start: string;
+            /** Due */
+            due: string;
+            /** Type */
+            type: string;
+            /** Status */
+            status: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Path */
+            path: string;
+            /** Company Id */
+            company_id: string;
+        };
+        /** Change */
+        Change: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Event Id */
+            event_id: string;
+            /** Date */
+            date: string;
+            /** Seq */
+            seq: number;
+            /** Title */
+            title: string;
+            /** Heading */
+            heading: string;
+            /** Event */
+            event: string;
+            /** Direction */
+            direction: string;
+            /** Direction Raw */
+            direction_raw: string;
+            /** Evidence */
+            evidence: string;
+            /** Revision */
+            revision: string;
+            /** Followup */
+            followup: string;
+            /** Followups */
+            followups: string[];
+            /** Format */
+            format: string;
+            /** Path */
+            path: string;
+            /** Vault Dir */
+            vault_dir: string;
+            /** Company Id */
+            company_id: string;
+            /** Has Profile */
+            has_profile: boolean;
+        };
+        /** CompanyDocs */
+        CompanyDocs: {
+            /** Docs */
+            docs: components["schemas"]["Doc"][];
+        };
+        /** CompanyPayload */
+        CompanyPayload: {
+            /** Code */
+            code: string;
+            /** Profiles */
+            profiles: components["schemas"]["Profile"][];
+            /** Timeline */
+            timeline: components["schemas"]["Change"][];
+            /** Orphan Pending */
+            orphan_pending: components["schemas"]["OrphanPending"][];
+            meta: components["schemas"]["KbMetaBrief"];
+        };
+        /** CorpEvent */
+        CorpEvent: {
+            /** Date */
+            date: string;
+            /** Text */
+            text: string;
+            /** Factor */
+            factor: number;
+        };
+        /** CoverageBrief */
+        CoverageBrief: {
+            /** Company */
+            company: string;
+            /** Code */
+            code: string | null;
+            /** Vault */
+            vault: string;
+            /** Coverage Level */
+            coverage_level: string;
+            /** Rating */
+            rating: string;
+            /** Rating Raw */
+            rating_raw: string;
+            /** Target Raw */
+            target_raw: string;
+            /** Currency */
+            currency: string;
+            /** Rating Date */
+            rating_date: string;
+            /** Latest Change Date */
+            latest_change_date: string;
+            /** Latest Change Direction */
+            latest_change_direction: string;
+            /** Latest Change Title */
+            latest_change_title: string;
+        };
+        /** CoverageRow */
+        CoverageRow: {
+            /** Company */
+            company: string;
+            /** Code */
+            code: string | null;
+            /** Vault */
+            vault: string;
+            /** Industry */
+            industry: string;
+            /** Rating */
+            rating: string;
+            /** Rating Raw */
+            rating_raw: string;
+            /** Target Raw */
+            target_raw: string;
+            /** Target Adj */
+            target_adj: number | null;
+            /** Target Factor */
+            target_factor: number;
+            /** Currency */
+            currency: string;
+            /** Price */
+            price: number | null;
+            /** Price Currency */
+            price_currency: string | null;
+            /** Price Date */
+            price_date: string | null;
+            /** Price Source */
+            price_source: string | null;
+            /** Upside */
+            upside: number | null;
+            /** Upside Note */
+            upside_note: string;
+            /** Rating Date */
+            rating_date: string;
+            /** Latest Change Date */
+            latest_change_date: string;
+            /** Latest Change Direction */
+            latest_change_direction: string;
+            /** N Overdue */
+            n_overdue: number;
+            /** Implied */
+            implied: string;
+            /** Deviation */
+            deviation: string;
+            /** Near Target */
+            near_target: boolean;
+        };
+        /** DataGroup */
+        DataGroup: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Action */
+            action: string;
+            /**
+             * Where
+             * @enum {string}
+             */
+            where: "workspace" | "local";
+            /** Datasets */
+            datasets: components["schemas"]["DatasetInfo"][];
+            /** Last Run */
+            last_run: string | null;
+            /** Last Ids */
+            last_ids: string[];
+            /** Can Rollback */
+            can_rollback: boolean;
+        };
+        /** DataGroups */
+        DataGroups: {
+            /** Groups */
+            groups: components["schemas"]["DataGroup"][];
+            /** Legacy */
+            legacy: string[];
+        };
+        /** DatasetHit */
+        DatasetHit: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
         /** DatasetInfo */
         DatasetInfo: {
             /** Id */
@@ -51,6 +394,246 @@ export interface components {
             /** Can Rollback */
             can_rollback: boolean;
         };
+        /** DatasetSample */
+        DatasetSample: {
+            /** Files */
+            files: string[];
+            /** File */
+            file: string | null;
+            /** Total */
+            total: number | null;
+            /** Dtypes */
+            dtypes?: {
+                [key: string]: string;
+            };
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: (string | number | boolean | null)[][];
+        };
+        /** DbGuard */
+        DbGuard: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "older" | "unknown" | "none";
+            /** Message */
+            message: string;
+            current?: components["schemas"]["DbSeen"];
+            recorded?: components["schemas"]["DbRecorded"] | null;
+        };
+        /** DbRecorded */
+        DbRecorded: {
+            /** Latest Period */
+            latest_period: string | null;
+            /** Size */
+            size: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Host */
+            host: string;
+            /** Seen At */
+            seen_at: string;
+        };
+        /** DbSeen */
+        DbSeen: {
+            /** Latest Period */
+            latest_period: string | null;
+            /** Size */
+            size: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Error */
+            error: string | null;
+        };
+        /** Doc */
+        Doc: {
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Companies */
+            companies: components["schemas"]["DocCompanyRef"][];
+            /** Company Code */
+            company_code: string;
+            /** Company Name */
+            company_name: string;
+            /** Industry */
+            industry: string;
+            /** Date */
+            date: string;
+            /** Note */
+            note?: string;
+            /** Id */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Original Name */
+            original_name: string;
+            /** Path */
+            path: string;
+            /** Ext */
+            ext: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /** Imported At */
+            imported_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Missing */
+            missing: boolean;
+        };
+        /** DocCompanyRef */
+        DocCompanyRef: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+        };
+        /** DocDuplicate */
+        DocDuplicate: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Path */
+            path: string;
+        };
+        /** DocGuess */
+        DocGuess: {
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Companies */
+            companies: components["schemas"]["DocCompanyRef"][];
+            /** Company Code */
+            company_code: string;
+            /** Company Name */
+            company_name: string;
+            /** Industry */
+            industry: string;
+            /** Date */
+            date: string;
+            /** Basis */
+            basis: string[];
+        };
+        /** DocHit */
+        DocHit: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Company Name */
+            company_name: string;
+            /** Company Code */
+            company_code: string;
+            /** Companies */
+            companies: components["schemas"]["DocCompanyRef"][];
+            /** Industry */
+            industry: string;
+            /** Date */
+            date: string;
+            /** Missing */
+            missing: boolean;
+        };
+        /** DocRecord */
+        DocRecord: {
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Companies */
+            companies: components["schemas"]["DocCompanyRef"][];
+            /** Company Code */
+            company_code: string;
+            /** Company Name */
+            company_name: string;
+            /** Industry */
+            industry: string;
+            /** Date */
+            date: string;
+            /** Note */
+            note?: string;
+            /** Id */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Original Name */
+            original_name: string;
+            /** Path */
+            path: string;
+            /** Ext */
+            ext: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /** Imported At */
+            imported_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** DocRemoved */
+        DocRemoved: {
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Companies */
+            companies: components["schemas"]["DocCompanyRef"][];
+            /** Company Code */
+            company_code: string;
+            /** Company Name */
+            company_name: string;
+            /** Industry */
+            industry: string;
+            /** Date */
+            date: string;
+            /** Note */
+            note?: string;
+            /** Id */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Original Name */
+            original_name: string;
+            /** Path */
+            path: string;
+            /** Ext */
+            ext: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /** Imported At */
+            imported_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Trash */
+            trash: string | null;
+        };
+        /** DocText */
+        DocText: {
+            /** Text */
+            text: string;
+        };
+        /** DocsPayload */
+        DocsPayload: {
+            /** Docs */
+            docs: components["schemas"]["Doc"][];
+            /** Types */
+            types: string[];
+            /** Industries */
+            industries: string[];
+            /** Missing */
+            missing: number;
+        };
         /** Entry */
         Entry: {
             /** Name */
@@ -63,6 +646,180 @@ export interface components {
             size?: number | null;
             /** Mtime */
             mtime?: string | null;
+        };
+        /** FetchState */
+        FetchState: {
+            /** Version */
+            version: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Failed */
+            failed: string | null;
+            /** In Universe */
+            in_universe: boolean;
+        };
+        /** FinCross */
+        FinCross: {
+            /** Hits */
+            hits: components["schemas"]["ScreenHit"][];
+            /** Beat */
+            beat: string;
+            /** Beat Ratio */
+            beat_ratio: number | null;
+            /** Beat Period */
+            beat_period: string | null;
+            /** Pb */
+            pb: number | null;
+            /** Pbroe Pb Pct */
+            pbroe_pb_pct: number | null;
+        };
+        /** FinDates */
+        FinDates: {
+            /** 行情快照日 */
+            "\u884C\u60C5\u5FEB\u7167\u65E5"?: string | null;
+            /** 一致预期日期 */
+            "\u4E00\u81F4\u9884\u671F\u65E5\u671F"?: string | null;
+            /** 财务最新报告期 */
+            "\u8D22\u52A1\u6700\u65B0\u62A5\u544A\u671F"?: string | null;
+            /** 财务最新报告期覆盖家数 */
+            "\u8D22\u52A1\u6700\u65B0\u62A5\u544A\u671F\u8986\u76D6\u5BB6\u6570"?: number | null;
+        };
+        /** FinMeta */
+        FinMeta: {
+            meta: components["schemas"]["FinMetaBody"];
+            /** Version */
+            version: string | null;
+            /** Imported At */
+            imported_at: string | null;
+            /** Quality */
+            quality: string | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** FinMetaBody */
+        FinMetaBody: {
+            /** Schema Version */
+            schema_version: number;
+            /** Tables */
+            tables: {
+                [key: string]: number;
+            };
+            /** Generated At */
+            generated_at: string;
+            /** Host */
+            host?: string;
+            "\u6570\u636E\u65E5\u671F": components["schemas"]["FinDates"];
+            /** 基准年 */
+            "\u57FA\u51C6\u5E74": number;
+            /** E1~E3年份 */
+            "E1~E3\u5E74\u4EFD": number[];
+            "PB-ROE"?: components["schemas"]["FinMetaPbroe"];
+            "\u7B79\u7801"?: components["schemas"]["FinMetaChip"] | null;
+            /** 参数 */
+            "\u53C2\u6570": {
+                [key: string]: string | number;
+            };
+        };
+        /** FinMetaChip */
+        FinMetaChip: {
+            /** 截至 */
+            "\u622A\u81F3"?: string | null;
+            /** 参数 */
+            "\u53C2\u6570"?: {
+                [key: string]: number;
+            };
+        };
+        /** FinMetaPbroe */
+        FinMetaPbroe: {
+            /** 最近建档调仓日 */
+            "\u6700\u8FD1\u5EFA\u6863\u8C03\u4ED3\u65E5"?: string | null;
+            /** 最近调仓日 */
+            "\u6700\u8FD1\u8C03\u4ED3\u65E5"?: string | null;
+            /** 本期变动 */
+            "\u672C\u671F\u53D8\u52A8"?: string | null;
+            /** 相对上期 */
+            "\u76F8\u5BF9\u4E0A\u671F"?: string | null;
+            /** 参数 */
+            "\u53C2\u6570"?: {
+                [key: string]: unknown;
+            };
+        };
+        /** FollowupRow */
+        FollowupRow: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Date */
+            date: string;
+            /** Title */
+            title: string;
+            /** Event Id */
+            event_id: string;
+            /** Path */
+            path: string;
+            /** N */
+            n: number;
+            /** Point */
+            point: string;
+            /** Vault Dir */
+            vault_dir: string;
+        };
+        /** Frame */
+        Frame: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: (string | number | null)[][];
+        };
+        /** Freshness */
+        Freshness: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "warn" | "info";
+            /** Link */
+            link: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "stale" | "missing";
+            /** Latest */
+            latest: string | null;
+            /** Expected */
+            expected: string | null;
+            /** Note */
+            note: string;
+            /** Failed */
+            failed?: {
+                [key: string]: string | null;
+            };
+        };
+        /** FxInfo */
+        FxInfo: {
+            /** Pair */
+            pair: string;
+            /** Rate */
+            rate: number;
+            /** Date */
+            date: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "中间价" | "即期";
+            /** Source */
+            source: string;
         };
         /**
          * GatewayPatch
@@ -130,10 +887,50 @@ export interface components {
             last_probe?: components["schemas"]["LastProbe"] | null;
             last_test?: components["schemas"]["TestResult"] | null;
         };
+        /** GroupRolledBack */
+        GroupRolledBack: {
+            /** Group */
+            group: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Rolled Back */
+            rolled_back: {
+                [key: string]: string;
+            };
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HkBlock */
+        HkBlock: {
+            /** Ok */
+            ok: boolean;
+            /** Price Ccy */
+            price_ccy: string;
+            /** Warnings */
+            warnings: string[];
+            fx: components["schemas"]["FxInfo"] | null;
+            /** Reason */
+            reason?: string;
+            /** A Code */
+            a_code?: string;
+            /** E1 */
+            e1?: number;
+            /** E1 Year */
+            e1_year?: number | string;
+            /** Shares */
+            shares?: number;
+            /** Eps Cny */
+            eps_cny?: number;
+            /** Eps Hkd */
+            eps_hkd?: number | null;
+            /** Pe E1 */
+            pe_e1?: number | null;
+            /** Process */
+            process?: string;
+            ah?: components["schemas"]["AhPremium"];
         };
         /** ImportBody */
         ImportBody: {
@@ -153,6 +950,12 @@ export interface components {
             meta: {
                 [key: string]: unknown;
             };
+        };
+        /** KbCatalysts */
+        KbCatalysts: {
+            /** Rows */
+            rows: components["schemas"]["Catalyst"][];
+            meta: components["schemas"]["KbMetaBrief"];
         };
         /**
          * KbConfig
@@ -178,6 +981,117 @@ export interface components {
              * @default -0.1
              */
             sell_max: number;
+        };
+        /** KbCoverage */
+        KbCoverage: {
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason?: string;
+            /** Rows */
+            rows: {
+                [key: string]: components["schemas"]["CoverageBrief"];
+            };
+        };
+        /** KbFollowups */
+        KbFollowups: {
+            /** Rows */
+            rows: components["schemas"]["FollowupRow"][];
+            meta: components["schemas"]["KbMetaBrief"];
+        };
+        /** KbMetaBrief */
+        KbMetaBrief: {
+            /** Scanned At */
+            scanned_at: string;
+            /** Today */
+            today: string;
+            /** Companies */
+            companies: number;
+            /** Changes */
+            changes: number;
+            /** Catalysts */
+            catalysts: number;
+            /** Overdue */
+            overdue: number;
+            /** Pending Companies */
+            pending_companies: number;
+            /** Pending Items */
+            pending_items: number;
+            settings: components["schemas"]["KbSettingsBrief"];
+            /** Vaults */
+            vaults: components["schemas"]["KbVault"][];
+        };
+        /** KbPending */
+        KbPending: {
+            /** Rows */
+            rows: components["schemas"]["PendingRow"][];
+            /** No Profile */
+            no_profile: components["schemas"]["VaultFolders"][];
+            /** Skipped */
+            skipped: components["schemas"]["VaultFolders"][];
+            meta: components["schemas"]["KbMetaBrief"];
+        };
+        /** KbRatings */
+        KbRatings: {
+            /** Rows */
+            rows: components["schemas"]["RatingRow"][];
+            /** Price Date */
+            price_date: string | null;
+            /** Price Reason */
+            price_reason: string | null;
+            meta: components["schemas"]["KbMetaBrief"];
+            /** Fin Ready */
+            fin_ready: boolean;
+        };
+        /** KbRatingsPb */
+        KbRatingsPb: {
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Rows */
+            rows: {
+                [key: string]: components["schemas"]["PbPercentile"];
+            };
+            /** Current Date */
+            current_date?: string | null;
+        };
+        /** KbSettingsBrief */
+        KbSettingsBrief: {
+            /** Stale Days */
+            stale_days: number;
+            /** Pending Levels */
+            pending_levels: string[];
+            /** Exclude */
+            exclude: string[];
+        };
+        /** KbVault */
+        KbVault: {
+            /** Lib */
+            lib: string;
+            /** Root */
+            root: string;
+            /** Folders */
+            folders: number;
+            /** Profiles */
+            profiles: number;
+            /** Marginals */
+            marginals: number;
+            /** Error */
+            error: string | null;
+        };
+        /** LastBar */
+        LastBar: {
+            /** Date */
+            date: string;
+            /** Close */
+            close: number;
+            /** Prev Close */
+            prev_close: number | null;
+            /** Change */
+            change: number | null;
+            /** Source */
+            source: string;
         };
         /** LastProbe */
         LastProbe: {
@@ -205,6 +1119,48 @@ export interface components {
             parent: string | null;
             /** Entries */
             entries: components["schemas"]["Entry"][];
+        };
+        /**
+         * LiveValuation
+         * @description A 股估值按最新收盘联动；ratio 为空表示疑似除权又确认不了股本，数字沿用快照。
+         */
+        LiveValuation: {
+            /** A Code */
+            a_code: string;
+            /** Date */
+            date: string;
+            /** Close */
+            close: number;
+            /** Snap Date */
+            snap_date: string;
+            /** Snap Close */
+            snap_close: number;
+            /** Snap Close Date */
+            snap_close_date: string;
+            /** Ratio */
+            ratio: number | null;
+            /** Price Ratio */
+            price_ratio: number;
+            /** Share Ratio */
+            share_ratio: number | null;
+            /** Fallback */
+            fallback: boolean;
+            /** Ex Rights */
+            ex_rights: components["schemas"]["PriceBreak"][];
+            /** Same Day */
+            same_day: boolean;
+            /** Market Cap */
+            market_cap: number | null;
+            /** Pb */
+            PB: number | null;
+            /** 动态Pe */
+            "\u52A8\u6001PE": number | null;
+            /** 预测股息率 */
+            "\u9884\u6D4B\u80A1\u606F\u7387": number | null;
+            /** Process */
+            process: string;
+            /** Notes */
+            notes: string[];
         };
         /** LogLine */
         LogLine: {
@@ -288,6 +1244,74 @@ export interface components {
              */
             backfill_years: number;
         };
+        /** MktDatasetState */
+        MktDatasetState: {
+            /** Version */
+            version: string;
+            /** Created At */
+            created_at: string;
+            /** Data Date */
+            data_date: string | null;
+            /** Rows */
+            rows: number | null;
+            /** Summary */
+            summary: string;
+            /** Failed */
+            failed: {
+                [key: string]: string;
+            } | string[] | null;
+            /** Gaps */
+            gaps: {
+                [key: string]: [
+                    string,
+                    string
+                ][];
+            };
+            /** Targets */
+            targets: {
+                [key: string]: string;
+            } | null;
+            /** Note */
+            note: string | null;
+        };
+        /** MktStatus */
+        MktStatus: {
+            /** Rows */
+            rows: components["schemas"]["MktStatusRow"][];
+            /** Datasets */
+            datasets: {
+                [key: string]: components["schemas"]["MktDatasetState"] | null;
+            };
+            /** Fx */
+            fx: {
+                [key: string]: components["schemas"]["FxInfo"];
+            };
+            xcheck: components["schemas"]["XcheckVerdict"] | null;
+            settings: components["schemas"]["MktConfig"];
+        };
+        /** MktStatusRow */
+        MktStatusRow: {
+            /** Code */
+            code: string;
+            /** Pools */
+            pools: string[];
+            /** Group */
+            group: string;
+            /** Date */
+            date: string | null;
+            /** Close */
+            close: number | null;
+            /** Source */
+            source: string | null;
+            /** Pe Ttm */
+            pe_ttm: number | null;
+            /** Pb Mrq */
+            pb_mrq: number | null;
+            /** Val Primary */
+            val_primary: boolean | null;
+            /** Val Date */
+            val_date: string | null;
+        };
         /** ModelInfo */
         ModelInfo: {
             /** Id */
@@ -319,6 +1343,24 @@ export interface components {
             /** Is Vault */
             is_vault: boolean | null;
         };
+        /** Ok */
+        Ok: {
+            /** Ok */
+            ok: boolean;
+        };
+        /** OrphanPending */
+        OrphanPending: {
+            /** Group */
+            group: string;
+            /** Item */
+            item: string;
+            /** Detail */
+            detail: string;
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+        };
         /** PageInfo */
         PageInfo: {
             /** Id */
@@ -335,6 +1377,98 @@ export interface components {
             created_at?: string | null;
             /** Quality */
             quality?: string | null;
+        };
+        /** PbPercentile */
+        PbPercentile: {
+            /** Pct */
+            pct: number | null;
+            /** Current */
+            current: number | null;
+            /**
+             * Freq
+             * @enum {string}
+             */
+            freq: "M" | "Q";
+        };
+        /** PendingItem */
+        PendingItem: {
+            /** Group */
+            group: string;
+            /** Item */
+            item: string;
+            /** Detail */
+            detail: string;
+        };
+        /** PendingRow */
+        PendingRow: {
+            /** Group */
+            group: string;
+            /** Item */
+            item: string;
+            /** Detail */
+            detail: string;
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string;
+            /** Path */
+            path: string;
+        };
+        /** Pivot */
+        Pivot: {
+            /** Periods */
+            periods: string[];
+            /** Items */
+            items: components["schemas"]["PivotItem"][];
+        };
+        /** PivotItem */
+        PivotItem: {
+            /** Item */
+            item: string;
+            /** Pct */
+            pct: boolean;
+            /** Values */
+            values: (number | null)[];
+        };
+        /** PoolPayload */
+        PoolPayload: {
+            /** Rows */
+            rows: components["schemas"]["PoolRow"][];
+            /** File */
+            file: string;
+        };
+        /** PoolRow */
+        PoolRow: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "A" | "HK";
+            /** Watchlist */
+            watchlist: boolean;
+            /** Coverage */
+            coverage: boolean;
+            /** Coverage Level */
+            coverage_level: string;
+            /** Group */
+            group: string;
+        };
+        /** PriceBreak */
+        PriceBreak: {
+            /** Date */
+            date: string;
+            /** Prev Date */
+            prev_date: string;
+            /** Change */
+            change: number;
         };
         /**
          * ProbeBody
@@ -387,6 +1521,272 @@ export interface components {
              * @default
              */
             checked_at: string;
+        };
+        /** Profile */
+        Profile: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string | null;
+            /** Company Id */
+            company_id: string | null;
+            /** Matched */
+            matched: boolean;
+            /** Industry */
+            industry: string;
+            /** Coverage Level */
+            coverage_level: string;
+            /** Rating */
+            rating: string;
+            /** Rating Raw */
+            rating_raw: string;
+            /** Rating Legacy */
+            rating_legacy: string;
+            /** Target Raw */
+            target_raw: string;
+            /** Target Mid */
+            target_mid: number | null;
+            /** Target Is Range */
+            target_is_range: boolean;
+            /** Currency */
+            currency: string;
+            /** Currency Inferred */
+            currency_inferred: boolean;
+            /** Rating Date */
+            rating_date: string;
+            /** Last Updated */
+            last_updated: string;
+            /** Days Since Update */
+            days_since_update: number | null;
+            /** Evidence Status */
+            evidence_status: string;
+            /** Latest Change Date */
+            latest_change_date: string;
+            /** Latest Change Direction */
+            latest_change_direction: string;
+            /** Latest Change Direction Raw */
+            latest_change_direction_raw: string;
+            /** Latest Change Title */
+            latest_change_title: string;
+            /** N Changes */
+            n_changes: number;
+            /** N Catalysts */
+            n_catalysts: number;
+            /** N Overdue */
+            n_overdue: number;
+            /** Path Profile */
+            path_profile: string;
+            /** Secondary Code */
+            secondary_code: string | null;
+            /** Price */
+            price: number | null;
+            /** Price Currency */
+            price_currency: string | null;
+            /** Price Date */
+            price_date: string | null;
+            /** Price Source */
+            price_source: string | null;
+            /** Upside */
+            upside: number | null;
+            /** Upside Note */
+            upside_note: string;
+            /** Target Adj */
+            target_adj: number | null;
+            /** Target Factor */
+            target_factor: number;
+            /** Target Blocked */
+            target_blocked: boolean;
+            /** Master Name */
+            master_name: string;
+            /** Ticker Raw */
+            ticker_raw: string;
+            /** Folder Code */
+            folder_code: string;
+            /** Coverage Level Raw */
+            coverage_level_raw: string;
+            /** Sections Json */
+            sections_json: string;
+            /** Target Low */
+            target_low: number | null;
+            /** Target High */
+            target_high: number | null;
+            /** Path Marginal */
+            path_marginal: string;
+            /** Vault Dir */
+            vault_dir: string;
+            /** Anchor Note */
+            anchor_note: string;
+            /** Sections */
+            sections: components["schemas"]["Section"][];
+            /** Catalysts */
+            catalysts: components["schemas"]["CatalystBase"][];
+            /** Pending */
+            pending: components["schemas"]["PendingItem"][];
+        };
+        /**
+         * QuotePayload
+         * @description bars 每行：日期、开、高、低、收、成交量、来源。
+         *     corp_actions 是已查明的除权；ex_rights 是除权数据解释不了的疑似除权日。
+         */
+        QuotePayload: {
+            /** Code */
+            code: string;
+            /** Currency */
+            currency: string;
+            /** Bars */
+            bars: [
+                string,
+                number | null,
+                number | null,
+                number | null,
+                number,
+                number | null,
+                string
+            ][];
+            last: components["schemas"]["LastBar"] | null;
+            valuation: components["schemas"]["QuoteValuation"] | null;
+            /** Fx */
+            fx: {
+                [key: string]: components["schemas"]["FxInfo"];
+            } | null;
+            hk: components["schemas"]["HkBlock"] | null;
+            /** Corp Actions */
+            corp_actions: components["schemas"]["CorpEvent"][];
+            /** Ex Rights */
+            ex_rights: components["schemas"]["PriceBreak"][];
+            fetched: components["schemas"]["FetchState"];
+            /** Watched */
+            watched: boolean;
+            /** Watch Group */
+            watch_group: string;
+        };
+        /** QuoteValuation */
+        QuoteValuation: {
+            /** Code */
+            code: string;
+            /** Date */
+            date: string;
+            /** Price */
+            price: number | null;
+            /** Prev Close */
+            prev_close: number | null;
+            /** Pe Ttm */
+            pe_ttm: number | null;
+            /** Pb Mrq */
+            pb_mrq: number | null;
+            /** Mcap */
+            mcap: number | null;
+            /** Currency */
+            currency: string;
+            /** Source */
+            source: string;
+            /** Primary */
+            primary: boolean;
+            /** Intraday */
+            intraday: boolean;
+            /** Fetched At */
+            fetched_at: string;
+            /** Note */
+            note: string;
+        };
+        /** RatingRow */
+        RatingRow: {
+            /** Vault */
+            vault: string;
+            /** Folder */
+            folder: string;
+            /** Company */
+            company: string;
+            /** Code */
+            code: string | null;
+            /** Company Id */
+            company_id: string | null;
+            /** Matched */
+            matched: boolean;
+            /** Industry */
+            industry: string;
+            /** Coverage Level */
+            coverage_level: string;
+            /** Rating */
+            rating: string;
+            /** Rating Raw */
+            rating_raw: string;
+            /** Rating Legacy */
+            rating_legacy: string;
+            /** Target Raw */
+            target_raw: string;
+            /** Target Mid */
+            target_mid: number | null;
+            /** Target Is Range */
+            target_is_range: boolean;
+            /** Currency */
+            currency: string;
+            /** Currency Inferred */
+            currency_inferred: boolean;
+            /** Rating Date */
+            rating_date: string;
+            /** Last Updated */
+            last_updated: string;
+            /** Days Since Update */
+            days_since_update: number | null;
+            /** Evidence Status */
+            evidence_status: string;
+            /** Latest Change Date */
+            latest_change_date: string;
+            /** Latest Change Direction */
+            latest_change_direction: string;
+            /** Latest Change Direction Raw */
+            latest_change_direction_raw: string;
+            /** Latest Change Title */
+            latest_change_title: string;
+            /** N Changes */
+            n_changes: number;
+            /** N Catalysts */
+            n_catalysts: number;
+            /** N Overdue */
+            n_overdue: number;
+            /** Path Profile */
+            path_profile: string;
+            /** Secondary Code */
+            secondary_code: string | null;
+            /** Price */
+            price: number | null;
+            /** Price Currency */
+            price_currency: string | null;
+            /** Price Date */
+            price_date: string | null;
+            /** Price Source */
+            price_source: string | null;
+            /** Upside */
+            upside: number | null;
+            /** Upside Note */
+            upside_note: string;
+            /** Target Adj */
+            target_adj: number | null;
+            /** Target Factor */
+            target_factor: number;
+            /** Target Blocked */
+            target_blocked: boolean;
+            /** A Code */
+            a_code: string;
+            fin: components["schemas"]["FinCross"] | null;
+        };
+        /** ResearchHit */
+        ResearchHit: {
+            /** Company */
+            company: string;
+            /** Code */
+            code: string | null;
+            /** Vault */
+            vault: string;
+            /** Industry */
+            industry: string;
+            /** Rating */
+            rating: string;
         };
         /** RevealBody */
         RevealBody: {
@@ -475,6 +1875,64 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ScreenHit */
+        ScreenHit: {
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "low" | "real" | "narrative" | "quarterly" | "pbroe" | "chip";
+            /** Label */
+            label: string;
+            /** Detail */
+            detail: string;
+        };
+        /** SearchResult */
+        SearchResult: {
+            /** Stocks */
+            stocks: components["schemas"]["Security"][];
+            /** Apps */
+            apps: components["schemas"]["AppHit"][];
+            /** Datasets */
+            datasets: components["schemas"]["DatasetHit"][];
+            /** Research */
+            research: components["schemas"]["ResearchHit"][];
+            /** Docs */
+            docs: components["schemas"]["DocHit"][];
+        };
+        /** Section */
+        Section: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Md */
+            md: string;
+        };
+        /** Security */
+        Security: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "A" | "HK";
+            /** Company Id */
+            company_id: string;
+            /** Sw L1 */
+            sw_l1?: string | null;
+            /** A Code */
+            a_code?: string | null;
+            /** Hk Code */
+            hk_code?: string | null;
+            /** Py */
+            py?: string | null;
+            /** Py Full */
+            py_full?: string | null;
+        };
         /** SourceDecl */
         SourceDecl: {
             /** Label */
@@ -541,6 +1999,46 @@ export interface components {
             task?: string | null;
             /** Warnings */
             warnings?: string[];
+        };
+        /** StockChip */
+        StockChip: {
+            /** Main */
+            main: {
+                [key: string]: string | number | null;
+            };
+            series: components["schemas"]["Frame"] | null;
+            holders: components["schemas"]["Frame"] | null;
+        };
+        /** StockMeta */
+        StockMeta: {
+            /** Generated At */
+            generated_at: string;
+            "\u6570\u636E\u65E5\u671F": components["schemas"]["FinDates"];
+            /** 基准年 */
+            "\u57FA\u51C6\u5E74": number;
+            /** E1~E3年份 */
+            "E1~E3\u5E74\u4EFD": number[];
+        };
+        /** StockPayload */
+        StockPayload: {
+            security: components["schemas"]["Security"];
+            meta: components["schemas"]["StockMeta"];
+            /** Main */
+            main: {
+                [key: string]: string | number | null;
+            } | null;
+            /** Quarterly */
+            quarterly: {
+                [key: string]: string | number | null;
+            } | null;
+            /** Hits */
+            hits: components["schemas"]["ScreenHit"][];
+            pbroe: components["schemas"]["Frame"];
+            realisation: components["schemas"]["Frame"];
+            annual: components["schemas"]["Pivot"];
+            quarters: components["schemas"]["Pivot"];
+            chip: components["schemas"]["StockChip"] | null;
+            live: components["schemas"]["LiveValuation"] | null;
         };
         /** SystemStatus */
         SystemStatus: {
@@ -628,6 +2126,58 @@ export interface components {
              */
             checked_at: string;
         };
+        /** TrackPayload */
+        TrackPayload: {
+            /** Group */
+            group: string;
+            /** Rows */
+            rows: components["schemas"]["TrackRow"][];
+        };
+        /**
+         * TrackRow
+         * @description change 为空时（疑似除权或缺数据）原因在 change_note；stale：没有更新到应有的交易日。
+         */
+        TrackRow: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Currency */
+            currency: string | null;
+            /** Date */
+            date: string | null;
+            /** Close */
+            close: number | null;
+            /** Change */
+            change: number | null;
+            /** Change Note */
+            change_note: string;
+            /** Stale */
+            stale: boolean;
+            /** Pe Ttm */
+            pe_ttm: number | null;
+            /** Pb Mrq */
+            pb_mrq: number | null;
+            /** Val Date */
+            val_date: string | null;
+            /** Val Primary */
+            val_primary: boolean | null;
+        };
+        /** UploadInfo */
+        UploadInfo: {
+            /** Upload Id */
+            upload_id: string;
+            /** Name */
+            name: string;
+            /** Ext */
+            ext: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            duplicate: components["schemas"]["DocDuplicate"] | null;
+            guess: components["schemas"]["DocGuess"];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -640,6 +2190,50 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ValuationNone */
+        ValuationNone: {
+            /**
+             * Ok
+             * @constant
+             */
+            ok: false;
+            /** Reason */
+            reason: string;
+            /** Current Date */
+            current_date?: string | null;
+        };
+        /** ValuationOk */
+        ValuationOk: {
+            /**
+             * Ok
+             * @constant
+             */
+            ok: true;
+            /** Code */
+            code: string;
+            /**
+             * Freq
+             * @enum {string}
+             */
+            freq: "M" | "Q";
+            /** Source */
+            source: string;
+            /** Series */
+            series: [
+                string,
+                number
+            ][];
+            windows: components["schemas"]["Windows"];
+            /** Current Date */
+            current_date: string | null;
+        };
+        /** VaultFolders */
+        VaultFolders: {
+            /** Lib */
+            lib: string;
+            /** Folders */
+            folders: string[];
         };
         /** VersionInfo */
         VersionInfo: {
@@ -659,6 +2253,30 @@ export interface components {
              */
             summary: string;
         };
+        /** ViewPayload */
+        ViewPayload: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: (string | number | null)[][];
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "low" | "real" | "narrative" | "quarterly" | "pbroe" | "chip";
+            /** Years */
+            years?: number[];
+            /** Latest */
+            latest?: string | null;
+            funnel?: components["schemas"]["Frame"];
+        };
+        /** WatchAdded */
+        WatchAdded: {
+            /** Added */
+            added: string[];
+            /** Kept */
+            kept: string[];
+        };
         /** WatchBatch */
         WatchBatch: {
             /** Group */
@@ -670,6 +2288,46 @@ export interface components {
         WatchBody: {
             /** Group */
             group?: string | null;
+        };
+        /** WatchState */
+        WatchState: {
+            /** Code */
+            code: string;
+            /** Watched */
+            watched: boolean;
+            /** Group */
+            group: string;
+        };
+        /** WindowStat */
+        WindowStat: {
+            /**
+             * Freq
+             * @enum {string}
+             */
+            freq: "M" | "Q";
+            /** Points */
+            points: number;
+            /** Start */
+            start: string | null;
+            /** End */
+            end: string | null;
+            /** Current */
+            current: number | null;
+            /** Percentile */
+            percentile: number | null;
+            /** Min */
+            min: number | null;
+            /** Max */
+            max: number | null;
+            /** Median */
+            median: number | null;
+            /** Note */
+            note?: string;
+        };
+        /** Windows */
+        Windows: {
+            "5y": components["schemas"]["WindowStat"];
+            all: components["schemas"]["WindowStat"];
         };
         /** WizardResult */
         WizardResult: {
@@ -736,6 +2394,43 @@ export interface components {
             sources?: {
                 [key: string]: components["schemas"]["SourceDecl"];
             } | null;
+        };
+        /** XcheckRow */
+        XcheckRow: {
+            /** Date */
+            date: string;
+            /** Code */
+            code: string;
+            /** Field */
+            field: string;
+            /** Main */
+            main: number;
+            /** Main Source */
+            main_source: string;
+            /** Other */
+            other: number;
+            /** Other Source */
+            other_source: string;
+            /** Diff */
+            diff: number;
+            /** Ok */
+            ok: boolean;
+        };
+        /** XcheckVerdict */
+        XcheckVerdict: {
+            /** Date */
+            date: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "ok" | "warn" | "stop" | "none";
+            /** Codes */
+            codes: number;
+            /** Bad */
+            bad: components["schemas"]["XcheckRow"][];
+            /** Text */
+            text: string;
         };
     };
     responses: never;

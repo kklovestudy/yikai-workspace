@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
+from workbench.api import schemas as s
 from workbench.api.deps import TasksDep
 from workbench.datasets import DatasetError, DatasetInfo, DatasetNotFound, DatasetStore
 
@@ -23,7 +24,7 @@ def list_datasets(tasks: TasksDep) -> list[DatasetInfo]:
     return st.list() if st else []
 
 
-@router.get("/groups")
+@router.get("/groups", responses=s.doc(s.DataGroups))
 def list_groups(tasks: TasksDep) -> dict:
     """数据中心按组展示：每组最近一次运行、组内各表、整组能否回滚；另列工作区里已不再读取的旧行情目录。"""
     from workbench.datasets import groups as G
@@ -54,7 +55,7 @@ def list_groups(tasks: TasksDep) -> dict:
     return {"groups": out, "legacy": legacy}
 
 
-@router.post("/groups/{key}/rollback")
+@router.post("/groups/{key}/rollback", responses=s.doc(s.GroupRolledBack))
 def rollback_group(key: str, tasks: TasksDep) -> dict:
     from workbench.datasets import groups as G
 
@@ -64,7 +65,7 @@ def rollback_group(key: str, tasks: TasksDep) -> dict:
         raise HTTPException(409, str(e)) from e
 
 
-@router.get("/{dataset_id}/sample")
+@router.get("/{dataset_id}/sample", responses=s.doc(s.DatasetSample))
 def sample(dataset_id: str, tasks: TasksDep, n: int = 20) -> dict:
     """数据目录的样例预览：当前版本里的第一个 Parquet 文件（优先 data.parquet）的前 n 行和列清单。"""
     from workbench.modules.fin.views import frame
