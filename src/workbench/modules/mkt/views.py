@@ -10,9 +10,9 @@ from typing import Any
 
 import pandas as pd
 
-from workbench.modules.mkt import exright
+from workbench.modules.mkt import corp
 from workbench.modules.mkt.currency import hk_pe, price_currency
-from workbench.modules.mkt.pipeline import DATA_FILE, FX, QUOTE, VALUATION
+from workbench.modules.mkt.pipeline import CORP, DATA_FILE, FX, QUOTE, VALUATION
 
 PAIRS = ("HKD/CNY", "USD/CNY")
 
@@ -23,8 +23,17 @@ def _read(path: str) -> pd.DataFrame:
 
 
 @lru_cache(maxsize=4)
-def _exrights(path: str) -> dict[str, list[dict]]:
-    return exright.find_events(_read(path))
+def _closes(path: str) -> dict[str, list[tuple[str, float]]]:
+    q = _read(path)[["code", "date", "close"]].dropna(subset=["close"]).sort_values(["code", "date"])
+    return {c: list(zip(g["date"], g["close"].astype(float), strict=True)) for c, g in q.groupby("code")}
+
+
+@lru_cache(maxsize=4)
+def _actions(path: str) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for r in _read(path).to_dict("records"):
+        out.setdefault(r["code"], []).append({k: _clean(v) for k, v in r.items()})
+    return out
 
 
 def _clean(v: Any) -> Any:
@@ -83,12 +92,19 @@ class MktData:
         return {p: v["rate"] for p, v in info.items() if v}, {p: v for p, v in info.items() if v}
 
     # ------------------------------------------------ 价格
-    def exrights(self) -> dict[str, list[dict]]:
-        """疑似除权（见 exright.py），按日线版本缓存。"""
-        p = self.store.current_path(QUOTE) if self.store else None
-        if not p or not (p / DATA_FILE).is_file():
-            return {}
-        return _exrights(str(p / DATA_FILE))
+    def _cached(self, ds: str, fn) -> dict:
+        p = self.store.current_path(ds) if self.store else None
+        return fn(str(p / DATA_FILE)) if p and (p / DATA_FILE).is_file() else {}
+
+    def adjust(self, code: str, since: str, until: str) -> corp.Adjust:
+        """since 之后到 until 的除权（目标价折算、个股页共用），见 corp.py。"""
+        return corp.adjust(code, self._cached(CORP, _actions).get(code, []), self._cached(QUOTE, _closes).get(code, []),
+                           since, until)
+
+    def corp_checked(self) -> dict[str, str]:
+        """{代码: 除权数据核对到哪天}。"""
+        m = self.manifest(CORP)
+        return dict((m.extra.get("checked") if m else None) or {})
 
     def latest_closes(self) -> dict[str, dict]:
         """{代码: {price, date, source, currency}}，取日线最新收盘。"""
@@ -182,9 +198,12 @@ def stock_quote(data: MktData, sec: dict, main: dict | None, fin_meta: dict | No
     ccy = price_currency(code)
     bars = data.bars(code, bars)
     out: dict[str, Any] = {"code": code, "currency": ccy, "bars": bars, "last": None, "valuation": None,
-                           "fx": None, "hk": None,
+                           "fx": None, "hk": None, "corp_actions": [],
                            # 不复权日线里的疑似除权日：走势图据此判断评级时的目标价还能不能直接画
                            "ex_rights": limit_breaks(code, [(b[0], b[4]) for b in bars])}
+    if bars:  # 除权表能解释的不算“疑似”，另列在 corp_actions
+        out["ex_rights"] = [b for b in out["ex_rights"] if data.adjust(code, b["prev_date"], b["date"]).blocked]
+        out["corp_actions"] = data.adjust(code, bars[0][0], bars[-1][0]).events
     qm = data.manifest(QUOTE)
     out["fetched"] = {"version": qm.version if qm else None, "created_at": qm.created_at if qm else None,
                       "failed": (qm.extra.get("failed") or {}).get(code) if qm else None,
@@ -321,8 +340,8 @@ def a_live(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -
     - 总市值比例 = 价格比例（最新收盘 ÷ 快照日收盘）× 股本比例；PB、动态PE × 总市值比例，预测股息率 ÷ 总市值比例
       （净资产、利润、分红总额不因送转而变，所以都跟总市值走，而不是跟每股价格走）；
     - 股本比例用同一来源（东财主源估值）快照日前后和最新一天的 总市值 ÷ 收盘 相除得到，口径一致、送转拆股都能反映；
-    - 取不到这两天的东财估值时假设股本不变；但如果快照日之后有单日跌幅超过涨跌停（不复权日线里只有除权会这样），
-      就不联动、直接用快照值并写明原因——宁可旧一点，也不把 10 转 10 的公司算成市值腰斩、股息率翻倍。
+    - 取不到这两天的东财估值时，用除权事件表（corp.py）里的送转、配股；没有事件就假设股本不变；
+      但如果快照日之后有事件表解释不了的单日跌幅超过涨跌停（不复权日线里只有除权会这样），就不联动、直接用快照值并写明原因——宁可旧一点，也不把 10 转 10 的公司算成市值腰斩、股息率翻倍。
 
     快照日没有 A 股收盘时用此前最近一天，并写明。只对 wb 个股主表里有的 A 股（含 A+H 公司的港股页，
     数字仍是 A 股口径）给出；缺行情时返回 None。
@@ -344,9 +363,12 @@ def a_live(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None) -
 
     share_ratio, share_basis = _share_ratio(data, a_code, s_date, last)
     breaks = limit_breaks(a_code, data.closes(a_code, s_date)) if not base["same_day"] else []
-    if share_ratio is None and breaks:
-        b = breaks[-1]
-        notes.append(f"{b['date']} 单日跌 {-b['change']:.1%}，超过涨跌停，疑似送转/拆股除权；"
+    adj = data.adjust(a_code, s_date, last["date"]) if share_ratio is None else None
+    if adj and not adj.blocked and adj.events:
+        share_ratio, share_basis = adj.shares, f"除权数据：{adj.note}"
+    if adj and adj.blocked:
+        b = breaks[-1] if breaks else None
+        notes.append((f"{b['date']} 单日跌 {-b['change']:.1%}，超过涨跌停，疑似送转/拆股除权；" if b else adj.blocked + "；") +
                      "没有取到前后两天的东财总市值来确认股本变化，总市值、PB、动态PE、预测股息率暂用快照值")
         return {**base, "ratio": None, "share_ratio": None, "fallback": True, "ex_rights": breaks,
                 "market_cap": main.get("market_cap"), "PB": main.get("PB"), "动态PE": main.get("动态PE"),

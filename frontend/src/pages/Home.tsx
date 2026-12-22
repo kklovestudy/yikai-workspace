@@ -6,7 +6,7 @@ import { useBoardIndex } from "../api/board";
 import { useBrief, type Brief, type BriefCatalyst, type CoverageRow, type Freshness } from "../api/home";
 import { useSystemStatus } from "../api/hooks";
 import { obsidianUrl } from "../api/kb";
-import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
+import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 import { SummaryCards, Thermo } from "../board/Summary";
 
@@ -138,7 +138,7 @@ function SpaceBoard({ b }: { b: Brief }) {
                 <tr key={`${r.vault}/${r.code}`}>
                   <td className="l"><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small></td>
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
-                  <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
+                  <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                   <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
                   <td title={r.upside_note || undefined} className={r.upside == null ? "" : r.upside >= cov.buy_min ? "up" : r.upside < cov.sell_max ? "dn" : ""}>{upsideText(r.upside, r.upside_note)}</td>
                   <td className="l">

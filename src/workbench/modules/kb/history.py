@@ -4,7 +4,8 @@
 - 时机：扫描研究知识库、行情取数、读取财务结果成功生效后各存一次，同一天后存的覆盖先存的，
   所以收盘取数后留下的是当天收盘价。工作台当天没开就没有当天的文件，也补不回来；
 - 数据集只保留最近 3 个版本，这里不受版本清理和回滚影响，程序从不删除；
-- 价格、空间就是评级表当时显示的值（含“疑似除权”时不算空间）。一致预期和估值取当时生效的财务结果，
+- 价格、空间就是评级表当时显示的值（除权折算不了时不算空间）。target_mid 是笔记原值，
+  target_adj 是折算到当天价格口径的目标价。一致预期和估值取当时生效的财务结果，
   不一定是当天的，日期见 consensus_date、fin_price_date。
 """
 
@@ -27,7 +28,7 @@ RATING_COLS = [
     "vault", "folder", "company", "code", "company_id", "industry", "coverage_level", "rating", "rating_raw",
     "target_raw", "target_low", "target_high", "target_mid", "currency", "rating_date", "last_updated",
     "price", "price_currency", "price_date", "price_source", "upside", "upside_note",
-    "latest_change_date", "latest_change_direction",
+    "latest_change_date", "latest_change_direction", "target_adj", "target_factor",
 ]
 # 个股主表的列 → 快照里的列名。E1～E3 是一致预期归母净利润（亿元），对应年份另存 E1_year
 FIN_COLS = {"market_cap": "market_cap", "PB": "pb", "动态PE": "forward_pe", "E1": "E1", "E2": "E2", "E3": "E3"}
