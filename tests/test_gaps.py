@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 import pandas as pd
-from test_mkt import H, FakeHttp, _wait, app_client  # noqa: F401
+from test_mkt import FakeHttp, H, _wait, app_client  # noqa: F401
 
 from workbench.modules.mkt import gaps, pipeline, sources, timing
 
