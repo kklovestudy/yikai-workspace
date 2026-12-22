@@ -1,6 +1,7 @@
 // 行情与汇率：/api/mkt/*、/api/stocks/{code}/quote。数据集 mkt.* 变化时随 STOCK_KEY / MKT_KEY 失效重取。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
+import type { AddResult } from "../lib/watch";
 import { STOCK_KEY } from "./fin";
 import { TASKS_KEY } from "./hooks";
 import type { Res, RunInfo } from "./types";
@@ -62,6 +63,8 @@ export interface QuotePayload {
   fetched: { version: string | null; created_at: string | null; failed: string | null; in_universe: boolean };
   /** 是否在自选池（workspace.yaml 的 mkt.watchlist） */
   watched?: boolean;
+  /** 自选分组，空串是未分组 */
+  watch_group?: string;
 }
 
 export type MktSettings = Res<"MktConfig">;
@@ -69,6 +72,7 @@ export type MktSettings = Res<"MktConfig">;
 export interface MktStatusRow {
   code: string;
   pools: string[];
+  group: string;
   date: string | null;
   close: number | null;
   source: string | null;
@@ -127,10 +131,56 @@ export function useSaveMktSettings() {
 export function useWatch() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ code, on }: { code: string; on: boolean }) => {
+    mutationFn: ({ code, on, group }: { code: string; on: boolean; group?: string }) => {
       const url = `/api/pool/watchlist/${encodeURIComponent(code)}`;
-      return on ? api.put<{ watched: boolean }>(url, {}) : api.del<{ watched: boolean }>(url);
+      return on ? api.put<{ watched: boolean }>(url, { group: group ?? null }) : api.del<{ watched: boolean }>(url);
     },
+    onSettled: () => void qc.invalidateQueries({ queryKey: STOCK_KEY }),
+  });
+}
+
+export function useMktSettings() {
+  return useQuery({
+    queryKey: [...STOCK_KEY, "mkt-settings"],
+    queryFn: () => api.get<MktSettings & { groups: Record<string, string> }>("/api/mkt/settings"),
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
+export interface TrackRow {
+  code: string;
+  name: string;
+  currency: string | null;
+  date: string | null;
+  close: number | null;
+  /** 较前一根日线；疑似除权或缺数据时为 null，原因在 change_note */
+  change: number | null;
+  change_note: string;
+  /** 没有更新到应有的交易日 */
+  stale: boolean;
+  pe_ttm: number | null;
+  pb_mrq: number | null;
+  val_date: string | null;
+  val_primary: boolean | null;
+}
+
+/** 首页「核心跟踪」。 */
+export function useTrack(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STOCK_KEY, "track"],
+    queryFn: () => api.get<{ group: string; rows: TrackRow[] }>("/api/pool/track"),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+/** 批量加自选：整批成功或整批不加。 */
+export function useWatchBatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { codes: string[]; group: string }) => api.post<AddResult>("/api/pool/watchlist", b),
     onSettled: () => void qc.invalidateQueries({ queryKey: STOCK_KEY }),
   });
 }

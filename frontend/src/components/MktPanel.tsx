@@ -2,16 +2,21 @@
 import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTaskAction, useTasks } from "../api/hooks";
+import { useListCtx } from "../store/listctx";
 import { useMktStatus, useSaveMktSettings, type MktSettings } from "../api/mkt";
 import { fmt } from "../lib/fin";
+import { ALL, byGroup, groupCounts } from "../lib/watch";
+import { GroupSelect } from "./Watch";
 
 export function MktPanel() {
   const { data, error } = useMktStatus();
   const save = useSaveMktSettings();
   const run = useTaskAction();
+  const setCtx = useListCtx((x) => x.setCtx);
   const tasks = useTasks();
   const [s, setS] = useState<MktSettings | null>(null);
   const [text, setText] = useState("");
+  const [group, setGroup] = useState(ALL);
   useEffect(() => {
     if (!data) return;
     // 自选可能刚在个股页加减过：跟上最新设置，正在编辑、还没保存的文字不动
@@ -49,6 +54,9 @@ export function MktPanel() {
             <button className="pri" disabled={!dirty || save.isPending} onClick={() => submit({ ...s, watchlist: codes })}>保存自选池</button>
             <small className="muted">新加的证券回补最近 {s.backfill_years} 年日线；代码写法随意，保存时统一成 600887.SH、2319.HK。这是唯一的自选清单；别的程序读工作区里自动生成的 config/pools/股票池.csv。</small>
           </div>
+          <div className="seg" aria-label="下表按自选分组筛">
+            {groupCounts(data.rows).map(([g, n]) => <button key={g} className={g === group ? "on" : ""} onClick={() => setGroup(g)}>{g} {n}</button>)}
+          </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <b>汇率（1 外币兑人民币）</b>
@@ -67,12 +75,13 @@ export function MktPanel() {
       </div>
       <div className="tw" style={{ maxHeight: 320 }}>
         <table className="ft">
-          <thead><tr><th className="l nos">代码</th><th className="l nos">来自</th><th className="nos">最新日期</th><th className="nos">收盘</th><th className="nos">PE-TTM</th><th className="nos">PB-MRQ</th><th className="l nos">来源</th></tr></thead>
+          <thead><tr><th className="l nos">代码</th><th className="l nos">来自</th><th className="l nos">自选分组</th><th className="nos">最新日期</th><th className="nos">收盘</th><th className="nos">PE-TTM</th><th className="nos">PB-MRQ</th><th className="l nos">来源</th></tr></thead>
           <tbody>
-            {data.rows.map((r) => (
+            {byGroup(data.rows, group).map((r) => (
               <tr key={r.code}>
-                <td className="l"><Link to={`/stock/${encodeURIComponent(r.code)}`}>{r.code}</Link></td>
+                <td className="l"><Link to={`/stock/${encodeURIComponent(r.code)}`} onClick={() => setCtx({ label: `数据中心 · ${group}`, path: "/data", codes: byGroup(data.rows, group).map((x) => x.code) })}>{r.code}</Link></td>
                 <td className="l">{r.pools.join("、")}</td>
+                <td className="l">{r.pools.includes("自选") ? <GroupSelect code={r.code} group={r.group} /> : <span className="muted">-</span>}</td>
                 <td>{r.date ?? <span className="pill a">未取到</span>}</td>
                 <td>{fmt(r.close, "x")}</td>
                 <td>{fmt(r.pe_ttm, "x1")}</td>

@@ -93,15 +93,39 @@ class AppState:
             save_workspace(self.workspace.path, cfg)
             self.workspace = OpenWorkspace(self.workspace.path, cfg)
 
-    def edit_watchlist(self, code: str, watched: bool) -> None:
-        """加一只或移出一只自选。读改写整个过程持锁，不动其他设置。"""
+    def edit_watchlist(self, code: str, watched: bool, group: str | None = None) -> str:
+        """加一只或移出一只自选，返回它现在的分组。group 为 None 不动分组，空串清掉分组。"""
         with self._lock:
             self._require_ws()
-            cfg = self.workspace.config
-            codes = [c for c in cfg.mkt.watchlist if c != code]
+            mkt = self.workspace.config.mkt
+            codes, groups = list(mkt.watchlist), dict(mkt.groups)
             if watched:
-                codes = cfg.mkt.watchlist if code in cfg.mkt.watchlist else [*codes, code]
-            self.update_workspace(cfg.model_copy(update={"mkt": cfg.mkt.model_copy(update={"watchlist": codes})}))
+                if code not in codes:
+                    codes.append(code)
+                if group is not None:
+                    groups[code] = group
+            else:
+                codes = [c for c in codes if c != code]
+            return self._save_watchlist(codes, groups).get(code, "")
+
+    def add_watchlist(self, codes: list[str], group: str | None = None) -> dict[str, list[str]]:
+        """批量加自选。已经在自选里的不动原分组，只给还没分组的补上，免得把核心跟踪的改成临时观察。"""
+        with self._lock:
+            self._require_ws()
+            mkt = self.workspace.config.mkt
+            uniq = list(dict.fromkeys(codes))
+            added = [c for c in uniq if c not in mkt.watchlist]
+            groups = {**{c: group or "" for c in uniq}, **mkt.groups}
+            self._save_watchlist([*mkt.watchlist, *added], groups)
+            return {"added": added, "kept": [c for c in uniq if c not in added]}
+
+    def _save_watchlist(self, codes: list[str], groups: dict[str, str]) -> dict[str, str]:
+        """读改写整个过程由调用方持锁；不动其他设置，移出自选的不留分组。"""
+        cfg = self.workspace.config
+        groups = {c: groups[c] for c in codes if groups.get(c)}
+        mkt = cfg.mkt.model_copy(update={"watchlist": codes, "groups": groups})
+        self.update_workspace(cfg.model_copy(update={"mkt": mkt}))
+        return groups
 
     # ---- 数据源 ----
     def set_source_paths(self, paths: dict[str, str | None]) -> None:

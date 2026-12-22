@@ -69,10 +69,15 @@ class KbConfig(BaseModel):
     sell_max: float = Field(default=-0.10, ge=-1, le=0)
 
 
+# 自选的分组标签，一只股票最多一个；没有的算“未分组”。前端 lib/watch.ts 有同一份
+WATCH_GROUPS = ("核心跟踪", "财报线索", "观察")
+
+
 class MktConfig(BaseModel):
     """行情取数设置（技术设计 6.5）：自选池在这里维护；覆盖池（研究知识库 L1）自动并入。"""
 
     watchlist: list[str] = Field(default_factory=list)  # 唯一可编辑的自选清单
+    groups: dict[str, str] = Field(default_factory=dict)  # 自选代码 → 分组，只记有分组的
     auto: bool = True  # 交易日收盘后自动取数、启动时补跑
     include_kb: bool = True  # 并入研究知识库里 kb.pending_levels 档位的覆盖公司
     backfill_years: int = Field(default=3, ge=1, le=10)
