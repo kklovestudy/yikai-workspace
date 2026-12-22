@@ -1,6 +1,9 @@
 import datetime as dt
 import hashlib
 import importlib.util
+import os
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -83,3 +86,15 @@ def test_next_tag():
     assert pr.next_tag(["v2026.12.22"], d) == "v2026.12.22.2"
     # 删过中间的版本也不重号；10 比 9 大，不按文字排序
     assert pr.next_tag(["v2026.12.22", "v2026.12.22.9", "v2026.12.22.10"], d) == "v2026.12.22.11"
+
+
+def test_英文系统的控制台也能打包(tmp_path):
+    code = (
+        "import importlib.util as u; s = u.spec_from_file_location('p', 'scripts/package_release.py');"
+        "p = u.module_from_spec(s); s.loader.exec_module(p); p.build_frontend = lambda: print('中文');"
+        "p.build_bundle = lambda cache: None; p.build_zip = lambda *a: (p.ROOT / 'start.bat', 1);"
+        "p.sys.argv = ['x', '--version', 'v1']; p.main()"
+    )
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")

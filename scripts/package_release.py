@@ -175,6 +175,8 @@ def main() -> int:
     ap.add_argument("--version", help="版本号，默认取 git describe")
     ap.add_argument("--next-tag", action="store_true", help="只打印下一个版本标签")
     args = ap.parse_args()
+    # 英文 Windows（如 CI）的控制台编码显示不了中文，换成问号，不要因此中断
+    sys.stdout.reconfigure(errors="replace")
 
     if args.next_tag:
         cn = dt.timezone(dt.timedelta(hours=8))
