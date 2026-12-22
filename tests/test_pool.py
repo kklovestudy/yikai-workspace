@@ -185,3 +185,75 @@ def test_unknown_group_in_workspace_file_is_kept(app_client):  # noqa: F811
     from workbench.workspace import MktConfig
 
     assert MktConfig(watchlist=["600519.SH"], groups={"600519.SH": "新能源"}).groups == {"600519.SH": "新能源"}
+
+
+# ---------------------------------------------------------------- 首页「核心跟踪」
+def _bars(code, *days, ccy="CNY"):
+    return [{"code": code, "date": d, "open": c, "high": c, "low": c, "close": c, "volume": 1.0, "source": "eastmoney",
+             "currency": ccy, "fetched_at": ""} for d, c in days]
+
+
+def _track(c, now="2026-12-21T17:00"):
+    import datetime as dt
+
+    from workbench.modules.mkt import pool
+    from workbench.modules.mkt.timing import TZ
+
+    rows = pool.track(c.app_.state.tasks.store(), c.app_.state.wb.current_workspace()[0], "核心跟踪",
+                      dt.datetime.fromisoformat(now).replace(tzinfo=TZ))
+    return {r["code"]: r for r in rows}
+
+
+def test_track_shows_change_and_valuation(app_client):  # noqa: F811
+    c = app_client
+    store = _seed(c)
+    _add(c, ["600519.SH", "0700.HK"], "核心跟踪")
+    _add(c, ["000333.SZ"], "观察")
+    _publish(store, "mkt.daily_quote", _bars("600519.SH", ("2026-12-18", 100.0), ("2026-12-21", 103.0))
+             + _bars("0700.HK", ("2026-12-18", 300.0), ccy="HKD") + _bars("000333.SZ", ("2026-12-21", 70.0)))
+    _publish(store, "mkt.valuation", [
+        {"code": "600519.SH", "date": "2026-12-21", "price": 103.0, "pe_ttm": 22.5, "pb_mrq": 7.1, "mcap": 1.0, "currency": "CNY",
+         "source": "tencent", "primary": False, "intraday": False, "fetched_at": "x"}])
+    rows = _track(c)
+    assert set(rows) == {"600519.SH", "0700.HK"}  # 观察组和覆盖池不进来
+    a = rows["600519.SH"]
+    assert (a["name"], a["date"], a["close"], a["currency"], a["stale"]) == ("丙", "2026-12-21", 103.0, "CNY", False)
+    assert a["change"] == pytest.approx(0.03) and a["change_note"] == ""
+    assert (a["pe_ttm"], a["pb_mrq"], a["val_date"], a["val_primary"]) == (22.5, 7.1, "2026-12-21", False)
+    h = rows["0700.HK"]
+    assert h["currency"] == "HKD" and h["stale"] is True  # 12-21 收盘后应有当天的数据
+    assert h["change"] is None and "前一" in h["change_note"] and h["pe_ttm"] is None
+    api = c.get("/api/pool/track").json()
+    assert api["group"] == "核心跟踪" and {r["code"] for r in api["rows"]} == set(rows)
+
+
+def test_track_without_any_quote(app_client):  # noqa: F811
+    c = app_client
+    _add(c, ["600519.SH"], "核心跟踪")
+    r = _track(c)["600519.SH"]
+    assert r["close"] is None and r["date"] is None and r["change"] is None and r["stale"] is True
+    assert "没有行情" in r["change_note"]
+
+
+def test_track_does_not_show_split_as_crash(app_client):  # noqa: F811
+    c = app_client
+    _add(c, ["600519.SH", "0700.HK"], "核心跟踪")
+    _publish(c.app_.state.tasks.store(), "mkt.daily_quote",
+             _bars("600519.SH", ("2026-12-18", 100.0), ("2026-12-21", 51.0))
+             + _bars("0700.HK", ("2026-12-18", 400.0), ("2026-12-21", 101.0), ccy="HKD"))
+    for r in _track(c).values():
+        assert r["change"] is None and "除权" in r["change_note"]
+
+
+def test_track_says_which_day_change_is_against(app_client):  # noqa: F811
+    """停牌或缺数据时，前一根日线不是上一交易日：涨跌照算，但写明比的是哪天。"""
+    c = app_client
+    _add(c, ["600519.SH"], "核心跟踪")
+    _publish(c.app_.state.tasks.store(), "mkt.daily_quote",
+             _bars("600519.SH", ("2026-12-15", 100.0), ("2026-12-21", 105.0)))
+    r = _track(c)["600519.SH"]
+    assert r["change"] == pytest.approx(0.05) and "2026-12-15" in r["change_note"]
+
+
+def test_track_rejects_unknown_group(app_client):  # noqa: F811
+    assert app_client.get("/api/pool/track", params={"group": "乱写"}).status_code == 422

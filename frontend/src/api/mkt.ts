@@ -148,6 +148,34 @@ export function useMktSettings() {
   });
 }
 
+export interface TrackRow {
+  code: string;
+  name: string;
+  currency: string | null;
+  date: string | null;
+  close: number | null;
+  /** 较前一根日线；疑似除权或缺数据时为 null，原因在 change_note */
+  change: number | null;
+  change_note: string;
+  /** 没有更新到应有的交易日 */
+  stale: boolean;
+  pe_ttm: number | null;
+  pb_mrq: number | null;
+  val_date: string | null;
+  val_primary: boolean | null;
+}
+
+/** 首页「核心跟踪」。 */
+export function useTrack(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STOCK_KEY, "track"],
+    queryFn: () => api.get<{ group: string; rows: TrackRow[] }>("/api/pool/track"),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
 /** 批量加自选：整批成功或整批不加。 */
 export function useWatchBatch() {
   const qc = useQueryClient();

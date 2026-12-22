@@ -3,6 +3,7 @@
 - GET /api/mkt/status：取数范围（自选 ∪ 覆盖池）、每只的最新日期与估值、三个数据集的状态、最新汇率；
 - GET/PUT /api/mkt/settings：自选池、是否自动取数、是否并入覆盖池、回补年数（存工作区 workspace.yaml）；
 - GET /api/pool：统一股票池（自选 ∪ 覆盖池）；PUT/DELETE /api/pool/watchlist/{code}：加一只（可带分组）/ 移出一只自选；
+- GET /api/pool/track：首页「核心跟踪」，一个分组的最新收盘、涨跌和估值；
 - POST /api/pool/watchlist：批量加自选（财务筛选勾选后用）；
 - GET /api/stocks/{code}/quote：个股页“行情与当日估值”（港股含 EPS 换算成港元后的 PE、A/H 溢价）；
 - POST /api/stocks/{code}/pull：临时拉取这一只（任务 mkt.fetch，codes=代码）。
@@ -75,6 +76,16 @@ def get_pool(tasks: TasksDep, state: StateDep) -> dict:
     ws = _ws(state)
     try:
         return {"rows": pool.members(tasks.store(), ws[0]), "file": pool.FILE}
+    except pool.PoolError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/pool/track")
+def track_group(tasks: TasksDep, state: StateDep, group: str = WATCH_GROUPS[0]) -> dict:
+    """首页「核心跟踪」：一个自选分组的最新收盘、涨跌和估值。"""
+    ws = _ws(state)
+    try:
+        return {"group": _group(group), "rows": pool.track(tasks.store(), ws[0], group)}
     except pool.PoolError as e:
         raise HTTPException(409, str(e)) from e
 
