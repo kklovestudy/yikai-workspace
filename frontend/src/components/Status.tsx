@@ -2,7 +2,7 @@ import type { AppLevel, AppStatus, SourceState } from "../api/types";
 
 const SOURCE_TEXT: Record<SourceState, [string, string]> = {
   ok: ["ok", "可用"],
-  busy: ["w", "被 Excel 占用"],
+  busy: ["w", "文件被占用"],
   missing: ["e", "路径不存在"],
   wrong_kind: ["e", "类型不对"],
   unconfigured: ["g", "未登记"],
