@@ -64,6 +64,72 @@ export interface components {
             /** Mtime */
             mtime?: string | null;
         };
+        /**
+         * GatewayPatch
+         * @description 只改给出的字段。
+         */
+        GatewayPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Preset */
+            preset?: ("magpie" | "ollama" | "custom") | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Allow Remote */
+            allow_remote?: boolean | null;
+            /** Models */
+            models?: {
+                [key: string]: string;
+            } | null;
+            /** Timeout S */
+            timeout_s?: number | null;
+            /** Api Key */
+            api_key?: string | null;
+            /**
+             * Clear Key
+             * @default false
+             */
+            clear_key: boolean;
+        };
+        /** GatewayView */
+        GatewayView: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "magpie" | "ollama" | "custom";
+            /** Base Url */
+            base_url: string;
+            /** Allow Remote */
+            allow_remote: boolean;
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Timeout S */
+            timeout_s: number;
+            /** Loopback */
+            loopback: boolean;
+            /** Has Key */
+            has_key: boolean;
+            /**
+             * Key Source
+             * @enum {string}
+             */
+            key_source: "env" | "file" | "form" | "none";
+            /** Key Masked */
+            key_masked: string;
+            /** Key Error */
+            key_error: string | null;
+            /** Key Stored */
+            key_stored: boolean;
+            /** Audit Log */
+            audit_log: string;
+            last_probe?: components["schemas"]["LastProbe"] | null;
+            last_test?: components["schemas"]["TestResult"] | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -112,6 +178,24 @@ export interface components {
              * @default -0.1
              */
             sell_max: number;
+        };
+        /** LastProbe */
+        LastProbe: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "auth_required" | "unreachable" | "invalid_response";
+            /** Message */
+            message: string;
+            /** Base Url */
+            base_url: string;
+            /** Groups */
+            groups: number;
+            /** Models */
+            models: number;
+            /** Checked At */
+            checked_at: string;
         };
         /** Listing */
         Listing: {
@@ -200,6 +284,23 @@ export interface components {
              */
             backfill_years: number;
         };
+        /** ModelInfo */
+        ModelInfo: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "group" | "model";
+            /** Provider */
+            provider: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+        };
         /** ObsidianLib */
         ObsidianLib: {
             /** Name */
@@ -230,6 +331,58 @@ export interface components {
             created_at?: string | null;
             /** Quality */
             quality?: string | null;
+        };
+        /**
+         * ProbeBody
+         * @description 都可以不填，不填就用已保存的配置。
+         */
+        ProbeBody: {
+            /** Base Url */
+            base_url?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Allow Remote */
+            allow_remote?: boolean | null;
+            /** Preset */
+            preset?: ("magpie" | "ollama" | "custom") | null;
+        };
+        /** ProbeResult */
+        ProbeResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "auth_required" | "unreachable" | "invalid_response";
+            /** Message */
+            message: string;
+            /** Base Url */
+            base_url: string;
+            /**
+             * Models
+             * @default []
+             */
+            models: components["schemas"]["ModelInfo"][];
+            /**
+             * Groups
+             * @default 0
+             */
+            groups: number;
+            /**
+             * Key Source
+             * @default none
+             * @enum {string}
+             */
+            key_source: "env" | "file" | "form" | "none";
+            /**
+             * Key Ignored
+             * @default false
+             */
+            key_ignored: boolean;
+            /**
+             * Checked At
+             * @default
+             */
+            checked_at: string;
         };
         /** RevealBody */
         RevealBody: {
@@ -430,6 +583,46 @@ export interface components {
             types: components["schemas"]["TaskTypeInfo"][];
             /** Runs */
             runs: components["schemas"]["RunInfo"][];
+        };
+        /** TestBody */
+        TestBody: {
+            /** Base Url */
+            base_url?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Allow Remote */
+            allow_remote?: boolean | null;
+            /** Preset */
+            preset?: ("magpie" | "ollama" | "custom") | null;
+            /**
+             * Target
+             * @default default
+             */
+            target: string;
+        };
+        /** TestResult */
+        TestResult: {
+            /** Ok */
+            ok: boolean;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Requested Model */
+            requested_model: string;
+            /**
+             * Actual Model
+             * @default
+             */
+            actual_model: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Checked At
+             * @default
+             */
+            checked_at: string;
         };
         /** ValidationError */
         ValidationError: {

@@ -12,7 +12,7 @@
 yikai-workspace/
 ├── src/workbench/          # Python 代码包
 │   ├── server.py           # 工作台后端入口（FastAPI，只监听 127.0.0.1）
-│   ├── launcher.py         # python -m workbench start / serve / stop
+│   ├── launcher.py         # python -m workbench start / serve / stop / gateway
 │   ├── api/                # REST 接口（/api/...）
 │   ├── env.py              # 本机环境目录与 env.yaml
 │   ├── workspace.py        # 工作区目录与 workspace.yaml
@@ -40,7 +40,7 @@ yikai-workspace/
 
 - **工作区**：你的研究设置（股票池、数据源逻辑名、快照），位置在首次启动向导里自选，例如 `D:\投研工作区`，可以整个复制到别的电脑。
   其中 `history/ratings/` 每天留一份评级和目标价（CSV，可用 Excel 打开），丢了补不回来，请定期备份工作区。
-- **本机环境目录**：`%LOCALAPPDATA%\InvestWorkbench\`，记这台电脑上的数据源路径（`env.yaml`）、日志、缓存，不复制。
+- **本机环境目录**：`%LOCALAPPDATA%\InvestWorkbench\`，记这台电脑上的数据源路径和模型网关设置（`env.yaml`）、网关 Key（`gateway.secret`）、日志、缓存，不复制。
 
 ## 启动工作台
 
@@ -69,6 +69,11 @@ yikai-workspace/
 ### 让 Claude 查询工作台（投研助手）
 
 Claude 可以只读查询你的研究笔记和公告原文，默认关闭。打开方法、发送范围和外发记录见 [docs/tech/投研助手.md](docs/tech/投研助手.md)。
+
+### 接入本机 AI 模型网关（可选）
+
+工作台可以连接你电脑上的 Magpie 或其他 OpenAI 兼容网关，默认关闭，在数据中心的“本机 AI 模型网关”里按三步设置。
+接入步骤、隐私边界和调用记录见 [docs/tech/模型网关.md](docs/tech/模型网关.md)。应急关闭：`.venv\Scripts\python.exe -m workbench gateway off`。
 
 ### 开发机
 
