@@ -267,6 +267,31 @@ def test_pb_history_reasons(tmp_path):
     assert not r["ok"] and "没有该标的" in r["reason"]
 
 
+def test_pb_history_follows_db_update(tmp_path, monkeypatch):
+    """财务库当天更新后马上用新数据；更新途中打不开时先显示上次读到的，并写明。"""
+    import duckdb
+
+    db = write_duckdb(tmp_path / "f.duckdb")
+    n = len(valuation.pb_history(db, "600519.SH")["series"])
+    real, opened = duckdb.connect, []
+    monkeypatch.setattr(duckdb, "connect", lambda *a, **k: opened.append(1) or real(*a, **k))
+    valuation.pb_history(db, "600519.SH")
+    assert not opened  # 文件没变，不重复打开
+    con = real(str(db))
+    con.execute("insert into pbroe_pb values ('600519.SH', '2026-12-31', '2026-12-31', 9.9, 0, 'ifind', now())")
+    con.close()
+
+    def locked(*a, **k):
+        raise OSError("file is being used by another process")
+
+    monkeypatch.setattr(duckdb, "connect", locked)
+    r = valuation.pb_history(db, "600519.SH")
+    assert r["ok"] and len(r["series"]) == n and "上次读到" in r["source"]
+    monkeypatch.setattr(duckdb, "connect", real)
+    r = valuation.pb_history(db, "600519.SH")
+    assert len(r["series"]) == n + 1 and r["series"][-1][1] == 9.9 and "上次读到" not in r["source"]
+
+
 # ---------------------------------------------------------------- 对账比较规则
 def _reconcile():
     p = Path(__file__).resolve().parents[1] / "scripts" / "reconcile_fin.py"
