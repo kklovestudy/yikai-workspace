@@ -35,10 +35,25 @@ DESCRIPTIONS: dict[Callable, str] = {
                         "code 写 600519.SH 或 0700.HK，A+H 用任一代码都行；changes 是边际变化的条数。",
     tools.list_catalysts: "列出催化剂。when：overdue 已到期还没写结果（待核查），upcoming 未来 days 天内，"
                           "broad 日期宽泛（如 2027 年），undated 没有日期，resolved 已有结果，all 全部。可用 code 限定公司。",
+    tools.catalyst_evidence: "核查到期催化剂用：逐条列出已到期还没写结果的催化剂，并配上同一家公司在预计日期前后的"
+                             "边际变化和公告清单。只按公司和日期归拢，不代表真的相关；公告正文再用 read_filing 读。",
     tools.list_filings: "列出文档库里的公告和财报。query 按标题、公司名、代码、行业筛选。",
     tools.read_filing: "按页读一份公告或财报的文字。doc_id 来自 list_filings；没读完时按返回的 next 里的 "
                        "page 和 offset 接着读。",
 }
+
+
+REVIEW_PROMPT = """\
+请核查{target}已经到期的催化剂，写一份供我确认的草稿。
+1. 用 catalyst_evidence 取清单，next_offset 不为空就继续取完。
+2. 对每条，在笔记和公告里找实际结果。公告只看标题不够，要用 read_filing 读到相关页。
+3. 每条写明：事件和原定日期；当时的预期（出处）；实际发生了什么（出处和日期）；和预期差在哪；\
+建议写进“验证状态”的一句话。
+4. 找不到证据就写“现有笔记和公告里没有找到结果”，不要用你自己的记忆或推测补上。\
+笔记里没写过预期，就写“没有记录预期”，不要倒推。
+5. 事件类型相近但期次不同的（例如去年的三季报）不能当证据。
+最后按“需要我改判断的”“只需补状态的”“证据不足的”分成三组。不要改任何文件。
+"""
 
 
 def _tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., str]:
@@ -67,4 +82,9 @@ def build() -> MCPServer:
     ro = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
     for fn, desc in DESCRIPTIONS.items():
         server.add_tool(_tool(fn), name=fn.__name__, description=desc, annotations=ro, structured_output=False)
+
+    @server.prompt(name="review_catalysts", title="核查到期催化剂", description="列出到期催化剂的实际结果和预期差，写成草稿")
+    def review_catalysts(code: str = "") -> str:
+        return REVIEW_PROMPT.format(target=f" {code.strip()} " if code.strip() else "全部公司")
+
     return server

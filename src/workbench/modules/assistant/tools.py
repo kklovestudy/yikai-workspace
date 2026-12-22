@@ -26,6 +26,7 @@ FILING_TYPE = "公告财报"
 MAX_LIMIT = 200
 MAX_CHARS = 40_000
 WHEN = ("overdue", "upcoming", "broad", "undated", "resolved", "all")
+EARLY_DAYS = 14  # 实际发生常比预计早几天，找证据时从预计开始日往前多看两周
 BROAD_DAYS = 14  # 日期跨度超过两周（“2026H2”“2027 年”）算宽泛，和首页一致
 
 RATING_FIELDS = [
@@ -204,6 +205,50 @@ def list_catalysts(when: str = "overdue", code: str = "", days: int = 14, limit:
         rows = [r for r in rows if (r["start"] or r["due"]) <= end]
     src, warn = _kb_source(data)
     return _out({"today": today().isoformat(), **_cut(rows, limit, offset)}, src, warn)
+
+
+def catalyst_evidence(code: str = "", limit: int = 5, offset: int = 0) -> dict[str, Any]:
+    """到期待核查的催化剂，逐条配上可能的证据。只按公司和日期归拢，是否真的相关由读的人判断。"""
+    scope.require("notes")
+    filings_open = "filings" in scope.allowed()
+    data = _kb()
+    df = _kb_table(data, "kb.catalysts")
+    if code.strip():
+        _, keys = _company_rows(data, _code(code))
+        df = df[df["code"].isin(keys) | df["company_id"].isin(keys)]
+    due = [r for r in _catalyst_rows(df) if r["state"] == "overdue"]
+    page = _cut(due, limit, offset)
+    ch = _kb_table(data, "kb.marginal_change")
+    docs = [d for d in _docs(_workspace()) if d.get("type") == FILING_TYPE] if filings_open else []
+    src, warn = _kb_source(data)
+    if filings_open:
+        src.append("工作台文档库（只列“公告财报”类）")
+    else:
+        warn.append("公告没有开放，只能从笔记里找结果")
+    for c in page["rows"]:
+        # 没有代码的公司只按库和名称认，空代码不能拿去匹配
+        keys = _company_rows(data, c["code"])[1] if c["code"] else set()
+        mine = ch["code"].isin(keys) | ch["company_id"].isin(keys)
+        if not keys:
+            mine = (ch["vault"] == c["vault"]) & (ch["company"] == c["company"])
+        rows = []
+        for r in records(ch[mine], [*CHANGE_FIELDS, "followups_json"]):
+            r["followups"] = json.loads(r.pop("followups_json") or "[]")
+            rows.append(r)
+        since = ""
+        if c["start"] or c["due"]:
+            since = (dt.date.fromisoformat(c["start"] or c["due"]) - dt.timedelta(days=EARLY_DAYS)).isoformat()
+        rows.sort(key=lambda r: r["date"] or "", reverse=True)
+        filings = library.for_company(docs, keys, {c["company"]})
+        c["evidence"] = {
+            "since": since,
+            "changes_after": [r for r in rows if r["date"] and r["date"] >= since],
+            "changes_before": [r for r in rows if r["date"] and r["date"] < since][:3],
+            "filings": [{k: d.get(k) for k in DOC_FIELDS} for d in filings if (d.get("date") or "") >= since],
+            "undated_filings": [{k: d.get(k) for k in DOC_FIELDS} for d in filings if since and not d.get("date")],
+            "undated_changes": sum(1 for r in rows if not r["date"]),
+        }
+    return _out({"today": today().isoformat(), **page}, src, warn)
 
 
 # ---------------------------------------------------------------- 公告类文档

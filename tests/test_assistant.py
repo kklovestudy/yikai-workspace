@@ -171,6 +171,52 @@ def test_catalysts_rejudged_by_today(ws, monkeypatch):
         tools.list_catalysts("全部")
 
 
+def test_catalyst_evidence_window(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "三季报.md", b"a", date="2026-10-28")  # 比预计 10-30 早两天
+    _add(ws, "去年三季报.md", b"b", date="2025-10-28")
+    n = _add(ws, "没填日期.md", b"c")
+    _add(ws, "三季报点评.md", b"d", typ="公司点评", date="2026-10-31")
+    r = tools.catalyst_evidence("600001.SH")
+    q3, stock = r["data"]["rows"]
+    assert (q3["event"], stock["event"]) == ("三季报", "去库存")
+    e = q3["evidence"]
+    assert [d["id"] for d in e["filings"]] == [a] and [d["id"] for d in e["undated_filings"]] == [n]
+    assert len(e["changes_after"]) == 2 and e["changes_before"] == []
+    assert stock["evidence"]["filings"][0]["id"] == a  # 11 月起，往前两周含 10-28
+    assert tools.catalyst_evidence(limit=1)["data"]["next_offset"] == 1
+    scope.set_allowed({"notes"})
+    r = tools.catalyst_evidence()
+    assert r["data"]["rows"][0]["evidence"]["filings"] == [] and "公告没有开放" in r["warnings"][0]
+    scope.set_allowed({"filings"})
+    with pytest.raises(AssistantError, match="没有开放"):
+        tools.catalyst_evidence()
+
+
+def test_catalyst_evidence_without_code(ws):
+    """没有代码的公司不能靠空代码匹配到别家的边际变化。"""
+    store = DatasetStore(ws / SNAPSHOTS_DIR)
+    data = tools.KbData(store)
+    cat = data.table("kb.catalysts").assign(code="", company_id="", company="无代码公司")
+    _put(store, "kb.catalysts", cat)
+    scope.set_allowed(BOTH)
+    e = tools.catalyst_evidence()["data"]["rows"][0]["evidence"]
+    assert e["changes_after"] == e["changes_before"] == []
+
+
+def test_review_prompt(ws):
+    from mcp import Client
+
+    from workbench.modules.assistant.server import build
+
+    async def go():
+        async with Client(build()) as c:
+            return [(await c.get_prompt("review_catalysts", a)).messages[0].content.text for a in ({}, {"code": "600001.SH"})]
+
+    everyone, one = asyncio.run(go())
+    assert "核查全部公司" in everyone and "核查 600001.SH 已经" in one
+
+
 def test_truncation_reports_total(ws):
     scope.set_allowed(BOTH)
     d = tools.list_catalysts("all", limit=1)["data"]
@@ -283,7 +329,8 @@ def test_mcp_tools_read_only_and_logged(ws):
     names, res = _call([("status", {}), ("list_ratings", {}), ("get_research", {"code": "600001.SH"}),
                         ("list_catalysts", {"when": "all"}), ("list_filings", {}), ("read_filing", {"doc_id": a}),
                         ("get_research", {"code": "600002.SH"})])
-    assert set(names) == {"status", "list_ratings", "get_research", "list_catalysts", "list_filings", "read_filing"}
+    assert set(names) == {"status", "list_ratings", "get_research", "list_catalysts", "list_filings", "read_filing",
+                          "catalyst_evidence"}
     assert all(t.annotations.read_only_hint for t in names.values())
     assert names["get_research"].input_schema["required"] == ["code"]
     assert [r.is_error for r in res] == [False] * 6 + [True]
