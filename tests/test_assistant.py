@@ -1,0 +1,325 @@
+"""投研助手：开关默认全关、字段白名单、只开放笔记和公告、不改任何文件、MCP 端到端。样本全部自造。"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hashlib
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+from test_kb import MARGINAL, PROFILE, _master
+
+from workbench.datasets import SNAPSHOTS_DIR, DatasetStore
+from workbench.env import EnvConfig, env_file, load_env, logs_dir, save_env
+from workbench.launcher import main
+from workbench.modules.assistant import scope, tools
+from workbench.modules.assistant.scope import AssistantError
+from workbench.modules.docs import library as lib
+from workbench.modules.kb.catalog import KbSettings, Vault, scan
+from workbench.workspace import create_workspace
+
+TODAY = dt.date(2026, 12, 20)
+BOTH = {"notes", "filings"}
+
+
+def _pdf(pages: list[str]) -> bytes:
+    """最小的英文 PDF；空串是没有文字的页。"""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for t in pages:
+        body = f"BT /F1 12 Tf 50 700 Td ({t}) Tj ET" if t else ""
+        objs.append(f"<< /Length {len(body)} >>\nstream\n{body}\nendstream")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {len(objs)} 0 R "
+                    "/Resources << /Font << /F1 3 0 R >> >> >>")
+        kids.append(f"{len(objs)} 0 R")
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    return out + f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
+
+
+def _docx(path: Path, xml: str) -> None:
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{ns}"><w:body>{xml}</w:body></w:document>')
+
+
+def _put(store: DatasetStore, ds: str, df=None, meta=None) -> None:
+    sv = store.begin(ds)
+    if df is not None:
+        df.to_parquet(sv.path / "data.parquet", index=False)
+    else:
+        (sv.path / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    store.finalize(sv)
+    store.publish(ds, sv.version)
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(tools, "today", lambda: TODAY)
+    root = tmp_path / "ws"
+    create_workspace(root, "测试")
+    save_env(EnvConfig(workspace=str(root)))
+    vault = tmp_path / "食饮库"
+    d = vault / "甲公司_600001.SH"
+    d.mkdir(parents=True)
+    (d / "公司主页.md").write_text(PROFILE, encoding="utf-8")
+    (d / "边际变化.md").write_text(MARGINAL, encoding="utf-8")
+    r = scan([Vault("食饮", vault)], KbSettings(), _master(), today=TODAY)
+    store = DatasetStore(root / SNAPSHOTS_DIR)
+    for ds, df in (("kb.company_profile", r.companies), ("kb.marginal_change", r.changes),
+                   ("kb.catalysts", r.catalysts), ("kb.pending", r.pending)):
+        _put(store, ds, df)
+    _put(store, "kb.meta", meta=r.summary)
+    return root
+
+
+def _add(ws: Path, name: str, content: bytes, typ: str = "公告财报", **kw) -> str:
+    src = ws.parent / f"src{Path(name).suffix}"
+    src.write_bytes(content)
+    meta = lib.DocMeta(title=Path(name).stem, type=typ, company_code="600001.SH", company_name="甲公司", **kw)
+    return lib.add(ws, src, name, hashlib.sha256(content).hexdigest(), meta)["id"]
+
+
+# ---------------------------------------------------------------- 开关
+def test_closed_by_default(ws):
+    assert scope.allowed() == set()
+    for fn, a in ((tools.list_ratings, ()), (tools.get_research, ("600001.SH",)), (tools.list_catalysts, ()),
+                  (tools.list_filings, ()), (tools.read_filing, ("x",))):
+        with pytest.raises(AssistantError, match="没有开放"):
+            fn(*a)
+    assert tools.status()["data"]["open"] == []
+
+
+def test_scopes_are_independent_and_take_effect_at_once(ws):
+    scope.set_allowed({"notes"})
+    assert tools.list_ratings()["data"]["total"] == 1
+    with pytest.raises(AssistantError, match="没有开放"):
+        tools.list_filings()
+    scope.set_allowed({"filings"})
+    assert tools.list_filings()["data"]["total"] == 0
+    with pytest.raises(AssistantError, match="没有开放"):
+        tools.list_ratings()
+
+
+def test_switch_keeps_other_env_settings_and_ignores_unknown(ws):
+    save_env(load_env().model_copy(update={"sources": {"finance_db": "D:/x.duckdb"}}))
+    scope.set_allowed(BOTH)
+    env = load_env()
+    assert env.workspace == str(ws) and env.sources == {"finance_db": "D:/x.duckdb"}
+    save_env(env.model_copy(update={"assistant_allow": ["market", "全部"]}))
+    assert scope.allowed() == set()
+    with pytest.raises(AssistantError):
+        scope.set_allowed({"reports"})
+
+
+def test_cli_switch(ws, capsys):
+    assert main(["assistant"]) == 0
+    assert "已关闭" in capsys.readouterr().out
+    assert main(["assistant", "on", "--only", "notes"]) == 0
+    assert scope.allowed() == {"notes"}
+    assert main(["assistant", "on"]) == 0
+    assert scope.allowed() == BOTH
+    assert main(["assistant", "off"]) == 0
+    assert scope.allowed() == set()
+
+
+# ---------------------------------------------------------------- 研究笔记
+def test_research_has_sources_and_no_price(ws):
+    scope.set_allowed(BOTH)
+    r = tools.get_research("sh600001")
+    p = r["data"]["profiles"][0]
+    assert p["rating"] == "Hold" and p["target_raw"] == "30–35" and p["currency"] == "CNY"
+    assert any("核心判断" in s["text"] for s in p["sections"])
+    ch = r["data"]["changes"]
+    assert ch["total"] == 2 and ch["rows"][0]["path"].endswith("边际变化.md")
+    assert "研究知识库" in r["sources"][0]
+    text = json.dumps([r, tools.list_ratings()], ensure_ascii=False)
+    for word in ("price", "upside", "market_cap", str(ws.parent)):
+        assert word not in text
+
+
+def test_whitelist_blocks_new_columns(ws):
+    """以后别处给公司档案加了列，也不会自动跟着外发。"""
+    store = DatasetStore(ws / SNAPSHOTS_DIR)
+    df = tools.KbData(store).table("kb.company_profile").assign(price=12.34, 持仓="机密")
+    _put(store, "kb.company_profile", df)
+    scope.set_allowed(BOTH)
+    text = json.dumps([tools.get_research("600001.SH"), tools.list_ratings()], ensure_ascii=False)
+    assert "12.34" not in text and "机密" not in text
+
+
+def test_catalysts_rejudged_by_today(ws, monkeypatch):
+    scope.set_allowed(BOTH)
+    ev = lambda w, **k: [x["event"] for x in tools.list_catalysts(w, **k)["data"]["rows"]]
+    assert ev("overdue") == ["三季报", "去库存"]
+    assert ev("resolved") == ["股东会"]
+    assert ev("broad") == ["年报"] and ev("upcoming") == []
+    monkeypatch.setattr(tools, "today", lambda: dt.date(2027, 5, 1))  # 没有重新扫描，也按今天判断
+    assert "年报" in ev("overdue")
+    assert ev("overdue", code="600001.SH") == ev("overdue")
+    with pytest.raises(AssistantError):
+        tools.list_catalysts("全部")
+
+
+def test_truncation_reports_total(ws):
+    scope.set_allowed(BOTH)
+    d = tools.list_catalysts("all", limit=1)["data"]
+    assert (d["total"], d["returned"], d["next_offset"]) == (4, 1, 1)
+    d = tools.list_catalysts("all", limit=10, offset=3)["data"]
+    assert (d["returned"], d["next_offset"]) == (1, None)
+
+
+def test_missing_data_says_so(ws):
+    scope.set_allowed(BOTH)
+    with pytest.raises(AssistantError, match="没有 600002.SH"):
+        tools.get_research("600002.SH")
+    with pytest.raises(AssistantError, match="写法不对"):
+        tools.get_research("甲公司")
+    (ws / SNAPSHOTS_DIR / "kb.company_profile" / "current.json").unlink()
+    with pytest.raises(AssistantError, match="还没有扫描"):
+        tools.list_ratings()
+    save_env(load_env().model_copy(update={"workspace": None}))
+    with pytest.raises(AssistantError, match="工作区"):
+        tools.list_ratings()
+
+
+def test_stale_vault_warned(ws):
+    store = DatasetStore(ws / SNAPSHOTS_DIR)
+    meta = tools.KbData(store).meta()
+    bad = {**meta, "vaults": [{**meta["vaults"][0], "error": f"{ws} 打不开"}]}
+    _put(store, "kb.meta", meta=bad)
+    scope.set_allowed(BOTH)
+    r = tools.list_ratings()
+    assert "旧" in r["warnings"][0] and str(ws) not in json.dumps(r, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 公告
+def test_only_filings_listed_and_read(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "三季报.md", "营业收入 100 亿元".encode())
+    b = _add(ws, "某券商深度.md", "研报内容".encode(), typ="深度报告", note="私人备注")
+    rows = tools.list_filings("600001")["data"]["rows"]
+    assert [r["id"] for r in rows] == [a]
+    assert "营业收入" in tools.read_filing(a)["data"]["pages"][0]["text"]
+    for bad in (b, "不存在"):
+        with pytest.raises(AssistantError, match="没有这个编号"):
+            tools.read_filing(bad)
+
+
+def test_broker_report_filed_as_announcement_is_refused(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "年报分析.md", "甲公司 2026 年报\n证 券 研 究 报 告\n买入".encode())
+    with pytest.raises(AssistantError, match="券商研报"):
+        tools.read_filing(a)
+
+
+def test_pdf_pages_and_resume(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "年报.pdf", _pdf(["Revenue 100", "", "Profit 20"]))
+    r = tools.read_filing(a)
+    assert [p["page"] for p in r["data"]["pages"]] == [1, 2, 3] and r["data"]["next"] is None
+    assert "第 2 页" in r["warnings"][0]
+    got, pos = "", {"page": 1, "offset": 0}
+    while pos:
+        d = tools.read_filing(a, max_chars=4, **pos)["data"]
+        got += "".join(p["text"] for p in d["pages"])
+        pos = d["next"]
+    assert got == "Revenue 100Profit 20"
+    with pytest.raises(AssistantError, match="共 3 页"):
+        tools.read_filing(a, page=4)
+    scan_only = _add(ws, "扫描.pdf", _pdf(["", ""]))
+    with pytest.raises(AssistantError, match="扫描件"):
+        tools.read_filing(scan_only)
+    broken = _add(ws, "坏.pdf", b"%PDF-1.4 broken")
+    with pytest.raises(AssistantError, match="解析失败"):
+        tools.read_filing(broken)
+
+
+def test_docx_table_and_missing_original(ws):
+    scope.set_allowed(BOTH)
+    p = ws.parent / "a.docx"
+    t = lambda s: f"<w:p><w:r><w:t>{s}</w:t></w:r></w:p>"
+    _docx(p, t("公告正文") + f"<w:tbl><w:tr><w:tc>{t('收入')}</w:tc><w:tc>{t('100')}</w:tc></w:tr></w:tbl>")
+    a = _add(ws, "公告.docx", p.read_bytes())
+    assert tools.read_filing(a)["data"]["pages"][0]["text"] == "公告正文\n| 收入 | 100 |"
+    lib.doc_file(ws, lib.find(ws, a)).unlink()
+    with pytest.raises(AssistantError, match="原文不在本机"):
+        tools.read_filing(a)
+
+
+# ---------------------------------------------------------------- 只读、记录、协议
+def _snapshot(root: Path) -> dict[str, str]:
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in root.rglob("*") if p.is_file()}
+
+
+def _call(calls):
+    from mcp import Client
+
+    from workbench.modules.assistant.server import build
+
+    async def go():
+        async with Client(build()) as c:
+            names = {t.name: t for t in (await c.list_tools()).tools}
+            return names, [await c.call_tool(n, a) for n, a in calls]
+
+    return asyncio.run(go())
+
+
+def test_mcp_tools_read_only_and_logged(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "三季报.md", "营业收入".encode())
+    before = _snapshot(ws)
+    names, res = _call([("status", {}), ("list_ratings", {}), ("get_research", {"code": "600001.SH"}),
+                        ("list_catalysts", {"when": "all"}), ("list_filings", {}), ("read_filing", {"doc_id": a}),
+                        ("get_research", {"code": "600002.SH"})])
+    assert set(names) == {"status", "list_ratings", "get_research", "list_catalysts", "list_filings", "read_filing"}
+    assert all(t.annotations.read_only_hint for t in names.values())
+    assert names["get_research"].input_schema["required"] == ["code"]
+    assert [r.is_error for r in res] == [False] * 6 + [True]
+    assert json.loads(res[1].content[0].text)["data"]["rows"][0]["company"] == "甲公司"
+    assert "没有 600002.SH" in res[6].content[0].text
+    assert _snapshot(ws) == before
+    log = [json.loads(x) for x in (logs_dir() / scope.LOG_FILE).read_text(encoding="utf-8").splitlines()]
+    assert len(log) == 6 and log[2]["args"] == {"code": "600001.SH", "changes": 10} and log[2]["chars"] > 0
+
+
+def test_no_log_no_answer(ws):
+    scope.set_allowed(BOTH)
+    (logs_dir() / scope.LOG_FILE).mkdir(parents=True)  # 让日志写不进去
+    _, res = _call([("list_ratings", {})])
+    assert res[0].is_error and "甲公司" not in res[0].content[0].text
+
+
+def test_bad_env_does_not_leak_path(ws):
+    env_file().write_text("port: [", encoding="utf-8")
+    _, res = _call([("list_ratings", {})])
+    assert res[0].is_error and "格式有误" in res[0].content[0].text
+    assert str(env_file().parent) not in res[0].content[0].text
+    assert main(["assistant"]) == 1
+
+
+def test_stdio_process(ws):
+    """真的拉起 python -m workbench mcp，确认标准输出只有协议内容。"""
+    from mcp import Client, StdioServerParameters
+
+    scope.set_allowed({"notes"})
+    params = StdioServerParameters(command=sys.executable, args=["-m", "workbench", "mcp"],
+                                   env={"WORKBENCH_HOME": str(env_file().parent)})
+
+    async def go():
+        async with Client(params) as c:
+            return await c.call_tool("list_ratings", {})
+
+    r = asyncio.run(asyncio.wait_for(go(), 60))
+    assert json.loads(r.content[0].text)["data"]["total"] == 1

@@ -47,6 +47,8 @@ class EnvConfig(BaseModel):
     port: int = Field(default=DEFAULT_PORT, ge=1024, le=65535)
     proxy: str | None = None
     sources: dict[str, str] = Field(default_factory=dict)
+    # 投研助手可以外发的范围，默认全关（modules/assistant/scope.py）。用列表而不是枚举，写错名字不影响启动
+    assistant_allow: list[str] = Field(default_factory=list)
 
 
 class EnvError(Exception):
