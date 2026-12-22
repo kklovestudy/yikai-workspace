@@ -1,6 +1,6 @@
 """A股看板接口（技术设计 8）：只读 board.* 数据集的当前版本，时间窗在前端裁剪。
 
-- GET /api/board：4 个分页的版本与数据日期，加总览页算好的关键信号（首页驾驶舱也用它）；
+- GET /api/board：4 个分页的版本与数据日期，加总览页算好的关键信号和现算的核心结论（首页驾驶舱也用它）；
 - GET /api/board/{page}：一个分页的全部序列（按序列 ID 给出日期和数值两列）、表格和图表元数据。
 """
 
@@ -16,7 +16,9 @@ from pydantic import BaseModel
 from workbench.api.deps import TasksDep
 from workbench.datasets import DatasetStore
 from workbench.modules.board.catalog import PAGE_LABELS
-from workbench.modules.board.pages import PAGE_IDS, read_page
+from workbench.modules.board.findings import Findings
+from workbench.modules.board.findings import compute as compute_findings
+from workbench.modules.board.pages import PAGE_IDS, read_page, to_legacy
 
 router = APIRouter(prefix="/api/board")
 
@@ -35,6 +37,8 @@ class BoardIndex(BaseModel):
     pages: list[PageInfo]
     signals: dict[str, Any] | None = None
     source: dict[str, Any] | None = None
+    findings: Findings | None = None
+    findings_error: str | None = None  # 看板已生成但结论算不出来的原因
 
 
 def _key(pid: str) -> str:
@@ -45,6 +49,11 @@ def _key(pid: str) -> str:
 def _load(folder: str) -> dict:
     # 版本目录不可变，按路径缓存；新版本生效后路径变了自然重新读
     return read_page(Path(folder))
+
+
+@lru_cache(maxsize=4)
+def _findings(folders: tuple[str, ...]) -> Findings:
+    return compute_findings(to_legacy(dict(zip(PAGE_IDS, map(_load, folders), strict=True))))
 
 
 def _current(store: DatasetStore | None, pid: str):
@@ -60,10 +69,12 @@ def _current(store: DatasetStore | None, pid: str):
 def board_index(tasks: TasksDep) -> BoardIndex:
     store = tasks.store()
     pages, signals, source = [], None, None
+    folders: list[str] = []
     for pid in PAGE_IDS:
         path, m = _current(store, pid)
         info = PageInfo(id=pid, key=_key(pid), label=PAGE_LABELS[pid])
         if path and m:
+            folders.append(str(path))
             info.version, info.data_date = m.version, m.data_date
             info.created_at, info.quality = m.created_at, m.quality
             if pid == "board.overview":
@@ -73,7 +84,15 @@ def board_index(tasks: TasksDep) -> BoardIndex:
                     signals = None
                 source = m.extra.get("source")
         pages.append(info)
-    return BoardIndex(pages=pages, signals=signals, source=source)
+    findings, error = None, None
+    if folders:
+        try:
+            if len(folders) < len(PAGE_IDS):
+                raise ValueError("4 个分页不齐，请重新生成看板")
+            findings = _findings(tuple(folders))
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            error = f"核心结论算不出来：{e}"
+    return BoardIndex(pages=pages, signals=signals, source=source, findings=findings, findings_error=error)
 
 
 @router.get("/{page}")

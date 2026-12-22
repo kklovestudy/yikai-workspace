@@ -51,10 +51,16 @@ export interface Signals {
   boat: { base: number | null; med: number | null; lo: number | null; hi: number | null; n: number; verdict: string | null } | null;
 }
 
+export type Findings = Res<"Findings">;
+export type Check = Res<"Check">;
+
 export interface BoardIndex {
   pages: BoardPageInfo[];
   signals: Signals | null;
   source: { file: string; modified_at: string; size: number } | null;
+  /** 核心结论（后端 modules/board/findings.py 读取时现算）；算不出来时为空，原因在 findings_error。 */
+  findings: Findings | null;
+  findings_error: string | null;
 }
 
 export interface Panel {

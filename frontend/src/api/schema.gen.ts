@@ -60,6 +60,9 @@ export interface components {
             source?: {
                 [key: string]: unknown;
             } | null;
+            findings?: components["schemas"]["Findings"] | null;
+            /** Findings Error */
+            findings_error?: string | null;
         };
         /** Brief */
         Brief: {
@@ -239,6 +242,64 @@ export interface components {
             company_id: string;
             /** Has Profile */
             has_profile: boolean;
+        };
+        /**
+         * Check
+         * @description 一个指标的检查结果。side 为空：没有越线，或者 reason 里写明为什么没法判断。
+         */
+        Check: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Page */
+            page: string;
+            /** Panel */
+            panel: string;
+            /** Rule */
+            rule: string;
+            /** Source */
+            source: string;
+            /** Side */
+            side?: ("opportunity" | "risk" | "extreme") | null;
+            /** Level */
+            level?: ("strong" | "weak") | null;
+            /**
+             * Verdict
+             * @default
+             */
+            verdict: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /** Date */
+            date?: string | null;
+            /** Pct */
+            pct?: number | null;
+            /** Since */
+            since?: string | null;
+            /**
+             * New
+             * @default false
+             */
+            new: boolean;
+            /**
+             * Streak
+             * @default
+             */
+            streak: string;
+            /**
+             * Names
+             * @default []
+             */
+            names: components["schemas"]["FindingName"][];
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** CompanyDocs */
         CompanyDocs: {
@@ -743,6 +804,26 @@ export interface components {
             "\u53C2\u6570"?: {
                 [key: string]: unknown;
             };
+        };
+        /** FindingName */
+        FindingName: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+            /** New */
+            new: boolean;
+        };
+        /** Findings */
+        Findings: {
+            /** Asof */
+            asof: string;
+            /** Triggered */
+            triggered: components["schemas"]["Check"][];
+            /** Normal */
+            normal: components["schemas"]["Check"][];
+            /** Unjudged */
+            unjudged: components["schemas"]["Check"][];
         };
         /** FollowupRow */
         FollowupRow: {

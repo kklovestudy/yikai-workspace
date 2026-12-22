@@ -65,5 +65,18 @@ for (const path of ["/", "/board/overview", "/screen", "/kb", "/kb?tab=docs", "/
 
 test("看板图表画出来了", async ({ page }) => {
   await page.goto(`${FULL}/#/board/overview`);
+  await page.locator("#n0").scrollIntoViewIfNeeded(); // 图滚到附近才画
   await expect(page.locator(".bchart canvas").first()).toBeVisible();
+});
+
+test("核心结论在看板最前面，点一条跳到对应的图", async ({ page }) => {
+  await page.goto(`${FULL}/#/board/overview`);
+  const box = page.getByRole("region", { name: "核心结论" });
+  await expect(box).toBeVisible();
+  const top = await box.evaluate((el) => el.getBoundingClientRect().top);
+  const thermo = await page.locator(".thermo").evaluate((el) => el.getBoundingClientRect().top);
+  expect(top).toBeLessThan(thermo);
+  await box.getByText(/个行业跌破止损线/).click();
+  await expect(page).toHaveURL(/board\/rotation/);
+  await expect(page.locator("#m5")).toBeInViewport();
 });
