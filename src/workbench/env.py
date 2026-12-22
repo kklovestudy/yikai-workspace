@@ -73,6 +73,8 @@ class EnvConfig(BaseModel):
     proxy: str | None = None
     sources: dict[str, str] = Field(default_factory=dict)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
+    # 投研助手可以外发的范围，默认全关（modules/assistant/scope.py）。用列表而不是枚举，写错名字不影响启动
+    assistant_allow: list[str] = Field(default_factory=list)
 
 
 class EnvError(Exception):

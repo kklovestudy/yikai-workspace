@@ -1,10 +1,12 @@
-"""启动器：python -m workbench [start|serve|stop|gateway]
+"""启动器：python -m workbench [start|serve|stop|mcp|assistant|gateway]
 
 - start（默认，start.bat / start.sh 调用）：单实例检测 → 选端口 → 在后台拉起 serve
   （Windows 用 pythonw，不留黑框）→ 轮询 /api/health → 打开 Edge 应用窗口。
   15 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
 - serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
 - stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
+- mcp：投研助手的只读查询服务，由 Claude 客户端拉起，不用手动运行；
+- assistant：查看、打开、关闭投研助手可以外发的内容（docs/tech/投研助手.md）。
 - gateway：查看、探测、测试、关闭本机 AI 模型网关（docs/tech/模型网关.md）。
 """
 
@@ -336,6 +338,27 @@ def stop() -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 投研助手
+def assistant(action: str, only: list[str] | None) -> int:
+    from workbench.modules.assistant import scope
+
+    try:
+        load_env()  # 配置文件有误时先报出位置和原因
+        if action == "on":
+            scope.set_allowed(set(only or scope.SCOPES))
+        elif action == "off":
+            scope.set_allowed(set())
+        on = scope.allowed()
+    except EnvError as e:
+        print(e)
+        return 1
+    print("投研助手可以把下列内容发给云端模型：" if on else "投研助手已关闭，不会发送任何内容。")
+    for k, label in scope.SCOPES.items():
+        print(f"  [{'开' if k in on else '关'}] {k}：{label}")
+    print(f"每次查询的记录：{logs_dir() / scope.LOG_FILE}")
+    return 0
+
+
 # ---------------------------------------------------------------- 本机 AI 模型网关
 def gateway(action: str, target: str) -> int:
     from workbench.env import update_env
@@ -396,10 +419,21 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("gateway", help="查看、探测、测试、关闭本机 AI 模型网关")
     g.add_argument("action", nargs="?", choices=["status", "probe", "test", "off"], default="status")
     g.add_argument("target", nargs="?", default="default", help="和 test 一起用：槽位名或模型 ID，默认 default")
+    sub.add_parser("mcp", help="投研助手的只读查询服务（由 Claude 客户端拉起）")
+    a = sub.add_parser("assistant", help="查看或开关投研助手可以外发的内容")
+    a.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    a.add_argument("--only", nargs="+", choices=["notes", "filings"], help="和 on 一起用：只开放这几类，其余关闭")
     args = p.parse_args(argv)
 
     if args.cmd == "gateway":
         return gateway(args.action, args.target)
+    if args.cmd == "mcp":
+        from workbench.modules.assistant.server import build
+
+        build().run("stdio")
+        return 0
+    if args.cmd == "assistant":
+        return assistant(args.action, args.only)
     if args.cmd == "serve":
         return serve(args.port, dev=args.dev or _truthy("WORKBENCH_DEV"))
     if args.cmd == "stop":

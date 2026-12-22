@@ -63,6 +63,10 @@ yikai-workspace/
 > 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
 
+### 让 Claude 查询工作台（投研助手）
+
+Claude 可以只读查询你的研究笔记和公告原文，默认关闭。打开方法、发送范围和外发记录见 [docs/tech/投研助手.md](docs/tech/投研助手.md)。
+
 ### 接入本机 AI 模型网关（可选）
 
 工作台可以连接你电脑上的 Magpie 或其他 OpenAI 兼容网关，默认关闭，在数据中心的“本机 AI 模型网关”里按三步设置。
@@ -93,6 +97,7 @@ cd frontend; npm run dev                              # 终端 2：打开 http:/
 ```powershell
 uv run pytest; uv run ruff check .        # 后端
 cd frontend; npm test; cd ..              # 前端
+cd frontend; npm run build; npm run e2e; cd ..  # 页面冒烟测试（第一次先 npx playwright install chromium）
 uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip
 ```
 

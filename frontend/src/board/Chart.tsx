@@ -2,6 +2,7 @@
 // 一张 ECharts 图：进入视口才初始化（旧看板的懒加载），随容器大小重绘，卸载时释放。
 import * as echarts from "echarts";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 
 export interface ChartHandle {
   png: (name: string) => void;
@@ -24,7 +25,7 @@ function toDate(v: any): string | null {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export const Chart = forwardRef<ChartHandle, Props>(function Chart({ option, height, onZoomStart, onClick }, ref) {
+const ChartView = forwardRef<ChartHandle, Props>(function ChartView({ option, height, onZoomStart, onClick }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const zoomCb = useRef(onZoomStart);
@@ -96,4 +97,13 @@ export const Chart = forwardRef<ChartHandle, Props>(function Chart({ option, hei
   }, [option, visible]);
 
   return <div ref={el} className="bchart" style={{ height }} />;
+});
+
+/** 一张图画不出来只影响它自己，换了数据自动重画。 */
+export const Chart = forwardRef<ChartHandle, Props>(function Chart(props, ref) {
+  return (
+    <ErrorBoundary label="图表" resetKey={props.option}>
+      <ChartView ref={ref} {...props} />
+    </ErrorBoundary>
+  );
 });
