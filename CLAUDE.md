@@ -37,6 +37,7 @@ npm run e2e                                        # 先 build；用合成样本
 
 - 修问题先写能复现的测试，再改代码。不跳过、不删除测试来换取通过。
 - 代码要能在 Windows 上跑：路径用 `pathlib`，文件读写写明 `encoding="utf-8"`，整份覆盖用 `utils/fileio.py` 的 `atomic_write_text`。
+- 改了后端的请求、返回模型，运行 `uv run python scripts/gen_api_types.py` 重新生成 `frontend/src/api/schema.gen.ts`，不手改；CI 会核对。
 - 前端构建目标是 Chrome 87，不用 `color-mix()`、`light-dark()` 这类新 CSS。
 - `scripts/reconcile_*.py` 要用真实数据，只能在主力机上跑。没跑过就在 PR 里写明，不要说已对账。
 - 一个 PR 只做一件事。提交前专门检查四种情况：除权、币种、缺数据、中途失败。
