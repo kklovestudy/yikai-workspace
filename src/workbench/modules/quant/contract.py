@@ -5,7 +5,9 @@
 
 - 比例一律是小数（0.1 表示 10%），总市值单位是亿元人民币；
 - 算不出的数写 null，不写 0；
-- `状态` 以“入选”或“候补”开头，候补后面写原因。
+- `状态` 以“入选”或“候补”开头，候补后面写原因。入选就是现在的持仓；
+- 节奏各策略共用：只用当期数据，每月更新一次，每季度正式调仓一次。`kind` 是“调仓”时名单就是新持仓；
+  是“月度提示”时持仓不动，`changes` 列出如果现在调仓会换谁。`next_rebalance` 是下一个计划调仓日。
 """
 
 from __future__ import annotations
@@ -25,16 +27,19 @@ INFO_FILE = "strategy.json"  # 数据集版本里：除名单外的内容；名�
 
 FMTS = ("text", "yi", "x", "x1", "pct", "spct", "int", "flag", "date", "pp")
 TEXT_FMTS = ("text", "date")
-KINDS = ("调仓", "监测")
+KINDS = ("调仓", "月度提示")
+MOVES = ("调出", "调入")
 
 _ID = re.compile(r"[a-z][a-z0-9_]{0,30}")
 _CODE = re.compile(r"\d{6}\.(SH|SZ|BJ)|\d{4,5}\.HK")
-_TEXTS = ("id", "name", "summary", "generated_at", "data_date", "kind", "report_period", "rebalance_rule")
+_TEXTS = ("id", "name", "summary", "generated_at", "data_date", "kind", "report_period", "rebalance_rule",
+          "next_rebalance")
 # 列表里每一项必须有的键
 _LISTS: dict[str, tuple[str, ...]] = {
     "funnel": ("step", "count"),
     "params": ("key", "label", "value"),
     "columns": ("key", "label", "fmt", "tip"),
+    "changes": ("code", "name", "动作", "原因"),
     "stability": ("参数", "原值", "改为", "入选", "相同"),
 }
 _NUMBERS = {"count", "入选", "相同"}
@@ -79,10 +84,13 @@ def _check_head(d: dict[str, Any]) -> list[str]:
         bad.append(f"id“{d['id']}”不合法，只能用小写字母、数字和下划线")
     if d["kind"] not in KINDS:
         bad.append(f"kind 是“{d['kind']}”，应为{'或'.join(KINDS)}")
-    try:
-        dt.date.fromisoformat(d["data_date"])
-    except ValueError:
-        bad.append(f"data_date“{d['data_date']}”不是日期")
+    for k in ("data_date", "next_rebalance"):
+        try:
+            dt.date.fromisoformat(d[k])
+        except ValueError:
+            bad.append(f"{k}“{d[k]}”不是日期")
+    if not bad and d["next_rebalance"] <= d["data_date"]:
+        bad.append(f"next_rebalance {d['next_rebalance']} 应晚于行情日 {d['data_date']}")
     try:
         parse_time(d["generated_at"])
     except ValueError:
@@ -120,6 +128,7 @@ def _check_lists(d: dict[str, Any]) -> list[str]:
         if len(cols) != len(set(cols)):
             bad.append("columns 里有重复的 key")
         bad += [f"列“{c['label']}”的 fmt“{c['fmt']}”不认识" for c in d["columns"] if c["fmt"] not in FMTS]
+        bad += [f"{c['name']}的动作“{c['动作']}”应为{'或'.join(MOVES)}" for c in d["changes"] if c["动作"] not in MOVES]
         bad += [f"columns 缺少 {k}" for k in ("name", "状态") if k not in cols]
     return bad
 

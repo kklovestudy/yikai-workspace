@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Any
 
 import pandas as pd
 
+from workbench.calendar import is_trading_day
 from workbench.modules.fin.contract import DATA_FILE
 from workbench.modules.fin.views import NoData, frame
 from workbench.modules.quant.contract import INFO_FILE, PREFIX
@@ -24,6 +26,16 @@ def current_info(store, sid: str) -> dict[str, Any] | None:
     return json.loads((p / INFO_FILE).read_text(encoding="utf-8")) if p else None
 
 
+def reminder(info: dict[str, Any], today: dt.date) -> str:
+    """该更新名单时的提醒，不用更新时是空串。月底最后一个交易日之后还没有新名单，就提醒一次。"""
+    if today.isoformat() >= info["next_rebalance"]:
+        return f"已到季度调仓日 {info['next_rebalance']}，请更新数据并重新生成名单"
+    day = today.replace(day=1) - dt.timedelta(days=1)
+    while not is_trading_day(day):
+        day -= dt.timedelta(days=1)
+    return f"{day.month} 月底的名单还没更新，现在看到的是 {info['data_date']} 的" if info["data_date"] < day.isoformat() else ""
+
+
 def list_strategies(store) -> list[dict[str, Any]]:
     infos = [i for sid in strategy_ids(store) if (i := current_info(store, sid))]
     return [{k: i[k] for k in ("id", "name", "data_date", "kind")} for i in infos]
@@ -39,6 +51,7 @@ def strategy_payload(store, sid: str) -> dict[str, Any]:
     return {
         **info,
         "table": frame(pd.read_parquet(p / DATA_FILE)),
+        "reminder": reminder(info, dt.date.today()),
         "imported_at": m.created_at if m else None,
         "warnings": m.warnings if m else [],
     }

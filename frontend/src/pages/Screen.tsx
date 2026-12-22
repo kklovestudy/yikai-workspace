@@ -100,7 +100,7 @@ export function Screen() {
         ))}
         <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
       </div>
-      {quant ? <QuantTab finDate={m?.数据日期?.行情快照日 ?? null} /> : noData ? (
+      {quant ? <QuantTab /> : noData ? (
         <div className="card">
           <h3>还没有读取财务结果</h3>
           <p className="muted" style={{ margin: 0 }}>

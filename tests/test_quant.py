@@ -1,5 +1,6 @@
 """量化策略：结果文件的约定、读取任务的阻断和警告、接口、旧工作区补数据源。"""
 
+import datetime as dt
 import json
 import time
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from quant_sample import sample, write_strategy
 
 from workbench.modules.quant.contract import compare, find_files, read_strategy
+from workbench.modules.quant.views import reminder
 from workbench.server import create_app
 from workbench.utils.fileio import read_yaml, write_yaml
 from workbench.workspace import create_workspace, load_workspace
@@ -42,7 +44,12 @@ def _row(**kw) -> dict:
     (sample(schema_version=2), "schema_version 是 2"),
     (sample(id="PB/ROE"), "不合法"),
     (sample(kind="回测"), "kind 是“回测”"),
+    (sample(kind="监测"), "kind 是“监测”"),
     (sample(data_date="12月4日"), "不是日期"),
+    (sample(next_rebalance=None), "缺少 next_rebalance"),
+    (sample(next_rebalance="2026-12-04"), "应晚于行情日"),
+    (sample(changes=None), "changes 应为列表"),
+    (sample(changes=[{"code": "601398.SH", "name": "乙银行", "动作": "卖出", "原因": ""}]), "动作“卖出”"),
     (sample(generated_at="2026-12-05T18:00:00"), "不是带时区的时间"),
     (sample(notes=None), "notes 应为文字列表"),
     (sample(funnel=[{"step": "全部"}]), "funnel 第 1 项的 count"),
@@ -74,6 +81,24 @@ def test_compare(tmp_path):
     assert [w[:6] for w in compare(s, newer)] == ["生成时间倒退", "行情日倒退："]
     none = read_strategy(find_files(write_strategy(tmp_path / "b", sample(rows=[])))[0])
     assert "一只股票都没有入选" in compare(none, None)[0]
+
+
+@pytest.mark.parametrize(("today", "text"), [
+    ((2026, 12, 22), ""),  # 12 月 4 日的名单已经晚于 11 月底，不用催
+    ((2026, 12, 31), ""),  # 当月还没过完
+    ((2027, 1, 4), "12 月底的名单还没更新"),
+    ((2027, 1, 29), "已到季度调仓日 2027-01-29"),
+    ((2027, 3, 1), "已到季度调仓日 2027-01-29"),  # 一直没更新，不能只催月度的
+])
+def test_reminder(today, text):
+    got = reminder({"data_date": "2026-12-04", "next_rebalance": "2027-01-29"}, dt.date(*today))
+    assert got.startswith(text) and bool(got) == bool(text)
+
+
+def test_reminder_uses_trading_day():
+    # 2026-01-31 是周六，1 月 30 日的名单就是月底名单
+    info = {"data_date": "2026-01-30", "next_rebalance": "2026-04-30"}
+    assert reminder(info, dt.date(2026, 2, 2)) == ""
 
 
 # ---------------------------------------------------------------- 任务与接口
@@ -112,11 +137,13 @@ def test_import_and_api(client, tmp_path):
     assert info["summary"] == "PB-ROE 样例 行情 2026-12-04，入选 2 只"
 
     assert client.get("/api/quant").json()["strategies"] == [
-        {"id": "pbroe", "name": "PB-ROE 样例", "data_date": "2026-12-04", "kind": "监测"}]
+        {"id": "pbroe", "name": "PB-ROE 样例", "data_date": "2026-12-04", "kind": "月度提示"}]
     p = client.get("/api/quant/pbroe").json()
     rows = [dict(zip(p["table"]["columns"], r)) for r in p["table"]["rows"]]
     assert [r["code"] for r in rows] == ["600519.SH", "601398.SH", "000333.SZ"]
     assert rows[1]["负债率"] is None and rows[2]["weight"] is None
+    assert p["next_rebalance"] == "2027-01-29" and isinstance(p["reminder"], str)
+    assert [(c["name"], c["动作"]) for c in p["changes"]] == [("乙银行", "调出")]
     assert p["funnel"][0] == {"step": "全部股票", "count": 100}
     # id 只在已有的策略里找，不拼路径
     assert client.get("/api/quant/..%5Cfin.meta").status_code == 404

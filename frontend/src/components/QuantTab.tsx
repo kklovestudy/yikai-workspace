@@ -10,7 +10,7 @@ import { FinTable } from "./FinTable";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "./ListView";
 import { PickBar, usePick } from "./Watch";
 
-export function QuantTab({ finDate }: { finDate: string | null }) {
+export function QuantTab() {
   const [st, set] = useViewState("quant");
   const list = useQuantList();
   const items = list.data?.strategies ?? [];
@@ -36,12 +36,12 @@ export function QuantTab({ finDate }: { finDate: string | null }) {
           {items.map((x) => <button key={x.id} className={x.id === id ? "on" : ""} onClick={() => set({ ...DEF, extra2: x.id })}>{x.name}</button>)}
         </div>
       </div>
-      {q.data ? <Strategy key={id} s={q.data} finDate={finDate} /> : <div className="card muted">读取中…</div>}
+      {q.data ? <Strategy key={id} s={q.data} /> : <div className="card muted">读取中…</div>}
     </>
   );
 }
 
-function Strategy({ s, finDate }: { s: QuantStrategy; finDate: string | null }) {
+function Strategy({ s }: { s: QuantStrategy }) {
   const [st, set] = useViewState("quant");
   const pick = usePick();
   const covQ = useKbCoverage();
@@ -63,20 +63,22 @@ function Strategy({ s, finDate }: { s: QuantStrategy; finDate: string | null }) 
       <div className="card">
         <div className="ch"><h3>{s.name}</h3><small>{s.summary}</small></div>
         <div className="meta">
-          <span className={`pill ${s.kind === "调仓" ? "t" : "a"}`}>{s.kind === "调仓" ? "调仓日名单" : "非调仓日，仅供跟踪"}</span>
+          <span className={`pill ${s.kind === "调仓" ? "t" : "a"}`}>{s.kind === "调仓" ? "季度调仓名单" : "月度提示，持仓不动"}</span>
           <span>行情 {s.data_date}</span>
           <span>财报 {s.report_period}</span>
           <span>生成于 {s.generated_at.slice(0, 16).replace("T", " ")}</span>
           <span>调仓：{s.rebalance_rule}</span>
           <span>上次调仓 {s.previous_rebalance ?? "无"}</span>
+          <span>下次调仓 {s.next_rebalance}</span>
           <span>权重合计 {fmt(totalWeight(byPool(all, "")), "pct")}</span>
-          {finDate && finDate > s.data_date && <span className="pill a">财务结果的行情已到 {finDate}，这份名单较旧</span>}
+          {s.reminder && <span className="pill a">{s.reminder}</span>}
           {s.warnings.map((w) => <span key={w} className="pill a">{w}</span>)}
         </div>
         <ul className="note" style={{ margin: 0, paddingLeft: 18 }}>
           <li>名单是按规则算出来的，不是买卖建议。</li>
           {s.notes.map((x) => <li key={x}>{x}</li>)}
         </ul>
+        <Changes s={s} />
         <div className="fbar">
           <div className="seg">
             {[["", `入选 ${n}`], ["cand", `候补 ${all.length - n}`], ["all", "全部"]].map(([v, l]) => (
@@ -115,7 +117,7 @@ function Strategy({ s, finDate }: { s: QuantStrategy; finDate: string | null }) 
           <small className="muted">数据来源：{s.sources.join("；")}</small>
         </div>
         <div className="card">
-          <div className="ch"><h3>换个参数会怎样</h3><small>一次只改一个，看原来的 {n} 只还剩几只</small></div>
+          <div className="ch"><h3>换个参数会怎样</h3><small>按现在的数据重选，一次只改一个参数</small></div>
           <div className="tw">
             <table className="ft">
               <thead><tr><th className="nos">参数</th><th className="nos">原值</th><th className="nos">改为</th><th className="nos">入选</th><th className="nos">和现在相同</th></tr></thead>
@@ -135,6 +137,29 @@ function Strategy({ s, finDate }: { s: QuantStrategy; finDate: string | null }) 
           {s.params.map((p) => [<dt key={`${p.key}-l`}>{p.label}</dt>, <dd key={p.key}>{paramText(p.value)}</dd>])}
         </dl>
       </details>
+    </>
+  );
+}
+
+function Changes({ s }: { s: QuantStrategy }) {
+  const monthly = s.kind === "月度提示";
+  if (!monthly && !s.previous_rebalance) return <p className="muted">第一次出名单，以这批股票作为起始持仓。</p>;
+  return (
+    <>
+      <div className="ch" style={{ marginTop: 10 }}>
+        <h3>{monthly ? "如果现在调仓会换谁" : "这次换了谁"}</h3>
+        <small>{monthly ? `和 ${s.previous_rebalance} 的持仓比；${s.next_rebalance} 才正式调仓` : `和 ${s.previous_rebalance} 的持仓比`}</small>
+      </div>
+      {s.changes.length ? (
+        <div className="tw">
+          <table className="ft">
+            <thead><tr><th className="nos">动作</th><th className="nos l">股票</th><th className="nos l">原因</th></tr></thead>
+            <tbody>
+              {s.changes.map((c) => <tr key={c.code}><td>{c.动作}</td><td className="l">{c.name} <small className="muted">{c.code}</small></td><td className="l">{c.原因}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="muted">没有变化。</p>}
     </>
   );
 }

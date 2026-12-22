@@ -1720,7 +1720,24 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "调仓" | "监测";
+            kind: "调仓" | "月度提示";
+        };
+        /**
+         * QuantChange
+         * @description 如果现在调仓会换谁；正式调仓的名单里是这次实际换了谁。
+         */
+        QuantChange: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * 动作
+             * @enum {string}
+             */
+            "\u52A8\u4F5C": "调出" | "调入";
+            /** 原因 */
+            "\u539F\u56E0": string;
         };
         /** QuantColumn */
         QuantColumn: {
@@ -1785,7 +1802,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "调仓" | "监测";
+            kind: "调仓" | "月度提示";
             /** Summary */
             summary: string;
             /** Generated At */
@@ -1796,6 +1813,12 @@ export interface components {
             previous_rebalance: string | null;
             /** Rebalance Rule */
             rebalance_rule: string;
+            /** Next Rebalance */
+            next_rebalance: string;
+            /** Reminder */
+            reminder: string;
+            /** Changes */
+            changes: components["schemas"]["QuantChange"][];
             /** Funnel */
             funnel: components["schemas"]["QuantStep"][];
             /** Params */

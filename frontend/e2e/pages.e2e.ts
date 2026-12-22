@@ -66,14 +66,16 @@ for (const path of ["/", "/board/overview", "/screen", "/screen?tab=quant", "/kb
 
 test("量化策略：默认只看入选，切到候补能看到原因，勾选能加自选", async ({ page }) => {
   await page.goto(`${FULL}/#/screen?tab=quant`);
-  const table = page.locator("table.ft").first();
+  const table = page.locator("table.ft").filter({ hasText: "负债率" });
   await expect(table.getByText("乙银行")).toBeVisible();
   await expect(table.getByText("丙电器")).toHaveCount(0);
+  await expect(page.getByText("如果现在调仓会换谁")).toBeVisible();
+  await expect(page.getByText("当前 ROE 7.0%，低于 9%")).toBeVisible();
   await page.getByRole("button", { name: /^候补/ }).click();
   await expect(table.getByText("候补：名次靠后")).toBeVisible();
   await table.getByLabel("选中 丙电器").check();
   await expect(page.getByText("已选 1 只")).toBeVisible();
-  await expect(page.getByText("还没有做历史回测。")).toBeVisible();
+  await expect(page.getByText("只用当期数据选股。")).toBeVisible();
 });
 
 test("看板图表画出来了", async ({ page }) => {

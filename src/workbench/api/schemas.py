@@ -92,7 +92,7 @@ class QuantBrief(Base):
     id: str
     name: str
     data_date: str
-    kind: Literal["调仓", "监测"]
+    kind: Literal["调仓", "月度提示"]
 
 
 class QuantList(Base):
@@ -127,12 +127,24 @@ class QuantStability(Base):
     相同: float
 
 
+class QuantChange(Base):
+    """如果现在调仓会换谁；正式调仓的名单里是这次实际换了谁。"""
+
+    code: str
+    name: str
+    动作: Literal["调出", "调入"]
+    原因: str
+
+
 class QuantStrategy(QuantBrief):
     summary: str
     generated_at: str
     report_period: str
     previous_rebalance: str | None
     rebalance_rule: str
+    next_rebalance: str
+    reminder: str
+    changes: list[QuantChange]
     funnel: list[QuantStep]
     params: list[QuantParam]
     columns: list[QuantColumn]
