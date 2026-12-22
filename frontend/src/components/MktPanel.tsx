@@ -13,11 +13,11 @@ export function MktPanel() {
   const [s, setS] = useState<MktSettings | null>(null);
   const [text, setText] = useState("");
   useEffect(() => {
-    if (data && !s) {
-      setS(data.settings);
-      setText(data.settings.watchlist.join("\n"));
-    }
-  }, [data, s]);
+    if (!data) return;
+    // 自选可能刚在个股页加减过：跟上最新设置，正在编辑、还没保存的文字不动
+    setText((t) => (!s || t === s.watchlist.join("\n") ? data.settings.watchlist.join("\n") : t));
+    setS(data.settings);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = tasks.data?.runs.some((r) => r.task === "mkt.fetch" && (r.status === "queued" || r.status === "running"));
   if (error) return <div className="card"><h3>行情与汇率</h3><div className="banner err"><span>{(error as Error).message}</span></div></div>;
   if (!data || !s) return <div className="card"><h3>行情与汇率</h3><small className="muted">读取中…</small></div>;
@@ -47,7 +47,7 @@ export function MktPanel() {
           <label className="note"><input type="checkbox" checked={s.auto} onChange={(e) => submit({ ...s, auto: e.target.checked })} /> 交易日收盘后自动取数（A 股 15:05、港股 16:15 之后），打开工作台时补跑缺的日子</label>
           <div className="row" style={{ gap: 8 }}>
             <button className="pri" disabled={!dirty || save.isPending} onClick={() => submit({ ...s, watchlist: codes })}>保存自选池</button>
-            <small className="muted">新加的证券回补最近 {s.backfill_years} 年日线；代码写法随意，保存时统一成 600887.SH、2319.HK。</small>
+            <small className="muted">新加的证券回补最近 {s.backfill_years} 年日线；代码写法随意，保存时统一成 600887.SH、2319.HK。这是唯一的自选清单；别的程序读工作区里自动生成的 config/pools/股票池.csv。</small>
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

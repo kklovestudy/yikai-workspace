@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
-import { usePull, useQuote, type QuotePayload } from "../api/mkt";
+import { usePull, useQuote, useWatch, type QuotePayload } from "../api/mkt";
 import { useTasks } from "../api/hooks";
 import { Chart } from "../board/Chart";
 import { fmt as fmt0, type Fmt } from "../lib/fin";
@@ -28,6 +28,7 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
   const [years, setYears] = useState(1);
   const q = useQuote(code, years);
   const pull = usePull();
+  const watch = useWatch();
   const tasks = useTasks();
   const running = tasks.data?.runs.some((r) => r.task === "mkt.fetch" && (r.status === "queued" || r.status === "running"));
   const d = q.data;
@@ -51,14 +52,16 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
         <h3>行情与当日估值</h3>
         <span className="row" style={{ gap: 8 }}>
           {last && <small>收盘 {last.date} · {last.source}</small>}
+          <button disabled={watch.isPending} onClick={() => watch.mutate({ code, on: !d.watched })} title="自选池里的股票每天收盘后自动取数">{d.watched ? "移出自选" : "加入自选"}</button>
           {pullBtn}
         </span>
       </div>
+      {watch.error && <div className="banner err"><span>{(watch.error as Error).message}</span></div>}
       {pull.error && <div className="banner err"><span>{(pull.error as Error).message}</span></div>}
       {!last ? (
         <div className="banner info">
           <span>
-            还没有这只股票的行情。{d.fetched.in_universe ? "它在每日取数范围里，等下一次取数。" : "它不在自选池和覆盖池里：点“临时拉取”取一次，或在数据中心把它加进自选。"}
+            还没有这只股票的行情。{d.fetched.in_universe ? "它在每日取数范围里，等下一次取数。" : "它不在自选池和覆盖池里：点“临时拉取”取一次，或点“加入自选”以后每天自动取。"}
             {d.fetched.failed ? ` 上次取数失败：${d.fetched.failed}` : ""}
           </span>
         </div>

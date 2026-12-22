@@ -60,6 +60,8 @@ export interface QuotePayload {
   /** 不复权日线里单日跌幅超过涨跌停的日子（疑似送转、拆股除权） */
   ex_rights?: { date: string; prev_date: string; change: number }[];
   fetched: { version: string | null; created_at: string | null; failed: string | null; in_universe: boolean };
+  /** 是否在自选池（workspace.yaml 的 mkt.watchlist） */
+  watched?: boolean;
 }
 
 export interface MktSettings {
@@ -123,6 +125,17 @@ export function useSaveMktSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (s: MktSettings) => api.put<MktSettings>("/api/mkt/settings", s),
+    onSettled: () => void qc.invalidateQueries({ queryKey: STOCK_KEY }),
+  });
+}
+
+export function useWatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ code, on }: { code: string; on: boolean }) => {
+      const url = `/api/pool/watchlist/${encodeURIComponent(code)}`;
+      return on ? api.put<{ watched: boolean }>(url, {}) : api.del<{ watched: boolean }>(url);
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: STOCK_KEY }),
   });
 }

@@ -92,6 +92,16 @@ class AppState:
             save_workspace(self.workspace.path, cfg)
             self.workspace = OpenWorkspace(self.workspace.path, cfg)
 
+    def edit_watchlist(self, code: str, watched: bool) -> None:
+        """加一只或移出一只自选。读改写整个过程持锁，不动其他设置。"""
+        with self._lock:
+            self._require_ws()
+            cfg = self.workspace.config
+            codes = [c for c in cfg.mkt.watchlist if c != code]
+            if watched:
+                codes = cfg.mkt.watchlist if code in cfg.mkt.watchlist else [*codes, code]
+            self.update_workspace(cfg.model_copy(update={"mkt": cfg.mkt.model_copy(update={"watchlist": codes})}))
+
     # ---- 数据源 ----
     def set_source_paths(self, paths: dict[str, str | None]) -> None:
         with self._lock:

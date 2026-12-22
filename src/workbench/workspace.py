@@ -2,7 +2,7 @@
 
 my-research-workspace/
 ├── workspace.yaml   # workspace_id、名称、数据源逻辑名声明
-├── config/pools/    # 股票池
+├── config/pools/    # 股票池.csv：从自选和覆盖池生成，给别的程序读，不要手改
 ├── files/           # 手工导入的文档原文（不进 Git）
 ├── snapshots/       # 最近一份 Parquet 快照（不进 Git）
 ├── history/ratings/ # 每日评级快照，长期保留、补不回来（不进 Git）
@@ -70,7 +70,7 @@ class KbConfig(BaseModel):
 
 
 class MktConfig(BaseModel):
-    """行情取数设置（技术设计 6.5）：自选池在这里维护；覆盖池（研究知识库 L1）自动并入。"""
+    """行情取数设置（技术设计 6.5）：watchlist 是唯一可编辑的自选清单；覆盖池（研究知识库 L1）自动并入。"""
 
     watchlist: list[str] = Field(default_factory=list)
     auto: bool = True  # 交易日收盘后自动取数、启动时补跑
