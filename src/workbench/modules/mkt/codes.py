@@ -84,7 +84,9 @@ def hk_wind(num: str | int) -> str:
 
 def is_rmb_counter(code: str) -> bool:
     m = _HK.match(code)
-    return bool(m) and (code in RMB_COUNTER_OF or (len(m.group(1)) == 5 and m.group(1).startswith("8")))
+    if not m:
+        return False
+    return code in RMB_COUNTER_OF or (len(m.group(1)) == 5 and m.group(1).startswith("8"))
 
 
 def parse(code: str) -> Sec:

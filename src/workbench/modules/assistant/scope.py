@@ -1,0 +1,68 @@
+"""投研助手的外发开关和外发记录。
+
+工具返回什么，客户端就会把什么发给云端模型，所以这里是“数据不出本机”的唯一例外，规则从严：
+
+- 只有两类内容可以开放：研究笔记、公告类文档（用户 2026-12-22 决定）。行情、财务结果、券商研报和
+  调研纪要没有对应的工具，打开开关也读不到；
+- 开关默认全关，只记在本机 env.yaml，不随工作区复制到别的电脑；每次调用都重新读，关掉立即生效；
+- 每次外发先在本机 logs/assistant.jsonl 记一行，记不下来就不返回内容。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import threading
+from typing import Any
+
+from workbench.env import EnvError, load_env, logs_dir, save_env
+
+SCOPES = {
+    "notes": "研究笔记（Obsidian 公司主页和边际变化，含评级、目标价、催化剂）",
+    "filings": "公告类文档（文档库里类型为“公告财报”的原文）",
+}
+LOG_FILE = "assistant.jsonl"
+_log_lock = threading.Lock()
+
+
+class AssistantError(Exception):
+    """可以原样给用户看的失败原因；不写本机路径。"""
+
+
+def allowed() -> set[str]:
+    """已打开的范围。env.yaml 里手写的未知名字不算数。"""
+    try:
+        return set(load_env().assistant_allow) & set(SCOPES)
+    except EnvError as e:
+        raise AssistantError("本机配置文件 env.yaml 格式有误，请先打开工作台修好") from e
+
+
+def set_allowed(scopes: set[str]) -> None:
+    unknown = scopes - set(SCOPES)
+    if unknown:
+        raise AssistantError(f"没有这个范围：{'、'.join(sorted(unknown))}（可选 {'、'.join(SCOPES)}）")
+    env = load_env()
+    save_env(env.model_copy(update={"assistant_allow": [s for s in SCOPES if s in scopes]}))
+
+
+def require(scope: str) -> None:
+    if scope not in allowed():
+        raise AssistantError(
+            f"没有开放：{SCOPES[scope]}。要开放，请用户本人在工作台程序目录运行 "
+            f"python -m workbench assistant on --only {scope}"
+        )
+
+
+def record(tool: str, args: dict[str, Any], chars: int, sources: list[str]) -> None:
+    line = json.dumps(
+        {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "tool": tool,
+         "args": args, "chars": chars, "sources": sources},
+        ensure_ascii=False,
+    )
+    try:
+        with _log_lock:
+            logs_dir().mkdir(parents=True, exist_ok=True)
+            with open(logs_dir() / LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
+                f.write(line + "\n")
+    except OSError as e:
+        raise AssistantError("外发记录写不进本机日志，这次没有返回内容") from e

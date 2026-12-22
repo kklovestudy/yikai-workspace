@@ -1,3 +1,4 @@
+import datetime as dt
 import importlib.util
 import zipfile
 from pathlib import Path
@@ -33,3 +34,12 @@ def test_build_zip(tmp_path):
         assert base + must in names, must
     assert not any("__pycache__" in n for n in names)
     assert zipfile.ZipFile(target).read(base + "VERSION").decode() == "v0.1.0\n"
+
+
+def test_next_tag():
+    pr, d = _load(), dt.date(2026, 12, 22)
+    assert pr.next_tag([], d) == "v2026.12.22"
+    assert pr.next_tag(["v2026.12.21", "v0.1.0"], d) == "v2026.12.22"
+    assert pr.next_tag(["v2026.12.22"], d) == "v2026.12.22.2"
+    # 删过中间的版本也不重号；10 比 9 大，不按文字排序
+    assert pr.next_tag(["v2026.12.22", "v2026.12.22.9", "v2026.12.22.10"], d) == "v2026.12.22.11"

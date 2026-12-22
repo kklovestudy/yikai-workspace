@@ -14,6 +14,7 @@ from workbench.env import EnvConfig, load_env, save_env
 from workbench.sources.excel import EXCEL_SUFFIXES, check_excel_busy
 from workbench.workspace import (
     SourceDecl,
+    SourceKind,
     WorkspaceConfig,
     WorkspaceError,
     create_workspace,
@@ -27,7 +28,7 @@ SourceState = Literal["ok", "busy", "missing", "wrong_kind", "unconfigured", "er
 class SourceStatus(BaseModel):
     name: str
     label: str
-    kind: str
+    kind: SourceKind
     hint: str = ""
     path: str | None = None
     state: SourceState

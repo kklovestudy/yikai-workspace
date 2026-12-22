@@ -73,6 +73,8 @@ export function PathPicker({ mode, title, initialPath, onPick, onClose }: Props)
     return () => {
       cancelled = true;
     };
+    // 只在弹窗打开时定位一次，之后由用户自己浏览
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

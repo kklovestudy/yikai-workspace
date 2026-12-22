@@ -5,6 +5,8 @@
     uv run python scripts/package_release.py            # 构建前端并打包
     uv run python scripts/package_release.py --skip-build  # 前端已构建过
 
+合并到 main 后，.github/workflows/release.yml 也用它自动打标签、出包（--next-tag 算标签，--version 指定版本）。
+
 产物：output/invest-workbench-<版本>.zip，解压后双击 start.bat 即可。
 使用机不需要 Node.js、Git 或 gh；只需要 uv.exe（可放在 start.bat 旁边）。
 """
@@ -12,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import shutil
 import subprocess
 import sys
@@ -48,6 +51,14 @@ def version() -> str:
         return run(["git", "describe", "--tags", "--always", "--dirty"], ROOT)
     except (subprocess.CalledProcessError, FileNotFoundError):
         return "unknown"
+
+
+def next_tag(existing: list[str], today: dt.date) -> str:
+    """按日期编号：v2026.12.22，同一天再合并就是 v2026.12.22.2、.3。"""
+    base = f"v{today:%Y.%m.%d}"
+    used = [1 if t == base else int(t[len(base) + 1:]) for t in existing
+            if t == base or (t.startswith(base + ".") and t[len(base) + 1:].isdigit())]
+    return f"{base}.{max(used) + 1}" if used else base
 
 
 def build_frontend() -> None:
@@ -88,11 +99,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="打包个人投研工作台发行包")
     ap.add_argument("--skip-build", action="store_true", help="不重新构建前端")
     ap.add_argument("--out", type=Path, default=ROOT / "output")
+    ap.add_argument("--version", help="版本号，默认取 git describe")
+    ap.add_argument("--next-tag", action="store_true", help="只打印下一个版本标签")
     args = ap.parse_args()
 
+    if args.next_tag:
+        cn = dt.timezone(dt.timedelta(hours=8))
+        tags = subprocess.run(["git", "tag"], cwd=ROOT, check=True, capture_output=True, text=True)
+        print(next_tag(tags.stdout.split(), dt.datetime.now(cn).date()))
+        return 0
     if not args.skip_build:
         build_frontend()
-    target, count = build_zip(ROOT, args.out, version())
+    target, count = build_zip(ROOT, args.out, args.version or version())
     size = target.stat().st_size / 1024 / 1024
     print(f"已生成 {target}（{count} 个文件，{size:.1f} MB）")
     return 0
