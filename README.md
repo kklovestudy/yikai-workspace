@@ -63,6 +63,10 @@ yikai-workspace/
 > 公司网络下载 PyPI 或 Python 慢时，可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
 
+**下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
+[Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
+另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。网页左下角显示当前版本号。
+
 ### 开发机
 
 需要 Git、[uv](https://docs.astral.sh/uv/) 和 Node.js 22。
