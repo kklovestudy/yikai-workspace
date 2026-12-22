@@ -44,15 +44,16 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
     return <div className="card"><h3>行情与当日估值</h3><div className="banner err"><span>{(q.error as ApiError).message}</span></div></div>;
   }
   if (!d) return <div className="card"><h3>行情与当日估值</h3><small className="muted">读取中…</small></div>;
-  const v = d.valuation, last = d.last;
+  const v = d.valuation && { ...d.valuation, source: sourceName(d.valuation.source) };
+  const last = d.last && { ...d.last, source: sourceName(d.last.source) };
   const hkd = d.fx?.["HKD/CNY"];
-  const valDay = v && <small className="muted">{v.date} · {sourceName(v.source)}</small>;
+  const valDay = v && <small className="muted">{v.date} · {v.source}</small>;
   return (
     <div className="card">
       <div className="ch">
         <h3>行情与当日估值</h3>
         <span className="row" style={{ gap: 8 }}>
-          {last && <small>收盘 {last.date} · {sourceName(last.source)}</small>}
+          {last && <small>收盘 {last.date} · {last.source}</small>}
           {pullBtn}
         </span>
       </div>
@@ -70,12 +71,12 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
             <div className="kpi">
               <b>{fmt(last.close, "x")}</b>
               <span>收盘价（{ccyText(d.currency)}，不复权）</span>
-              <small className="muted">{last.date} · {sourceName(last.source)}</small>
+              <small className="muted">{last.date} · {last.source}</small>
             </div>
             <div className="kpi">
               <b className={last.change == null ? "" : last.change >= 0 ? "up" : "dn"}>{last.change == null ? "-" : `${last.change >= 0 ? "+" : ""}${(last.change * 100).toFixed(2)}%`}</b>
               <span>涨跌幅（较前一交易日）</span>
-              <small className="muted">{last.date} · {sourceName(last.source)}</small>
+              <small className="muted">{last.date} · {last.source}</small>
             </div>
             <div className="kpi"><b>{fmt(v?.pe_ttm, "x1")}</b><span>PE-TTM{v && !v.primary ? "（换源）" : ""}</span>{valDay}</div>
             <div className="kpi"><b>{fmt(v?.pb_mrq, "x")}</b><span>PB-MRQ{v && !v.primary ? "（换源）" : ""}</span>{valDay}</div>

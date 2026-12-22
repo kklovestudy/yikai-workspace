@@ -3,12 +3,12 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useBoardIndex } from "../api/board";
+import { PriceDay } from "../components/DataDates";
+import { sourceName } from "../lib/provenance";
 import { useBrief, type Brief, type BriefCatalyst, type CoverageRow, type Freshness } from "../api/home";
 import { useSystemStatus } from "../api/hooks";
 import { obsidianUrl } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
-import { PriceDay } from "../components/DataDates";
-import { sourceName } from "../lib/provenance";
 import { useListCtx } from "../store/listctx";
 import { SummaryCards, Thermo } from "./Board";
 
@@ -133,7 +133,7 @@ function SpaceBoard({ b }: { b: Brief }) {
         <div className="tw" style={{ maxHeight: 360 }}>
           <table className="ft">
             <thead>
-              <tr><th className="l nos">公司</th><th className="nos">评级</th><th className="nos">目标价</th><th className="nos">现价</th><th className="nos">距目标价</th><th className="l nos">{tab === "dev" ? "提示" : "最近边际变化"}</th></tr>
+              <tr><th className="l nos">公司</th><th className="nos">评级</th><th className="nos">目标价</th><th className="nos">现价</th><th className="nos">现价日期</th><th className="nos">距目标价</th><th className="l nos">{tab === "dev" ? "提示" : "最近边际变化"}</th></tr>
             </thead>
             <tbody>
               {shown.slice(0, 15).map((r) => (
@@ -141,7 +141,8 @@ function SpaceBoard({ b }: { b: Brief }) {
                   <td className="l"><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small></td>
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                   <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
-                  <td title={r.price_date ? `${r.price_date} · ${sourceName(r.price_source)}` : ""}>{priceText(r.price, r.price_currency)}<PriceDay date={r.price_date} latest={cov.price_date} /></td>
+                  <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
+                  <td title={r.price_date ? sourceName(r.price_source) : ""}><PriceDay date={r.price_date} latest={cov.price_date} /></td>
                   <td title={r.upside_note || undefined} className={r.upside == null ? "" : r.upside >= cov.buy_min ? "up" : r.upside < cov.sell_max ? "dn" : ""}>{upsideText(r.upside, r.upside_note)}</td>
                   <td className="l">
                     {tab === "dev" ? <small>{r.deviation}</small> : r.latest_change_date ? (
