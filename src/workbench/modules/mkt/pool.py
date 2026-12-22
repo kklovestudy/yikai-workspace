@@ -13,11 +13,11 @@ from pathlib import Path
 import pandas as pd
 
 from workbench.modules.mkt.codes import parse
-from workbench.modules.mkt.pipeline import DATA_FILE, universe
+from workbench.modules.mkt.pipeline import DATA_FILE, _mkt_config, universe
 from workbench.utils.fileio import atomic_write_text
 
 FILE = "config/pools/股票池.csv"
-COLS = ["code", "name", "market", "watchlist", "coverage", "coverage_level"]
+COLS = ["code", "name", "market", "watchlist", "coverage", "coverage_level", "group"]  # 别的程序在读：新列只加在最后
 
 
 class PoolError(Exception):
@@ -50,8 +50,9 @@ def members(store, workspace: Path) -> list[dict]:
             names[r["code"]] = r.get("name") or names.get(r["code"], "")
             if r["code"] not in levels and r.get("company_id") in levels:
                 levels[r["code"]] = levels[r["company_id"]]
+    groups = _mkt_config(workspace).groups
     return [{"code": c, "name": names.get(c, ""), "market": parse(c).market, "watchlist": "自选" in why,
-             "coverage": "覆盖池" in why, "coverage_level": levels.get(c, "")}
+             "coverage": "覆盖池" in why, "coverage_level": levels.get(c, ""), "group": groups.get(c, "")}
             for c, why in sorted(universe(store, workspace).items())]
 
 

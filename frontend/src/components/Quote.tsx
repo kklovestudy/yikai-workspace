@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
 import { usePull, useQuote, useWatch, type QuotePayload } from "../api/mkt";
 import { useTasks } from "../api/hooks";
+import { GroupSelect } from "./Watch";
 import { Chart } from "../board/Chart";
 import { fmt as fmt0, type Fmt } from "../lib/fin";
 
@@ -52,6 +53,7 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
         <h3>行情与当日估值</h3>
         <span className="row" style={{ gap: 8 }}>
           {last && <small>收盘 {last.date} · {last.source}</small>}
+          {d.watched && <GroupSelect code={code} group={d.watch_group ?? ""} />}
           <button disabled={watch.isPending} onClick={() => watch.mutate({ code, on: !d.watched })} title="自选池里的股票每天收盘后自动取数">{d.watched ? "移出自选" : "加入自选"}</button>
           {pullBtn}
         </span>

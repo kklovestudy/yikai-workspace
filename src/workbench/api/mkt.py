@@ -2,7 +2,8 @@
 
 - GET /api/mkt/status：取数范围（自选 ∪ 覆盖池）、每只的最新日期与估值、三个数据集的状态、最新汇率；
 - GET/PUT /api/mkt/settings：自选池、是否自动取数、是否并入覆盖池、回补年数（存工作区 workspace.yaml）；
-- GET /api/pool：统一股票池（自选 ∪ 覆盖池）；PUT/DELETE /api/pool/watchlist/{code}：加一只 / 移出一只自选；
+- GET /api/pool：统一股票池（自选 ∪ 覆盖池）；PUT/DELETE /api/pool/watchlist/{code}：加一只（可带分组）/ 移出一只自选；
+- POST /api/pool/watchlist：批量加自选（财务筛选勾选后用）；
 - GET /api/stocks/{code}/quote：个股页“行情与当日估值”（港股含 EPS 换算成港元后的 PE、A/H 溢价）；
 - POST /api/stocks/{code}/pull：临时拉取这一只（任务 mkt.fetch，codes=代码）。
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.mkt import pool
@@ -19,7 +21,7 @@ from workbench.modules.mkt.codes import CodeError, normalize
 from workbench.modules.mkt.pipeline import TASK_TYPE, universe
 from workbench.modules.mkt.views import MktData, status, stock_quote
 from workbench.tasks.manager import TaskConflict, TaskError
-from workbench.workspace import MktConfig
+from workbench.workspace import WATCH_GROUPS, MktConfig
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -36,7 +38,7 @@ def _ws(state):
 def mkt_status(tasks: TasksDep, state: StateDep) -> dict:
     ws = _ws(state)
     store = tasks.store()
-    out = status(MktData(store), universe(store, ws[0]))
+    out = status(MktData(store), universe(store, ws[0]), state.workspace.config.mkt.groups)
     out["settings"] = state.workspace.config.mkt.model_dump()
     return out
 
@@ -50,19 +52,11 @@ def get_settings(state: StateDep) -> MktConfig:
 @router.put("/mkt/settings", response_model=MktConfig)
 def put_settings(body: MktConfig, tasks: TasksDep, state: StateDep) -> MktConfig:
     _ws(state)
-    seen, codes, bad = set(), [], []
-    for c in body.watchlist:
-        try:
-            n = normalize(c)
-        except CodeError:
-            bad.append(c)
-            continue
-        if n not in seen:
-            seen.add(n)
-            codes.append(n)
-    if bad:
-        raise HTTPException(422, "这些代码认不出来：" + "、".join(bad))
-    cfg = state.workspace.config.model_copy(update={"mkt": body.model_copy(update={"watchlist": codes})})
+    codes = list(dict.fromkeys(_codes(body.watchlist)))
+    # 分组以已存的为准：页面打开后可能又在别处改过，这里只清掉移出自选的
+    saved = state.workspace.config.mkt.groups
+    groups = {c: saved[c] for c in codes if c in saved}
+    cfg = state.workspace.config.model_copy(update={"mkt": body.model_copy(update={"watchlist": codes, "groups": groups})})
     state.update_workspace(cfg)
     _export(tasks, state)
     return cfg.mkt
@@ -85,25 +79,57 @@ def get_pool(tasks: TasksDep, state: StateDep) -> dict:
         raise HTTPException(409, str(e)) from e
 
 
-def _watch(code: str, watched: bool, tasks, state) -> dict:
+class WatchBody(BaseModel):
+    group: str | None = None  # None 不动分组，空串清掉分组
+
+
+class WatchBatch(WatchBody):
+    codes: list[str] = Field(min_length=1, max_length=200)
+
+
+def _codes(raw: list[str]) -> list[str]:
+    codes, bad = [], []
+    for c in raw:
+        try:
+            codes.append(normalize(c))
+        except CodeError:
+            bad.append(c)
+    if bad:
+        raise HTTPException(422, "这些代码认不出来：" + "、".join(bad))
+    return codes
+
+
+def _group(group: str | None) -> str | None:
+    if group and group not in WATCH_GROUPS:
+        raise HTTPException(422, f"没有“{group}”这个分组，可选：{'、'.join(WATCH_GROUPS)}")
+    return group
+
+
+@router.post("/pool/watchlist")
+def add_watch_batch(body: WatchBatch, tasks: TasksDep, state: StateDep) -> dict:
+    """筛选表勾选后一次加多只；有一个代码认不出来就整批不加。"""
     _ws(state)
-    try:
-        c = normalize(code)
-    except CodeError as e:
-        raise HTTPException(422, str(e)) from e
-    state.edit_watchlist(c, watched)
+    out = state.add_watchlist(_codes(body.codes), _group(body.group))
     _export(tasks, state)
-    return {"code": c, "watched": watched}
+    return out
 
 
 @router.put("/pool/watchlist/{code}")
-def add_watch(code: str, tasks: TasksDep, state: StateDep) -> dict:
-    return _watch(code, True, tasks, state)
+def add_watch(code: str, tasks: TasksDep, state: StateDep, body: WatchBody | None = None) -> dict:
+    _ws(state)
+    c = _codes([code])[0]
+    group = state.edit_watchlist(c, True, _group(body.group if body else None))
+    _export(tasks, state)
+    return {"code": c, "watched": True, "group": group}
 
 
 @router.delete("/pool/watchlist/{code}")
 def remove_watch(code: str, tasks: TasksDep, state: StateDep) -> dict:
-    return _watch(code, False, tasks, state)
+    _ws(state)
+    c = _codes([code])[0]
+    state.edit_watchlist(c, False)
+    _export(tasks, state)
+    return {"code": c, "watched": False, "group": ""}
 
 
 @router.get("/stocks/{code}/quote")
@@ -127,7 +153,8 @@ def stock_quote_api(code: str, tasks: TasksDep, state: StateDep, years: int = 1)
     except NoData:
         pass
     out = stock_quote(MktData(tasks.store()), sec, main, meta, bars=260 * max(1, min(years, 3)))
-    out["watched"] = bool(state.workspace) and c in state.workspace.config.mkt.watchlist
+    mkt = state.workspace.config.mkt if state.workspace else MktConfig()
+    out["watched"], out["watch_group"] = c in mkt.watchlist, mkt.groups.get(c, "")
     return out
 
 
