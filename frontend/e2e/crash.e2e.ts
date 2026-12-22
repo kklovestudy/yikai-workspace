@@ -50,3 +50,23 @@ test("外壳出错时整页兜底，不白屏", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".crash")).toContainText("重新加载");
 });
+
+test("页面脚本加载不到时提示重新加载，加载后恢复", async ({ page }) => {
+  await page.goto("/#/tasks");
+  await expect(page.getByRole("heading", { name: "任务中心" })).toBeVisible();
+  await page.route("**/assets/Kb-*.js", (r) => r.abort());
+  await page.getByRole("link", { name: "研究知识库" }).click();
+  const crash = page.locator(".crash");
+  await expect(crash).toContainText("程序刚更新过");
+  await page.unroute("**/assets/Kb-*.js");
+  await crash.getByRole("button", { name: "重新加载" }).click();
+  await expect(page.getByRole("heading", { name: "研究知识库" })).toBeVisible();
+});
+
+test("首页不加载图表库", async ({ page }) => {
+  const js: string[] = [];
+  page.on("response", (r) => { if (r.url().endsWith(".js")) js.push(r.url()); });
+  await page.goto("/");
+  await expect(page.locator(".thermo")).toBeVisible();
+  expect(js.filter((u) => /Chart/.test(u))).toEqual([]);
+});
