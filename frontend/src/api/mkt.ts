@@ -88,6 +88,8 @@ export interface MktDatasetState {
   rows: number | null;
   summary: string;
   failed: Record<string, string> | string[] | null;
+  /** 日线中间缺、还没补上的区间 */
+  gaps?: Record<string, [string, string][]>;
   targets: Record<string, string> | null;
   note: string | null;
 }

@@ -302,7 +302,7 @@ def status(data: MktData, universe: dict[str, list[str]]) -> dict[str, Any]:
     for ds in (QUOTE, VALUATION, FX):
         m = data.manifest(ds)
         ms[ds] = None if not m else {"version": m.version, "created_at": m.created_at, "data_date": m.data_date,
-                                     "rows": m.rows, "summary": m.summary, "failed": m.extra.get("failed"),
+                                     "rows": m.rows, "summary": m.summary, "failed": m.extra.get("failed"), "gaps": m.extra.get("gaps") or {},
                                      "targets": m.extra.get("targets"), "note": m.extra.get("note")}
     _, fx = data.fx_map()
     return {"rows": rows, "datasets": ms, "fx": fx}

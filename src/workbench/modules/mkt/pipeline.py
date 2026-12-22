@@ -7,6 +7,7 @@ A+H 两个代码都取）；“临时拉取”只取传入的代码。
 1. 按市场算应取数日（A 股 15:05、港股 16:15 之后算当天，见 timing.py）；
 2. 日线：每只证券从本地最新日期的下一天补到应取数日（新证券回补 backfill_years 年），
    东方财富 → 腾讯 → 新浪自动换源，记录来源；当天没取到新日期按停牌或休市记，不报错；
+   之后按交易日历找出中间缺的日子补取，见 gaps.py；
 3. 当日估值：东方财富主源（PE-TTM、PB-MRQ），失败的用腾讯兜底并标为换源；
 4. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
 5. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
@@ -24,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from workbench.calendar import expiry_notice
+from workbench.modules.mkt import gaps
 from workbench.modules.mkt.codes import CodeError, Sec, parse
 from workbench.modules.mkt.sources import Sources
 from workbench.modules.mkt.timing import CAL, now_cn, target_date
@@ -204,6 +206,39 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
             ctx.log(f"{s.code} 日线取数失败：{failed[s.code]}", "warn")
         ctx.progress(5 + 60 * (i + 1) / max(1, len(secs)), f"日线 {s.code}")
 
+    # ---------------- 日线中间的缺口
+    pm = store.info(QUOTE).manifest if store.current_version(QUOTE) else None
+    was_no_bar = (pm.extra.get("no_bar") if pm else None) or {}
+    was_gaps = (pm.extra.get("gaps") if pm else None) or {}
+    no_bar = {c: list(v) for c, v in was_no_bar.items()}
+    have = q_old.groupby("code")["date"].apply(list).to_dict() if len(q_old) else {}
+    todo = [(s, a, b) for s in secs for a, b in gaps.find(s.code, have.get(s.code, []), no_bar.get(s.code, []))]
+    left: dict[str, list[list[str]]] = {}  # 这次没补上的
+    filled = 0
+    for i, (s, a, b) in enumerate(todo):
+        ctx.check_cancel()
+        if i >= gaps.MAX_REQUESTS:
+            left.setdefault(s.code, []).append([a, b])
+            continue
+        ctx.progress(65, f"补缺口 {s.code}")
+        bars, errs = sources.bars(s, dt.date.fromisoformat(a), dt.date.fromisoformat(b))
+        if not bars and not all("没有返回" in e for e in errs):
+            left.setdefault(s.code, []).append([a, b])
+            ctx.log(f"{s.code} {a}～{b} 缺口补取失败：{'；'.join(errs)}", "warn")
+            continue
+        new_bars += [{**asdict(x), "currency": s.currency, "fetched_at": fetched_at} for x in bars]
+        filled += len(bars)
+        if gaps.settled(b, now.date()):
+            got_days = {x.date for x in bars}
+            rest = gaps.find(s.code, sorted({*have[s.code], *got_days}), no_bar.get(s.code, []))
+            no_bar.setdefault(s.code, []).extend([x, y] for x, y in rest if a <= x and y <= b)
+    if todo:
+        ctx.log(f"日线中间缺 {len(todo)} 段，补回 {filled} 行")
+    if pull:  # 临时拉取只更新拉取的那几只
+        left = {**{c: v for c, v in was_gaps.items() if c not in want}, **left}
+    no_bar = {c: v for c, v in no_bar.items() if v}
+    gaps_changed = no_bar != was_no_bar or left != was_gaps
+
     # ---------------- 当日估值
     new_vals: list[dict] = []
     val_fail: list[str] = []
@@ -258,10 +293,9 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
                     ctx.log(f"即期汇率也失败：{str(e2)[:120]}", "warn")
 
     # 失败标记：哪些证券的日线还欠着，定时检查据此补取。临时拉取只更新拉取的那几只
-    pm = store.info(QUOTE).manifest if store.current_version(QUOTE) else None
     prev_failed = (pm.extra.get("failed") if pm else None) or {}
     owed = {**{c: e for c, e in prev_failed.items() if c not in want}, **failed} if pull else failed
-    owed_changed = set(owed) != set(prev_failed)
+    owed_changed = set(owed) != set(prev_failed) or gaps_changed
 
     if not new_bars and not new_vals and not new_fx:
         if failed or val_fail or fx_note:
@@ -287,7 +321,7 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         q.to_parquet(sv.path / DATA_FILE, index=False)
         ctx.finish(sv, rows=len(q), data_date=q["date"].max() if len(q) else None,
                    summary=f"{q['code'].nunique()} 只证券日线，本次新增 {len(new_bars):,} 行",
-                   extra={"label": DATASETS[QUOTE], **source_extra, "failed": owed, "sources": used,
+                   extra={"label": DATASETS[QUOTE], **source_extra, "failed": owed, "gaps": left, "no_bar": no_bar, "sources": used,
                           "columns": QUOTE_COLS})
     if new_vals:
         v_old = read_table(store, VALUATION, VAL_COLS)
@@ -312,6 +346,10 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         parts.append(f"{len(no_new)} 只没有新日期（停牌或休市）")
     if failed:
         parts.append(f"{len(failed)} 只取数失败、保留旧数据：" + "、".join(list(failed)[:8]))
+    if filled:
+        parts.append(f"补回中间缺的 {filled} 行")
+    if left:
+        parts.append(f"{len(left)} 只日线中间缺数没补上，下次再试：" + "、".join(list(left)[:8]))
     if val_fail:
         parts.append(f"{len(val_fail)} 只没有当日估值")
     if new_fx:
