@@ -34,6 +34,7 @@
 .fin .navbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .fin .navbar .sp { margin-left: auto; }
 .fin .funnel > div { display: grid; grid-template-columns: 8em 1fr 3.5em; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
+.fin .funnel.long > div { grid-template-columns: minmax(8em, 24em) minmax(4em, 1fr) 3.5em; }
 .fin .funnel .bar { height: 16px; background: var(--chip); }
 .fin .funnel .bar i { display: block; height: 100%; background: var(--teal); }
 .fin .funnel .bar i.hl { background: var(--navy); }

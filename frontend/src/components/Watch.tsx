@@ -24,7 +24,7 @@ export function usePick() {
 }
 export type Pick = ReturnType<typeof usePick>;
 
-export function PickBar({ view, pick }: { view: FinView; pick: Pick }) {
+export function PickBar({ view, pick }: { view: FinView | "quant"; pick: Pick }) {
   const [group, setGroup] = useState(defaultGroup(view));
   const add = useWatchBatch();
   const [done, setDone] = useState("");

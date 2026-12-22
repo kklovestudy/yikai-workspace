@@ -1708,6 +1708,112 @@ export interface components {
             /** Pending */
             pending: components["schemas"]["PendingItem"][];
         };
+        /** QuantBrief */
+        QuantBrief: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Data Date */
+            data_date: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "调仓" | "监测";
+        };
+        /** QuantColumn */
+        QuantColumn: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Fmt
+             * @enum {string}
+             */
+            fmt: "text" | "yi" | "x" | "x1" | "pct" | "spct" | "int" | "flag" | "date" | "pp";
+            /** Tip */
+            tip: string;
+        };
+        /** QuantList */
+        QuantList: {
+            /** Strategies */
+            strategies: components["schemas"]["QuantBrief"][];
+        };
+        /** QuantParam */
+        QuantParam: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string | number;
+        };
+        /**
+         * QuantStability
+         * @description 把一个参数改一下重新选：入选几只，其中几只和原名单相同。
+         */
+        QuantStability: {
+            /** 参数 */
+            "\u53C2\u6570": string;
+            /** 原值 */
+            "\u539F\u503C": string | number;
+            /** 改为 */
+            "\u6539\u4E3A": string | number;
+            /** 入选 */
+            "\u5165\u9009": number;
+            /** 相同 */
+            "\u76F8\u540C": number;
+        };
+        /** QuantStep */
+        QuantStep: {
+            /** Step */
+            step: string;
+            /** Count */
+            count: number;
+        };
+        /** QuantStrategy */
+        QuantStrategy: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Data Date */
+            data_date: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "调仓" | "监测";
+            /** Summary */
+            summary: string;
+            /** Generated At */
+            generated_at: string;
+            /** Report Period */
+            report_period: string;
+            /** Previous Rebalance */
+            previous_rebalance: string | null;
+            /** Rebalance Rule */
+            rebalance_rule: string;
+            /** Funnel */
+            funnel: components["schemas"]["QuantStep"][];
+            /** Params */
+            params: components["schemas"]["QuantParam"][];
+            /** Columns */
+            columns: components["schemas"]["QuantColumn"][];
+            /** Stability */
+            stability: components["schemas"]["QuantStability"][];
+            /** Notes */
+            notes: string[];
+            /** Sources */
+            sources: string[];
+            table: components["schemas"]["Frame"];
+            /** Imported At */
+            imported_at: string | null;
+            /** Warnings */
+            warnings: string[];
+        };
         /**
          * QuotePayload
          * @description bars 每行：日期、开、高、低、收、成交量、来源。

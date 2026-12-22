@@ -1,18 +1,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// 财务筛选：低估、兑现型、叙事反算、季报跟踪、PB-ROE、筹码结构。数据是 wb 算好的结果表，工作台不重算；
+// 财务筛选：低估、兑现型、叙事反算、季报跟踪、PB-ROE双低、筹码结构。数据是 wb 算好的结果表，工作台不重算；
+// “量化策略”页签读的是各策略自己写出的名单，不依赖 wb 结果表，见 components/QuantTab.tsx；
 // 名单范围和默认顺序与《工作台.xlsx》对应页签一致，阈值说明从 meta.json 读。
 import { useMemo } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, type ViewPayload } from "../api/fin";
-import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
+import { useSystemStatus } from "../api/hooks";
 import { Chart } from "../board/Chart";
-import { FinTable, type SortState } from "../components/FinTable";
+import { FinTable } from "../components/FinTable";
+import { ImportButton, LastRunNote } from "../components/ImportButton";
+import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "../components/ListView";
+import { QuantTab } from "../components/QuantTab";
 import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
-import { useKbCoverage, type CoverageBrief } from "../api/kb";
+import { useKbCoverage } from "../api/kb";
 import { applyFilter, beatTag, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
-import { dirClass, ratingClass } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 
 const TABS: { key: FinView; label: string }[] = [
@@ -20,7 +23,7 @@ const TABS: { key: FinView; label: string }[] = [
   { key: "real", label: "兑现型" },
   { key: "narrative", label: "叙事反算" },
   { key: "quarterly", label: "季报跟踪" },
-  { key: "pbroe", label: "PB-ROE" },
+  { key: "pbroe", label: "PB-ROE双低" },
   { key: "chip", label: "筹码结构" },
 ];
 const NARR = ["衰退叙事", "下滑叙事", "平台叙事", "温和成长", "长坡厚雪", "极限叙事", "困境反转", "亏损/特殊"];
@@ -32,85 +35,6 @@ const CHIP_COLS: Col[] = [
 
 function css(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
-}
-
-interface ViewState {
-  q: string;
-  ind: string;
-  mcap: number;
-  sort: SortState;
-  chips: boolean;
-  dom: string;
-  extra: string; // 各子视图自己的条件：命中数、规则、叙事分档、报告期等
-  extra2: string;
-  cov?: string; // 覆盖：""（不限）/ yes 只看已覆盖 / no 只看未覆盖
-}
-const DEF: ViewState = { q: "", ind: "", mcap: 0, sort: { key: null, dir: 0 }, chips: false, dom: "", extra: "", extra2: "", cov: "" };
-const COV_COL: Col = { key: "_cov", label: "覆盖/评级", fmt: "text", tip: "研究知识库里的覆盖档位和评级；悬停看目标价和最近一条边际变化" };
-
-/** 把研究知识库的覆盖摘要并进名单行：_cov 用于排序和导出（如“L1 Buy”），_covInfo 用于显示。 */
-function withCoverage(rows: Row[], cov: Record<string, CoverageBrief> | undefined): Row[] {
-  if (!cov) return rows;
-  return rows.map((r) => {
-    const c = cov[String(r.code ?? "")] ?? (r.hk_code ? cov[String(r.hk_code)] : undefined);
-    if (!c) return { ...r, _cov: null };
-    return { ...r, _cov: `${c.coverage_level || "L1"} ${c.rating || c.rating_raw || "未评级"}`.trim() };
-  });
-}
-
-function CovCell({ r, cov }: { r: Row; cov?: Record<string, CoverageBrief> }) {
-  const c = cov?.[String(r.code ?? "")] ?? (r.hk_code ? cov?.[String(r.hk_code)] : undefined);
-  if (!c) return <span className="muted">-</span>;
-  const tip = [c.target_raw ? `目标价 ${c.target_raw} ${c.currency}` : "", c.rating_date ? `评级 ${c.rating_date}` : "",
-    c.latest_change_date ? `最近边际变化 ${c.latest_change_date} ${c.latest_change_direction || ""} ${c.latest_change_title || ""}` : "", c.vault].filter(Boolean).join("\n");
-  return (
-    <span title={tip}>
-      <span className={`pill ${ratingClass(c.rating)}`}>{c.rating || c.rating_raw || "未评级"}</span>
-      {c.latest_change_direction && <span className={`pill ${dirClass(c.latest_change_direction)}`} style={{ marginLeft: 4 }}>{c.latest_change_direction}</span>}
-      <small>{c.coverage_level}</small>
-    </span>
-  );
-}
-
-function useViewState(key: string): [ViewState, (p: Partial<ViewState>) => void] {
-  const saved = useListCtx((s) => s.views[key]) as ViewState | undefined;
-  const save = useListCtx((s) => s.saveView);
-  const st = saved ?? DEF;
-  return [st, (p) => save(key, { ...st, ...p })];
-}
-
-// ---------------------------------------------------------------- 读取按钮与状态
-function ImportButton() {
-  const { data: tasks } = useTasks();
-  const action = useTaskAction();
-  const t = tasks?.types.find((x) => x.type === "fin.import");
-  const run = t?.active_run ? tasks?.runs.find((r) => r.id === t.active_run) : undefined;
-  const busy = !!run && (run.status === "queued" || run.status === "running");
-  const reason = t?.disabled_reason ?? (run ? "上一次读取还没结束" : null);
-  return (
-    <span className="row">
-      <button className="pri" disabled={!t || !!reason || action.isPending}
-        title={reason ?? "读取 wb 导出的 Parquet 结果表（导出/工作台结果）"}
-        onClick={() => action.mutate({ kind: "run", task: "fin.import" })}>
-        {busy ? `读取中 ${Math.round(run!.progress)}%` : "读取财务结果"}
-      </button>
-      {run?.status === "awaiting_confirm" && <Link to="/tasks">有警告等待确认 →</Link>}
-      {action.error && <span className="err-text">{(action.error as Error).message}</span>}
-    </span>
-  );
-}
-
-function LastRunNote() {
-  const { data: tasks } = useTasks();
-  const last = tasks?.runs.find((r) => r.task === "fin.import");
-  if (!last || last.status !== "failed") return null;
-  return (
-    <div className="banner err">
-      <b>上次读取没有完成</b>
-      <span>{last.message}{last.details.length ? `：${last.details.slice(0, 2).join("；")}` : ""}。当前数据仍是上一份。</span>
-      <span className="sp"><Link to="/tasks">看日志 →</Link></span>
-    </div>
-  );
 }
 
 function paramNote(view: FinView, m: FinMeta["meta"]): string {
@@ -139,7 +63,8 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
 // ---------------------------------------------------------------- 页面
 export function Screen() {
   const [sp, setSp] = useSearchParams();
-  const tab = (sp.get("tab") as FinView) || "low";
+  const tab = sp.get("tab") || "low";
+  const quant = tab === "quant";
   const { data: s } = useSystemStatus();
   const app = s?.apps.find((a) => a.id === "screen");
   const meta = useFinMeta();
@@ -156,16 +81,26 @@ export function Screen() {
               <span>行情快照 {m.数据日期?.行情快照日 ?? "-"}</span>
               <span>一致预期 {m.数据日期?.一致预期日期 ?? "-"}</span>
               <span>财务最新报告期 {m.数据日期?.财务最新报告期 ?? "-"}</span>
-              <span>PB-ROE 调仓日 {m["PB-ROE"]?.最近建档调仓日 ?? "-"}</span>
+              <span>PB-ROE双低 调仓日 {m["PB-ROE"]?.最近建档调仓日 ?? "-"}</span>
               {meta.data?.warnings.length ? <span className="pill a">{meta.data.warnings.length} 条警告</span> : null}
             </div>
           )}
         </div>
-        <div className="fbar"><ImportButton /></div>
+        <div className="fbar">
+          {quant
+            ? <ImportButton key="quant" task="quant.import" label="读取策略结果" tip="读取量化策略目录里各策略写出的名单，不会运行策略" />
+            : <ImportButton key="fin" task="fin.import" label="读取财务结果" tip="读取 wb 导出的 Parquet 结果表（导出/工作台结果）" />}
+        </div>
       </div>
-      <DegradeBanner app={app} />
-      <LastRunNote />
-      {noData ? (
+      {!quant && <DegradeBanner app={app} />}
+      <LastRunNote task={quant ? "quant.import" : "fin.import"} />
+      <div className="tabs">
+        {TABS.map((t) => (
+          <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
+        ))}
+        <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
+      </div>
+      {quant ? <QuantTab finDate={m?.数据日期?.行情快照日 ?? null} /> : noData ? (
         <div className="card">
           <h3>还没有读取财务结果</h3>
           <p className="muted" style={{ margin: 0 }}>
@@ -173,14 +108,7 @@ export function Screen() {
           </p>
         </div>
       ) : (
-        <>
-          <div className="tabs">
-            {TABS.map((t) => (
-              <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
-            ))}
-          </div>
-          {m && <ViewBody key={tab} view={tab} meta={m} />}
-        </>
+        m && <ViewBody key={tab} view={tab as FinView} meta={m} />
       )}
     </div>
   );
@@ -431,7 +359,7 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
     { key: "ROE变化", label: "ROE变化", fmt: "pp" }, { key: "ROE分位", label: "ROE分位", fmt: "pct" },
     { key: "报告期", label: "ROE所用报告期", fmt: "date" },
   ];
-  const label = `财务筛选 · PB-ROE ${date === "live" ? "实时监测" : date}`;
+  const label = `财务筛选 · PB-ROE双低 ${date === "live" ? "实时监测" : date}`;
   const pb = meta["PB-ROE"];
   return (
     <>

@@ -22,6 +22,8 @@ SKIP = {"/api/docs/{doc_id}/text"}
 def _urls(path: str) -> list[str]:
     if "{view}" in path:
         return [path.replace("{view}", v) for v in ("low", "real", "narrative", "quarterly", "pbroe", "chip")]
+    if "{strategy_id}" in path:
+        return [path.replace("{strategy_id}", "pbroe")]
     if "{dataset_id}" in path:
         return [path.replace("{dataset_id}", d) for d in ("fin.stock_main", "kb.meta", "mkt.fx", "board.style")]
     if "{code}" in path:

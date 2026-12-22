@@ -4,6 +4,8 @@
   写 board.overview / rotation / style / topic 四个分页数据集，见 modules/board/pipeline.py；
 - fin.import：读取财务结果（M2），按契约读 wb 导出的 Parquet 结果表 → 写 fin.* 数据集和
   标的主数据 ref.security_master，见 modules/fin/pipeline.py；
+- quant.import：读取策略结果，按约定读各量化策略写出的 strategy.json → 每个策略一个 quant.<id> 数据集，
+  见 modules/quant/pipeline.py；
 - kb.scan：扫描研究知识库（M3），只读各 Obsidian 库第一层公司目录的公司主页和边际变化 →
   写 kb.* 数据集（公司档案、边际变化、催化剂、待补清单），见 modules/kb/pipeline.py；
 - mkt.fetch：行情与汇率取数（6.5），自选 ∪ 覆盖池的日线、当日估值和 HKD/CNY、USD/CNY，
@@ -30,6 +32,7 @@ from workbench.modules.kb import history
 from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
+from workbench.modules.quant.pipeline import quant_import
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -135,6 +138,15 @@ REGISTRY: dict[str, TaskDef] = {
             description="读 wb 导出的 Parquet 结果表（个股主表、季报跟踪、兑现率、PB-ROE、财务序列、筹码），"
             "按列名校验后写入财务筛选和个股一页通用的数据集，并更新标的主数据",
             requires=("wb_results",),
+        ),
+        TaskDef(
+            type="quant.import",
+            label="读取策略结果",
+            group="quant",
+            run=quant_import,
+            description="读量化策略目录里各策略写出的名单（<策略>/导出/strategy.json），校验后给财务筛选的“量化策略”页签用；"
+            "不运行策略，也不改策略文件夹",
+            requires=("quant_strategies",),
         ),
         TaskDef(
             type="kb.scan",

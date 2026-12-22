@@ -17,7 +17,7 @@ export function togglePick(p: Picked, code: string, name: string): Picked {
   return next;
 }
 
-export function defaultGroup(view: FinView): string {
+export function defaultGroup(view: FinView | "quant"): string {
   return view === "quarterly" ? "财报线索" : "观察";
 }
 

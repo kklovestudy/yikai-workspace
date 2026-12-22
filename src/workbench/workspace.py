@@ -55,6 +55,11 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
         hint="wb 导出的 Parquet 结果目录：财务工作台\\导出\\工作台结果",
     ),
     "finance_db": SourceDecl(label="财务数据库", kind="file", hint="finance.duckdb，工作台只读"),
+    "quant_strategies": SourceDecl(
+        label="量化策略目录",
+        kind="dir",
+        hint="每个策略一个子文件夹，结果在 <策略>\\导出\\strategy.json；没有可以不登记",
+    ),
 }
 
 
@@ -105,7 +110,8 @@ class WorkspaceConfig(BaseModel):
         for name in v:
             if not _LOGICAL_NAME.match(name):
                 raise ValueError(f"数据源逻辑名不合法：{name}")
-        return v
+        # 旧工作区的 workspace.yaml 里没有后来新增的数据源，读取时补上，否则数据中心里没有地方登记
+        return {**DEFAULT_SOURCES, **v}
 
 
 class WorkspaceError(Exception):

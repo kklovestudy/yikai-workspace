@@ -71,6 +71,7 @@ def prepare(tmp: Path, port: int, empty: bool) -> None:
 
         import test_mkt
         from fin_sample import write_duckdb, write_results
+        from quant_sample import write_strategy
 
         from workbench.contracts.board_sample import build_sample
         from workbench.modules.mkt import pipeline, sources, timing
@@ -81,10 +82,11 @@ def prepare(tmp: Path, port: int, empty: bool) -> None:
             "board_xlsx": str(build_sample(tmp / "database01.xlsx")),
             "wb_results": str(write_results(tmp / "results")),
             "finance_db": str(write_duckdb(tmp / "finance.duckdb")),
+            "quant_strategies": str(write_strategy(tmp / "量化策略")),
         }))
         ok(c.post("/api/wizard/obsidian", json={"name": "食饮", "path": str(_vault(tmp / "食饮库"))}))
         ok(c.put("/api/mkt/settings", json={"watchlist": ["600519.SH", "0700.HK"], "auto": False}))
-        for task in ("board.build", "fin.import", "kb.scan", "mkt.fetch"):
+        for task in ("board.build", "fin.import", "quant.import", "kb.scan", "mkt.fetch"):
             run(task)
 
 
