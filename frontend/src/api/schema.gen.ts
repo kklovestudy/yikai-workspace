@@ -268,6 +268,10 @@ export interface components {
         MktConfig: {
             /** Watchlist */
             watchlist?: string[];
+            /** Groups */
+            groups?: {
+                [key: string]: string;
+            };
             /**
              * Auto
              * @default true
@@ -654,6 +658,18 @@ export interface components {
              * @default
              */
             summary: string;
+        };
+        /** WatchBatch */
+        WatchBatch: {
+            /** Group */
+            group?: string | null;
+            /** Codes */
+            codes: string[];
+        };
+        /** WatchBody */
+        WatchBody: {
+            /** Group */
+            group?: string | null;
         };
         /** WizardResult */
         WizardResult: {

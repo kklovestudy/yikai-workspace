@@ -57,3 +57,8 @@
 .search-modal .res small { color: var(--soft); }
 .sbox { cursor: pointer; background: transparent; justify-content: flex-start; text-align: left; font: inherit; }
 .sbox kbd { margin-left: auto; }
+.fin .pickbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+.fin .pickbar .names { display: flex; flex-wrap: wrap; gap: 4px; }
+.fin .pickbar .names button { padding: 2px 6px; font-size: 12px; }
+.fin table.ft input.pick { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; }
+.fin table.ft input.pick:disabled { cursor: default; }

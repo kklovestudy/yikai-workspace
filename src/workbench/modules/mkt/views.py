@@ -308,7 +308,7 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
     return out
 
 
-def status(data: MktData, universe: dict[str, list[str]]) -> dict[str, Any]:
+def status(data: MktData, universe: dict[str, list[str]], groups: dict[str, str] | None = None) -> dict[str, Any]:
     closes = data.latest_closes()
     rows = []
     for c, why in sorted(universe.items()):
@@ -316,7 +316,8 @@ def status(data: MktData, universe: dict[str, list[str]]) -> dict[str, Any]:
         v = data.valuation(c) or {}
         rows.append({"code": c, "pools": why, "date": lc.get("date"), "close": lc.get("price"),
                      "source": lc.get("source"), "pe_ttm": v.get("pe_ttm"), "pb_mrq": v.get("pb_mrq"),
-                     "val_primary": v.get("primary"), "val_date": v.get("date")})
+                     "val_primary": v.get("primary"), "val_date": v.get("date"),
+                     "group": (groups or {}).get(c, "")})
     ms = {}
     for ds in (QUOTE, VALUATION, FX):
         m = data.manifest(ds)

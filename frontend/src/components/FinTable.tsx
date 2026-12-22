@@ -2,6 +2,8 @@
 import { useNavigate } from "react-router-dom";
 import type { Row } from "../api/fin";
 import { fmt, signClass, type Col } from "../lib/fin";
+import type { Pick } from "./Watch";
+import { NO_GROUP } from "../lib/watch";
 import { useListCtx } from "../store/listctx";
 
 export interface SortState {
@@ -23,10 +25,20 @@ interface Props {
   ctxLabel: string;
   ctxPath: string;
   limit?: number;
+  /** 给了就在股票名前显示勾选框，已在自选的标出分组 */
+  pick?: Pick;
   render?: (key: string, r: Row) => React.ReactNode | undefined;
 }
 
-export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 600, render }: Props) {
+function PickBox({ pick, code, name }: { pick: Pick; code: string; name: string }) {
+  const group = pick.groupOf(code);
+  return (
+    <input type="checkbox" className="pick" aria-label={`选中 ${name}`} disabled={!!group} checked={!!group || code in pick.picked}
+      title={group ? `已在自选（${group}），改分组到个股页或数据中心` : "勾选后可以批量加入自选"} onChange={() => pick.toggle(code, name)} />
+  );
+}
+
+export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 600, pick, render }: Props) {
   const nav = useNavigate();
   const setCtx = useListCtx((s) => s.setCtx);
   const open = (code: string) => {
@@ -59,8 +71,10 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
                   if (c.key === "name") {
                     return (
                       <td key={c.key}>
+                        {pick?.ready && <PickBox pick={pick} code={String(r.code)} name={String(v ?? r.code)} />}
                         <a onClick={() => open(String(r.code))}>{String(v ?? r.code)}</a>
                         <small>{String(r.code)}</small>
+                        {pick?.groupOf(String(r.code)) && <span className="pill t" style={{ marginLeft: 4 }}>{pick.groupOf(String(r.code)) === NO_GROUP ? "自选" : pick.groupOf(String(r.code))}</span>}
                       </td>
                     );
                   }

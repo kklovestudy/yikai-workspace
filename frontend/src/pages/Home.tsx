@@ -7,6 +7,7 @@ import { PriceDay } from "../components/DataDates";
 import { sourceName } from "../lib/provenance";
 import { useBrief, type Brief, type BriefCatalyst, type CoverageRow, type Freshness } from "../api/home";
 import { useSystemStatus } from "../api/hooks";
+import { CoreTrack } from "../components/CoreTrack";
 import { obsidianUrl } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
@@ -52,6 +53,7 @@ export function Home() {
           </p>
         )}
       </div>
+      {s?.workspace && <CoreTrack />}
       {b && b.kb_reason && (
         <div className="banner info"><span>研究知识库：{b.kb_reason}</span><span className="sp"><Link to="/kb">去研究知识库 →</Link></span></div>
       )}
