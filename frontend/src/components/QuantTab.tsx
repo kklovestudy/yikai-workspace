@@ -1,5 +1,5 @@
-// 财务筛选的“量化策略”页签：名单、漏斗、参数、说明都来自策略写出的 strategy.json，工作台不重算。
-// 表格有哪些列由文件决定，加新策略不用改这里。
+// 财务筛选的“量化策略”页签：名单、漏斗、参数、说明都来自“计算名单”任务写出的数据集，页面不重算。
+// 表格有哪些列由数据集决定，加新策略不用改这里。
 import { useMemo } from "react";
 import { rowsOf } from "../api/fin";
 import { useKbCoverage } from "../api/kb";
@@ -22,9 +22,9 @@ export function QuantTab() {
   if (!id) {
     return (
       <div className="card">
-        <h3>还没有读取策略结果</h3>
+        <h3>还没有计算名单</h3>
         <p className="muted" style={{ margin: 0 }}>
-          每个策略算完会写出 <code>基本面量化策略\策略名\导出\strategy.json</code>。在数据中心把“基本面量化策略”文件夹登记为“量化策略目录”，再点右上角“读取策略结果”。
+          在数据中心登记“财务数据库”（finance.duckdb），再点右上角“计算名单”。以前在别的电脑上调过仓的，先把原来的工作区整个拷过来，持仓记录在里面。
         </p>
       </div>
     );
@@ -132,7 +132,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
         </div>
       </div>
       <details className="card">
-        <summary><b>全部参数</b> <small className="muted">只读，在策略文件夹里改</small></summary>
+        <summary><b>全部参数</b> <small className="muted">只读，写在程序里</small></summary>
         <dl className="kv2" style={{ marginTop: 10, gridTemplateColumns: "minmax(12em, 24em) 1fr" }}>
           {s.params.map((p) => [<dt key={`${p.key}-l`}>{p.label}</dt>, <dd key={p.key}>{paramText(p.value)}</dd>])}
         </dl>

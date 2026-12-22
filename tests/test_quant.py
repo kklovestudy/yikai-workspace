@@ -1,14 +1,18 @@
-"""量化策略：结果文件的约定、读取任务的阻断和警告、接口、旧工作区补数据源。"""
+"""量化策略：结果的约定、节奏和调仓记录、两套规则、计算任务和接口。"""
 
 import datetime as dt
-import json
 import time
 
+import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from quant_sample import sample, write_strategy
+from quant_market import CODES, write_market
+from quant_sample import sample
 
-from workbench.modules.quant.contract import compare, find_files, read_strategy
+from workbench.modules.quant import cadence, fcf, pbroe, source
+from workbench.modules.quant.contract import compare, validate
+from workbench.modules.quant.pipeline import adopt, run_one
 from workbench.modules.quant.views import reminder
 from workbench.server import create_app
 from workbench.utils.fileio import read_yaml, write_yaml
@@ -20,18 +24,16 @@ H = {"X-Workbench-Token": TOKEN}
 
 
 # ---------------------------------------------------------------- 约定
-def _issues(tmp_path, data) -> str:
-    return "；".join(read_strategy(find_files(write_strategy(tmp_path, data))[0]).issues)
+def _issues(data) -> str:
+    return "；".join(validate(data).issues)
 
 
-def test_contract_ok(tmp_path):
-    root = write_strategy(tmp_path)
-    s = read_strategy(find_files(root)[0])
+def test_contract_ok():
+    s = validate(sample())
     assert s.issues == []
     assert s.selected == 2 and len(s.rows) == 3
     assert "多写的列" not in s.rows[0]  # 约定以外的内容不带进来
     assert s.rows[1]["负债率"] is None  # 算不出的数保持空，不变成 0
-    assert find_files(root / "样例策略") == find_files(root)  # 直接登记策略文件夹也认
 
 
 def _row(**kw) -> dict:
@@ -61,25 +63,25 @@ def _row(**kw) -> dict:
     (_row(状态=""), "应以“入选”或“候补”开头"),
     (_row(weight=0.9), "权重合计 140.0%"),
 ])
-def test_contract_blocks(tmp_path, data, text):
-    assert text in _issues(tmp_path, data)
+def test_contract_blocks(data, text):
+    assert text in _issues(data)
 
 
-def test_contract_missing_column(tmp_path):
+def test_contract_missing_column():
     d = sample()
     del d["rows"][2]["PB"]
-    assert "000333.SZ 缺少“PB”" in _issues(tmp_path, d)
+    assert "000333.SZ 缺少“PB”" in _issues(d)
 
 
-def test_compare(tmp_path):
-    s = read_strategy(find_files(write_strategy(tmp_path))[0])
+def test_compare():
+    s = validate(sample())
     assert compare(s, None) == []
     assert "相同" in compare(s, s.info)[0]
     # 同一时刻换个时区写法，也认得出是同一份
     assert "相同" in compare(s, {**s.info, "generated_at": "2026-12-05T10:00:00+00:00"})[0]
     newer = {**s.info, "generated_at": "2026-12-08T18:00:00+08:00", "data_date": "2026-12-08"}
     assert [w[:6] for w in compare(s, newer)] == ["生成时间倒退", "行情日倒退："]
-    none = read_strategy(find_files(write_strategy(tmp_path / "b", sample(rows=[])))[0])
+    none = validate(sample(rows=[]))
     assert "一只股票都没有入选" in compare(none, None)[0]
 
 
@@ -102,6 +104,190 @@ def test_reminder_uses_trading_day():
     assert reminder(info, dt.date(2026, 2, 2)) == ""
 
 
+# ---------------------------------------------------------------- 节奏和调仓记录
+D = dt.date
+NOW = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
+
+
+def test_cadence():
+    assert [cadence.next_day(x) for x in (D(2026, 12, 4), D(2027, 4, 30), D(2027, 8, 31), D(2027, 10, 29))] == [
+        D(2027, 4, 30), D(2027, 8, 31), D(2027, 10, 29), D(2028, 4, 28)]
+    cases = [(D(2026, 12, 4), None, "调仓"), (D(2026, 12, 31), D(2026, 12, 4), "月度提示"),
+             (D(2027, 1, 29), D(2026, 12, 4), "月度提示"),  # 1 月底不调仓
+             (D(2027, 4, 30), D(2026, 12, 4), "调仓"), (D(2027, 5, 31), D(2027, 4, 30), "月度提示"),
+             (D(2027, 9, 6), D(2027, 4, 30), "调仓")]  # 计划日没算，晚几天也算这次调仓
+    assert [cadence.kind(a, b) for a, b, _ in cases] == [k for *_, k in cases]
+
+
+def _held(*codes) -> pd.DataFrame:
+    return pd.DataFrame({"code": codes, "name": "甲", "weight": 1 / len(codes), "rank": 1.0}).set_index("code")
+
+
+def test_ledger(tmp_path):
+    x = cadence.Ledger(tmp_path, "pbroe")
+    assert x.before(D(2026, 12, 21))[0] is None and x.dates() == []
+    assert x.save(D(2026, 12, 4), _held("600000.SH")) and not x.save(D(2026, 12, 4), _held("600001.SH"))
+    day, held = x.before(D(2026, 12, 21))
+    assert day == D(2026, 12, 4) and list(held.index) == ["600000.SH"]  # 存下后不改写
+    assert x.before(D(2026, 12, 4))[0] is None
+    assert (tmp_path / "history" / ".gitignore").is_file()
+    (x.folder / "20261208.csv").write_text("code,name,weight,rank\n600000.SH,甲,0.7,1\n600001.SH,乙,0.7,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="内容不对"):
+        x.before(D(2026, 12, 21))
+
+
+def test_adopt_old_folder(tmp_path):
+    src = tmp_path / "旧" / "PB-ROE基本面选股"
+    (src / "导出" / "历史").mkdir(parents=True)
+    (src / "数据").mkdir()
+    for day, kind in (("20261204", "调仓"), ("20261221", "月度提示")):
+        (src / "导出" / "历史" / f"{day}.csv").write_text(
+            f"code,name,weight,rank,类型\n600000.SH,甲,1.0,1,{kind}\n", encoding="utf-8-sig")
+    (src / "数据" / "季末净资产_补.csv").write_text("code,period,equity_yi\n", encoding="utf-8")
+    x = cadence.Ledger(tmp_path / "ws", "pbroe")
+    assert len(adopt(tmp_path / "旧", x, "pbroe")) == 2
+    assert x.dates() == [D(2026, 12, 4)]  # 月度提示不是持仓变动，不搬
+    assert adopt(tmp_path / "旧", x, "pbroe") == [] and adopt(None, x, "pbroe") == []
+
+
+# ---------------------------------------------------------------- 规则
+def test_published_uses_reports_already_in_db():
+    p = pd.Series(pd.to_datetime(["2026-09-30", "2026-06-30"]))
+    # 10 月最后一个交易日早于 10 月 31 日，库里已有的三季报要用上
+    assert list(source.published(p, D(2026, 10, 30))) == [pd.Timestamp("2026-10-30"), pd.Timestamp("2026-08-31")]
+
+
+def _load(mod, tmp_path, **kw):
+    day = kw.get("day", D(2026, 12, 21))
+    with source.connect(write_market(tmp_path / "f.duckdb", **kw)) as con:
+        return mod.load(con, day, tmp_path)
+
+
+def test_pbroe_rules(tmp_path):
+    data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
+    f, o = data["f"], pbroe.fundamentals(data["f"], day)
+    code = CODES[7]
+    z = f[f["code"] == code].set_index("period")
+    single = z["ni_cum"] - z["ni_cum"].shift(1).where(z.index.quarter != 1, 0)
+    assert o.at[code, "roe_ttm"] == pytest.approx(single.iloc[-4:].sum() / z["equity"].iloc[-5:].mean() * 100)
+    fy = z.index.get_loc(pd.Timestamp("2023-12-31"))
+    assert o.at[code, "roe_y3"] == pytest.approx(z["ni_cum"].iloc[fy] / z["equity"].iloc[fy - 4:fy + 1].mean() * 100)
+    # 缺季末净资产：用期初、期末两点平均，并记下来
+    g = f.copy()
+    g.loc[(g["code"] == code) & (g["period"] == "2023-06-30"), "equity"] = np.nan
+    o2 = pbroe.fundamentals(g, day)
+    assert o2.at[code, "roe_2pt"] == 1 and o2.drop(code)["roe_2pt"].eq(0).all()
+    assert o2.at[code, "roe_y3"] == pytest.approx(z["ni_cum"].iloc[fy] / z["equity"].iloc[[fy - 4, fy]].mean() * 100)
+
+    r = pbroe.compute(data, day, cadence.empty_held(), None)
+    w = r["new"]["weight"]
+    ind = data["m"].set_index("code")["industry"].reindex(w.index)
+    assert w.nunique() == 1 and w.sum() == pytest.approx(1) and len(w) <= cfg.n_hold
+    assert w.groupby(ind).sum().max() <= cfg.max_industry + 1e-9
+    assert w[ind.isin(pbroe.FINANCIAL)].sum() <= cfg.max_financial + 1e-9
+    n = [x["count"] for x in r["funnel"]]
+    assert n == sorted(n, reverse=True) and n[-1] == len(r["rows"])
+    assert "没有检查成交额和停牌" in r["notes"][0]
+
+
+def _naive(data, day, cfg):
+    """自由现金流规则另写一遍：最直白的逐只循环，核对向量化实现。"""
+    out = []
+    for code, r in data["sec"].iterrows():
+        z = data["fin"][data["fin"]["code"] == code].sort_values("period").set_index("period")
+        q = pd.DataFrame({k: z[f"{k}_cum"] - z[f"{k}_cum"].shift(1).where(z.index.quarter != 1, 0)
+                          for k in ("cfo", "capex", "op", "ni")})
+        t, e = q.iloc[-4:].sum(), z["equity"]
+        if r["is_st"] or r["excluded"] or e.iloc[-1] <= 0 or t["ni"] < -0.1 * e.iloc[-5]:
+            continue
+        roe = (q["ni"] / ((e + e.shift(1)) / 2)).iloc[-12:]
+        out.append({"code": code, "amt": r["amount6m"], "ind": r["industry"], "sd": roe.std(ddof=0),
+                    "fcf": t["cfo"] - t["capex"], "ev": r["mktcap"] + z["debt"].iloc[-1] - z["cash"].iloc[-1],
+                    "c3": min(q["cfo"].iloc[a:b].sum() for a, b in ((-4, None), (-8, -4), (-12, -8))),
+                    "x": t["cfo"] / t["op"]})
+    d = pd.DataFrame(out).sort_values("amt")
+    d = d.iloc[int(len(d) * cfg.amount_drop):]
+    d = d[~d["ind"].isin(["金融", "房地产"])].sort_values("sd")
+    d = d.iloc[:len(d) - int(len(d) * cfg.roe_drop)]
+    d = d[(d["fcf"] > 0) & (d["ev"] > 0) & (d["c3"] > 0)].sort_values("x")
+    d = d.iloc[int(len(d) * cfg.cfo_op_drop + 1e-9):]
+    return d.assign(y=d["fcf"] / d["ev"]).sort_values("y", ascending=False)["code"].tolist()
+
+
+def test_fcf_rules(tmp_path):
+    data, day, cfg = _load(fcf, tmp_path), D(2026, 12, 21), fcf.Config()
+    d = fcf.screen(data["sec"], fcf.fundamentals(data["fin"], day, cfg), day, cfg)
+    assert d[d["rank"].notna()].sort_values("rank").index.tolist() == _naive(data, day, cfg)
+    r = fcf.compute(data, day, cadence.empty_held(), None)
+    w = r["new"]["weight"]
+    assert len(w) == cfg.n and w.sum() == pytest.approx(1) and w.max() <= cfg.cap + 1e-9
+    assert r["funnel"][-1]["count"] == int(d["rank"].notna().sum())
+    assert all(c[0] != "官方样本" for c in r["columns"]) and any("没有检查审计意见" in x for x in r["notes"])
+    # 权重触顶：超出的部分按比例分给别人
+    assert fcf.cap_weights(pd.Series([90.0] + [1.0] * 20), 0.1).round(6).tolist() == [0.1] + [0.045] * 20
+
+
+def test_fcf_extra_files(tmp_path):
+    with pytest.raises(source.DataMissing, match="近半年日均成交额"):
+        _load(fcf, tmp_path, amount=False)
+    pd.DataFrame({"code": CODES, "amount6m": range(1, 601)}).to_csv(tmp_path / "成交额_20261221.csv", index=False)
+    with pytest.raises(source.DataMissing, match="2026Q3 的营业利润"):
+        _load(fcf, tmp_path, amount=False, profit=False)
+    full = _load(fcf, tmp_path, amount=False)["fin"]
+    # 只查到 60 只：其余按利润表估算，再用这 60 只校准。样本里估算值是归母的 1.3 倍，实际是 1.2 倍
+    op = full[full["code"].isin(CODES[:60]) & full["period"].isin(pd.to_datetime(["2025-09-30", "2025-12-31", "2026-09-30"]))]
+    op[["code", "period", "op_cum"]].to_csv(tmp_path / "营业利润_2026Q3.csv", index=False)
+    pd.DataFrame({"code": [CODES[0]]}).to_csv(tmp_path / "剔除_20261204.csv", index=False)
+    data = _load(fcf, tmp_path, amount=False, profit=False)
+    assert data["ratio"] == pytest.approx(1.2 / 1.3) and len(data["guess"]) == 540
+    pos = full["op_cum"] > 0
+    assert np.allclose(data["fin"]["op_cum"][pos], full["op_cum"][pos])
+    assert data["sec"].at[CODES[0], "excluded"] == 1 and data["checked"] == D(2026, 12, 4)
+
+
+def test_partial_market_blocks(tmp_path):
+    def half(prices, facts, security):
+        prices.loc[prices.index > 300, "pb_reported"] = np.nan
+
+    with pytest.raises(source.DataMissing, match="行情不完整"):
+        _load(pbroe, tmp_path, change=half)
+
+
+@pytest.mark.parametrize("mod", [pbroe, fcf])
+def test_full_cycle(tmp_path, mod):
+    """起始持仓 → 月度提示 → 正式调仓。"""
+    x = cadence.Ledger(tmp_path / "ws", mod.ID)
+
+    def run(**kw):
+        with source.connect(write_market(tmp_path / "f.duckdb", **kw)) as con:
+            info, warns = run_one(mod, con, x, NOW)
+        assert validate(info).issues == []
+        return info, warns, {r["code"]: r for r in info["rows"] if r["状态"] == "入选"}
+
+    info, warns, held = run()
+    assert info["kind"] == "调仓" and "没有调仓记录" in warns[0] and x.dates() == []  # 没确认前不存
+    x.save(D(2026, 12, 21), pd.DataFrame(held.values()).set_index("code"))
+    assert run()[0]["kind"] == "调仓"  # 同一天重算，还是这次调仓
+    gone, st = list(held)[:2]
+
+    def shock(prices, facts, security):
+        prices.loc[prices["code"] == gone, ["market_cap", "pb_reported", "amount_6m"]] = np.nan
+        security.loc[security["code"] == st, "is_st"] = True
+
+    info, warns, now = run(day=D(2027, 1, 29), change=shock)
+    assert info["kind"] == "月度提示" and warns == [] and info["previous_rebalance"] == "2026-12-21"
+    assert {c: r["weight"] for c, r in now.items()} == {c: r["weight"] for c, r in held.items()}  # 持仓不动
+    out = {c["code"]: c["原因"] for c in info["changes"] if c["动作"] == "调出"}
+    assert "退市" in out[gone] and "ST" in out[st] and now[gone]["rank"] is None
+    # 到了 4 月底，一季报还没更新进来，不能拿旧财报调仓
+    with pytest.raises(source.DataMissing, match="2027Q1 财报只有 0 只"):
+        run(day=D(2027, 4, 30))
+    info, warns, now = run(day=D(2027, 4, 30), last="2027-03-31", change=shock)
+    assert info["kind"] == "调仓" and gone not in now and st not in now
+    with pytest.raises(source.DataMissing, match="早于上次调仓"):
+        run(day=D(2026, 12, 4))
+
+
 # ---------------------------------------------------------------- 任务与接口
 @pytest.fixture
 def client(tmp_path, monkeypatch):
@@ -116,77 +302,57 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def _run(client) -> dict:
-    r = client.post("/api/tasks/quant.import/run", json={"params": {}})
+def _run(client, db) -> dict:
+    client.put("/api/env/sources", json={"finance_db": str(db)})
+    r = client.post("/api/tasks/quant.compute/run", json={"params": {}})
     assert r.status_code == 202, r.text
-    end = time.monotonic() + 30
+    end = time.monotonic() + 60
     while time.monotonic() < end:
         info = client.get(f"/api/tasks/runs/{r.json()['id']}").json()
         if info["status"] not in ("queued", "running"):
             return info
         time.sleep(0.05)
-    raise AssertionError("quant.import 超时")
+    raise AssertionError("quant.compute 超时")
 
 
-def test_import_and_api(client, tmp_path):
+def test_compute_and_api(client, tmp_path):
     assert client.get("/api/quant").json() == {"strategies": []}
     assert client.get("/api/quant/pbroe").status_code == 404
-    root = write_strategy(tmp_path / "策略")
-    client.put("/api/env/sources", json={"quant_strategies": str(root)})
-    info = _run(client)
-    assert info["status"] == "succeeded", info
-    assert info["summary"] == "PB-ROE 样例 行情 2026-12-04，入选 2 只"
-
-    assert client.get("/api/quant").json()["strategies"] == [
-        {"id": "pbroe", "name": "PB-ROE 样例", "data_date": "2026-12-04", "kind": "月度提示"}]
+    ledger = cadence.Ledger(tmp_path / "ws", "pbroe")
+    db = write_market(tmp_path / "f.duckdb")
+    info = _run(client, db)
+    assert info["status"] == "awaiting_confirm" and ledger.dates() == []  # 新电脑没有记录，不自己开新仓
+    assert client.post(f"/api/tasks/runs/{info['id']}/confirm").status_code == 200
+    assert ledger.dates() == [D(2026, 12, 21)]
     p = client.get("/api/quant/pbroe").json()
     rows = [dict(zip(p["table"]["columns"], r)) for r in p["table"]["rows"]]
-    assert [r["code"] for r in rows] == ["600519.SH", "601398.SH", "000333.SZ"]
-    assert rows[1]["负债率"] is None and rows[2]["weight"] is None
-    assert p["next_rebalance"] == "2027-04-30" and isinstance(p["reminder"], str)
-    assert [(c["name"], c["动作"]) for c in p["changes"]] == [("乙银行", "调出")]
-    assert p["funnel"][0] == {"step": "全部股票", "count": 100}
-    # id 只在已有的策略里找，不拼路径
+    assert {r["code"] for r in rows if r["状态"] == "入选"} == set(ledger.at(D(2026, 12, 21)).index)
+    assert [x["id"] for x in client.get("/api/quant").json()["strategies"]] == ["fcf", "pbroe"]
     assert client.get("/api/quant/..%5Cfin.meta").status_code == 404
 
-
-def test_bad_file_keeps_old(client, tmp_path):
-    root = write_strategy(tmp_path / "策略")
-    client.put("/api/env/sources", json={"quant_strategies": str(root)})
-    assert _run(client)["status"] == "succeeded"
-    # 一个策略写坏了，整批不读，好的那个也不更新
-    write_strategy(root, sample(generated_at="2026-12-09T18:00:00+08:00", data_date="2026-12-09"))
-    write_strategy(root, sample(id="other", rows=None), "写坏的策略")
-    info = _run(client)
-    assert info["status"] == "failed" and any("写坏的策略：rows" in x for x in info["details"])
-    assert client.get("/api/quant/pbroe").json()["data_date"] == "2026-12-04"
-    # 两个文件夹用了同一个 id
-    write_strategy(root, sample(), "写坏的策略")
-    info = _run(client)
-    assert info["status"] == "failed" and "出现在多个文件夹里" in info["details"][0]
+    # 下个月：直接生效，只提示，不新增调仓记录
+    info = _run(client, write_market(tmp_path / "f.duckdb", day=D(2027, 1, 29)))
+    assert info["status"] == "succeeded", info
+    assert client.get("/api/quant/fcf").json()["kind"] == "月度提示" and ledger.dates() == [D(2026, 12, 21)]
 
 
-def test_older_waits_for_confirm(client, tmp_path):
-    root = write_strategy(tmp_path / "策略")
-    client.put("/api/env/sources", json={"quant_strategies": str(root)})
-    assert _run(client)["status"] == "succeeded"
-    write_strategy(root, sample(generated_at="2026-12-01T18:00:00+08:00", data_date="2026-11-30"))
-    info = _run(client)
-    assert info["status"] == "awaiting_confirm" and "行情日倒退" in " ".join(info["warnings"])
-    assert client.get("/api/quant/pbroe").json()["data_date"] == "2026-12-04"
+def test_missing_data_keeps_old(client, tmp_path):
+    info = _run(client, write_market(tmp_path / "f.duckdb"))
+    client.post(f"/api/tasks/runs/{info['id']}/confirm")
+    # 缺成交额：自由现金流不算，写明原因，等人确认后只更新 PB-ROE
+    info = _run(client, write_market(tmp_path / "f.duckdb", day=D(2027, 1, 29), amount=False))
+    assert info["status"] == "awaiting_confirm"
+    assert any("自由现金流没有算" in w and "mkt:amount_6m" in w for w in info["warnings"])
+    client.post(f"/api/tasks/runs/{info['id']}/confirm")
+    assert client.get("/api/quant/pbroe").json()["data_date"] == "2027-01-29"
+    assert client.get("/api/quant/fcf").json()["data_date"] == "2026-12-21"
 
+    def none(prices, facts, security):
+        prices["market_cap"] = np.nan
 
-def test_empty_folder(client, tmp_path):
-    (tmp_path / "空").mkdir()
-    client.put("/api/env/sources", json={"quant_strategies": str(tmp_path / "空")})
-    info = _run(client)
-    assert info["status"] == "failed" and "没有找到策略结果" in info["message"]
-
-
-def test_interrupted_write(tmp_path):
-    f = find_files(write_strategy(tmp_path))[0]
-    f.write_text(json.dumps(sample(), ensure_ascii=False)[:200], encoding="utf-8")
-    assert "读不出来" in read_strategy(f).issues[0]
+    info = _run(client, write_market(tmp_path / "f.duckdb", day=D(2027, 2, 26), change=none))
+    assert info["status"] == "failed" and len(info["details"]) == 2
+    assert client.get("/api/quant/pbroe").json()["data_date"] == "2027-01-29"
 
 
 # ---------------------------------------------------------------- 旧工作区
