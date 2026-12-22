@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.kb import views
 from workbench.modules.kb.views import KbData, NoKb
@@ -55,7 +56,7 @@ def kb_meta(tasks: TasksDep) -> dict:
     return _run(lambda d: d.meta(), _data(tasks))
 
 
-@router.get("/ratings")
+@router.get("/ratings", responses=s.doc(s.KbRatings))
 def kb_ratings(tasks: TasksDep, state: StateDep) -> dict:
     """评级表，每行另带财务筛选的交叉信息 fin（筛选命中、最新季报判断、PB-ROE 当期 PB 分位）。"""
     from workbench.modules.fin.views import FinData, cross_signals
@@ -69,7 +70,7 @@ def kb_ratings(tasks: TasksDep, state: StateDep) -> dict:
     return out
 
 
-@router.get("/ratings/pb")
+@router.get("/ratings/pb", responses=s.doc(s.KbRatingsPb))
 def kb_ratings_pb(tasks: TasksDep, state: StateDep) -> dict:
     """评级表的 PB 历史分位（近 5 年）：逐只读财务数据库，较慢，所以和评级表分开取、按天缓存。"""
     import datetime as dt
@@ -107,7 +108,7 @@ def kb_ratings_pb(tasks: TasksDep, state: StateDep) -> dict:
     return {"ok": bool(rows), "reason": None if rows else reason, "rows": rows, "current_date": snap}
 
 
-@router.get("/coverage")
+@router.get("/coverage", responses=s.doc(s.KbCoverage))
 def kb_coverage(tasks: TasksDep) -> dict:
     """财务筛选的“覆盖/评级”列：没扫描知识库时返回空表，不报错。"""
     try:
@@ -116,22 +117,22 @@ def kb_coverage(tasks: TasksDep) -> dict:
         return {"ok": False, "reason": str(e), "rows": {}}
 
 
-@router.get("/catalysts")
+@router.get("/catalysts", responses=s.doc(s.KbCatalysts))
 def kb_catalysts(tasks: TasksDep) -> dict:
     return _run(views.catalysts, _data(tasks))
 
 
-@router.get("/followups")
+@router.get("/followups", responses=s.doc(s.KbFollowups))
 def kb_followups(tasks: TasksDep) -> dict:
     return _run(views.followups, _data(tasks))
 
 
-@router.get("/pending")
+@router.get("/pending", responses=s.doc(s.KbPending))
 def kb_pending(tasks: TasksDep) -> dict:
     return _run(views.pending, _data(tasks))
 
 
-@router.get("/company/{code}")
+@router.get("/company/{code}", responses=s.doc(s.CompanyPayload))
 def kb_company(code: str, tasks: TasksDep, state: StateDep) -> dict:
     from workbench.modules.fin.views import FinData, resolve_code
 
@@ -193,7 +194,7 @@ class RevealBody(BaseModel):
     path: str
 
 
-@router.post("/reveal")
+@router.post("/reveal", responses=s.doc(s.Ok))
 def kb_reveal(body: RevealBody, state: StateDep) -> dict:
     from workbench.utils.osopen import reveal
 

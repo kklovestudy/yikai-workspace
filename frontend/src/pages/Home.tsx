@@ -3,10 +3,13 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useBoardIndex } from "../api/board";
+import { PriceDay } from "../components/DataDates";
+import { sourceName } from "../lib/provenance";
 import { useBrief, type Brief, type BriefCatalyst, type CoverageRow, type Freshness } from "../api/home";
 import { useSystemStatus } from "../api/hooks";
+import { CoreTrack } from "../components/CoreTrack";
 import { obsidianUrl } from "../api/kb";
-import { dirClass, dirText, priceText, ratingClass, upsideText } from "../lib/kb";
+import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 import { SummaryCards, Thermo } from "../board/Summary";
 
@@ -50,6 +53,7 @@ export function Home() {
           </p>
         )}
       </div>
+      {s?.workspace && <CoreTrack />}
       {b && b.kb_reason && (
         <div className="banner info"><span>研究知识库：{b.kb_reason}</span><span className="sp"><Link to="/kb">去研究知识库 →</Link></span></div>
       )}
@@ -131,15 +135,16 @@ function SpaceBoard({ b }: { b: Brief }) {
         <div className="tw" style={{ maxHeight: 360 }}>
           <table className="ft">
             <thead>
-              <tr><th className="l nos">公司</th><th className="nos">评级</th><th className="nos">目标价</th><th className="nos">现价</th><th className="nos">距目标价</th><th className="l nos">{tab === "dev" ? "提示" : "最近边际变化"}</th></tr>
+              <tr><th className="l nos">公司</th><th className="nos">评级</th><th className="nos">目标价</th><th className="nos">现价</th><th className="nos">现价日期</th><th className="nos">距目标价</th><th className="l nos">{tab === "dev" ? "提示" : "最近边际变化"}</th></tr>
             </thead>
             <tbody>
               {shown.slice(0, 15).map((r) => (
                 <tr key={`${r.vault}/${r.code}`}>
                   <td className="l"><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small></td>
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
-                  <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
+                  <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                   <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
+                  <td title={r.price_date ? sourceName(r.price_source) : ""}><PriceDay date={r.price_date} latest={cov.price_date} /></td>
                   <td title={r.upside_note || undefined} className={r.upside == null ? "" : r.upside >= cov.buy_min ? "up" : r.upside < cov.sell_max ? "dn" : ""}>{upsideText(r.upside, r.upside_note)}</td>
                   <td className="l">
                     {tab === "dev" ? <small>{r.deviation}</small> : r.latest_change_date ? (

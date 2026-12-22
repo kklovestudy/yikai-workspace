@@ -6,6 +6,7 @@
   按顺序自动换源，每条记录带来源；
 - 当日估值：PE-TTM、PB-MRQ 锁定东方财富 ulist（f115、f23）为主源；主源失败时用腾讯实时行情
   （第 39 位 PE-TTM、第 46 位 PB，港股只有 PE），记为换源（primary = False），不进同一条序列、不参与分位；
+- 除权事件：东方财富数据中心的 A 股分红送转、A 股配股、港股分红送转三张表（2026-12-22 实测），用来折算目标价，见 corp.py；
 - 汇率：中国外汇交易中心人民币汇率中间价（可回补历史）为主源；当天取不到时用新浪即期价兜底并打标。
 
 成交量统一为“股”（东方财富、腾讯的 A 股是“手”，×100）；金额为元，取不到时为空。
@@ -66,6 +67,18 @@ class FxPoint:
     rate: float
     source: str
     kind: str  # 中间价 / 即期
+
+
+@dataclass
+class CorpAction:
+    code: str
+    ex_date: str
+    kind: str  # 分红送转 / 配股
+    share_ratio: float | None  # 每 1 股新增几股；只派现金为 0；方案文字读不懂为 None
+    cash: float | None  # A 股每股税前派现（元）；港股币种不一，只留在 text 里
+    rights_price: float | None  # 配股价
+    text: str
+    source: str = "eastmoney"
 
 
 def _f(v: Any) -> float | None:
@@ -257,6 +270,73 @@ def parse_chinamoney(text: str) -> list[FxPoint]:
     return out
 
 
+def em_rows(text: str) -> tuple[list[dict], int]:
+    """东财数据中心的 (记录, 总页数)。9201 是“查询条件下没有记录”，不算失败。"""
+    doc = json.loads(text)
+    if not doc.get("success"):
+        if doc.get("code") == 9201:
+            return [], 1
+        raise SourceError(f"东财数据中心：{doc.get('message') or '返回失败'}")
+    r = doc.get("result") or {}
+    return r.get("data") or [], int(r.get("pages") or 1)
+
+
+def _ex_date(r: dict) -> str:
+    return str(r.get("EX_DIVIDEND_DATE") or "")[:10].replace("/", "-")
+
+
+def parse_em_bonus(text: str) -> list[CorpAction]:
+    """A 股分红送转。BONUS_IT_RATIO 是每 10 股送转合计，PRETAX_BONUS_RMB 是每 10 股税前派现。"""
+    return [
+        CorpAction(normalize(r["SECUCODE"]), _ex_date(r), "分红送转", (_f(r.get("BONUS_IT_RATIO")) or 0.0) / 10,
+                   (_f(r.get("PRETAX_BONUS_RMB")) or 0.0) / 10, None, r.get("IMPL_PLAN_PROFILE") or "")
+        for r in em_rows(text)[0] if _ex_date(r)
+    ]
+
+
+def parse_em_allot(text: str) -> list[CorpAction]:
+    """A 股配股。除权参考价按实际认购的股数算，不按方案比例；缺股数时才用方案比例。"""
+    out = []
+    for r in em_rows(text)[0]:
+        if not _ex_date(r):
+            continue
+        plan, price = _f(r.get("PLACING_RATIO")), _f(r.get("ISSUE_PRICE"))
+        num, before = _f(r.get("ISSUE_NUM")), _f(r.get("TOTAL_SHARES_BEFORE"))
+        ratio = num / before if num and before else plan / 10 if plan else None
+        out.append(CorpAction(normalize(r["SECUCODE"]), _ex_date(r), "配股", ratio if price else None, 0.0, price,
+                              f"10配{plan or 0:g}股，配股价{price or 0:g}元"))
+    return out
+
+
+_HK_OWN = re.compile(r"^每([\d.]*)股(?:派送|送|转增|转)([\d.]+)股$")
+
+
+def hk_share_ratio(text: str) -> float | None:
+    """港股方案文字 → 每 1 股新增几股。分派现金、别家公司股份、信托单位、认股权证的，自己的股数不变，为 0；
+    出现送、转、拆、合、供股等字样却读不懂比例时返回 None，由调用方停算，不猜。"""
+    total = 0.0
+    for part in re.split(r"[,，;；]", re.sub(r"[(（][^)）]*[)）]", "", text or "")):
+        part = part.strip()
+        m = _HK_OWN.match(part)
+        if m:
+            total += float(m.group(2)) / float(m.group(1) or 1)
+        elif re.search(r"分派|获发|认股权证", part):
+            continue
+        elif re.search(r"送|转|拆|合并|红股|供股|配股", part):
+            return None
+    return total
+
+
+def parse_em_hk_div(text: str) -> list[CorpAction]:
+    """港股分红送转。A+H 公司两地除权日可以差一个多月，港股代码只看这张表。"""
+    out = []
+    for r in em_rows(text)[0]:
+        if _ex_date(r):
+            plan = r.get("PLAN_EXPLAIN") or ""
+            out.append(CorpAction(normalize(r["SECUCODE"]), _ex_date(r), "分红送转", hk_share_ratio(plan), None, None, plan))
+    return out
+
+
 # ---------------------------------------------------------------- 来源
 class Sources:
     """把 HTTP 和解析器串起来；测试里替换 http.get 即可离线跑。"""
@@ -332,6 +412,44 @@ class Sources:
             t = self.http.get("https://qt.gtimg.cn/q=" + ",".join(s.tencent for s in chunk), encoding="gbk")
             out += parse_tencent_quote(t)
         return out
+
+    # 除权事件
+    def _datacenter(self, report: str, codes: list[str], columns: str, parser) -> list[CorpAction]:
+        out, page = [], 1
+        while True:
+            t = self.http.get(
+                "https://datacenter-web.eastmoney.com/api/data/v1/get",
+                params={"reportName": report, "columns": columns, "pageSize": "500", "pageNumber": str(page),
+                        "sortColumns": "SECUCODE,EX_DIVIDEND_DATE", "sortTypes": "1,-1",
+                        "filter": "(SECUCODE in (" + ",".join(f'"{c}"' for c in codes) + "))"},
+            )
+            out += parser(t)
+            if page >= em_rows(t)[1]:
+                return out
+            page += 1
+
+    def corp_actions(self, secs: list[Sec]) -> tuple[list[CorpAction], dict[str, str]]:
+        """每只证券的全部历史除权事件，返回 (事件, {没核对到的代码: 原因})。
+        一批里任何一张表失败，这一批都算没核对到，不返回半份。"""
+        base = "SECUCODE,EX_DIVIDEND_DATE,"
+        tables = {
+            "A": [("RPT_SHAREBONUS_DET", base + "BONUS_IT_RATIO,PRETAX_BONUS_RMB,IMPL_PLAN_PROFILE", parse_em_bonus),
+                  ("RPT_IPO_ALLOTMENT", base + "PLACING_RATIO,ISSUE_PRICE,ISSUE_NUM,TOTAL_SHARES_BEFORE", parse_em_allot)],
+            "HK": [("RPT_HKF10_MAIN_DIVBASIC", base + "PLAN_EXPLAIN", parse_em_hk_div)],
+        }
+        out: list[CorpAction] = []
+        failed: dict[str, str] = {}
+        for market, reports in tables.items():
+            mine = [s for s in secs if s.market == market]
+            for i in range(0, len(mine), 40):
+                chunk = {s.code: f"{s.num}.{s.exch.upper()}" for s in mine[i:i + 40]}
+                try:
+                    got = [a for r, cols, fn in reports for a in self._datacenter(r, list(chunk.values()), cols, fn)]
+                except Exception as e:  # noqa: BLE001
+                    failed.update(dict.fromkeys(chunk, str(e)[:160]))
+                    continue
+                out += [a for a in got if a.code in chunk]
+        return out, failed
 
     # 汇率
     def fx_history(self, start: dt.date, end: dt.date) -> list[FxPoint]:

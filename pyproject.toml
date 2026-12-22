@@ -42,7 +42,7 @@ research = [
 ]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -70,8 +70,3 @@ warn_unused_ignores = true
 # 没有类型信息的库按 Any 处理；pandas-stubs 对按行取值的误报太多，不用
 module = ["pandas.*", "duckdb.*", "pypinyin.*", "pyarrow.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# PR 22 正在改这个文件，合并后补上类型并删掉这一段
-module = "workbench.modules.mkt.views"
-ignore_errors = true

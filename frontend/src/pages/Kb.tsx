@@ -16,9 +16,11 @@ import {
   type RatingRow,
 } from "../api/kb";
 import { download, toCsv, type Col } from "../lib/fin";
-import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, upsideText, type RatingSort } from "../lib/kb";
+import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, targetText, upsideText, type RatingSort } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
 import { DocLibrary } from "../components/Docs";
+import { PriceDay } from "../components/DataDates";
+import { sourceName } from "../lib/provenance";
 
 const TABS = [
   ["ratings", "评级表"],
@@ -131,9 +133,12 @@ const RATING_CSV: Col[] = [
   { key: "coverage_level", label: "覆盖档位", fmt: "text" },
   { key: "rating", label: "评级", fmt: "text" },
   { key: "target_raw", label: "目标价", fmt: "text" },
+  { key: "target_adj", label: "除权折算后目标价", fmt: "x" },
   { key: "currency", label: "币种", fmt: "text" },
   { key: "rating_date", label: "评级日期", fmt: "text" },
   { key: "price", label: "现价", fmt: "x" },
+  { key: "price_date", label: "现价日期", fmt: "text" },
+  { key: "price_source", label: "现价来源", fmt: "text" },
   { key: "upside", label: "距目标价", fmt: "spct" },
   { key: "last_updated", label: "最后更新", fmt: "text" },
   { key: "evidence_status", label: "证据状态", fmt: "text" },
@@ -225,7 +230,7 @@ function Ratings() {
         <button onClick={() => download("覆盖公司评级表.csv", toCsv(shown.map((r) => ({ ...r, _hits: r.fin?.hits.map((h) => h.label).join("、") ?? "", _beat: r.fin?.beat ?? "", _pbpct: pbOf(r) })) as never, RATING_CSV))}>导出 CSV</button>
       </div>
       <p className="note" style={{ margin: 0 }}>
-        现价：取行情取数的最新收盘（A 股、港股都有{data?.price_date ? `，最新 ${data.price_date}` : ""}），行情里没有的 A 股退回财务数据库快照；把鼠标停在现价上看日期和来源。{data?.price_reason ? ` ${data.price_reason}` : ""}
+        现价：取行情取数的最新收盘（A 股、港股都有{data?.price_date ? `，最新 ${data.price_date}` : ""}），行情里没有的 A 股退回财务数据库快照；现价旁边是它的日期，橙色表示比表里最新的旧；鼠标停上去看来源。{data?.price_reason ? ` ${data.price_reason}` : ""}
         空间 = 目标价 ÷ 现价 − 1，只在币种相同时计算，区间目标价按中值。
         {data?.fin_ready ? " 筛选命中、最新季报来自财务筛选结果（A+H 按 A 股）；PB 分位为近 5 年历史分位（财务数据库），没有时用 PB-ROE 当期分位。“背离”= 给 Buy 但季报不及预期，或给 Hold/Sell 但进了低估名单、PB 在 10% 分位以下。" : " 读取财务结果后，这里会带出筛选命中、最新季报和 PB 分位。"}
         {pbq.data && !pbq.data.ok && pbq.data.reason ? ` PB 分位：${pbq.data.reason}。` : ""}
@@ -255,9 +260,9 @@ function Ratings() {
                 <td><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small>{!r.matched && <small title="不在标的主数据里">未关联</small>}</td>
                 <td className="l"><small style={{ margin: 0 }}>{r.vault}</small> · {r.industry}</td>
                 <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
-                <td>{r.target_raw ? `${r.target_raw} ${r.currency}` : "-"}</td>
+                <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                 <td>{r.rating_date || "-"}</td>
-                <td title={r.price_date ? `${r.price_date} · ${r.price_source ?? ""}` : r.upside_note}>{priceText(r.price, r.price_currency)}</td>
+                <td title={r.price_date ? `${r.price_date} · ${sourceName(r.price_source)}` : r.upside_note}>{priceText(r.price, r.price_currency)}<PriceDay date={r.price_date} latest={data?.price_date} /></td>
                 <td title={r.upside_note}>{upsideText(r.upside, r.upside_note)}</td>
                 <FinCells r={r} pbpct={pbOf(r)} />
                 <td title={fmtDays(r.days_since_update)} className={r.days_since_update != null && data && r.days_since_update > data.meta.settings.stale_days ? "warnc" : ""}>

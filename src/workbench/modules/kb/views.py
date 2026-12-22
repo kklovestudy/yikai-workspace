@@ -3,7 +3,8 @@
 现价：优先取行情取数（技术设计 6.5）的最新收盘，A 股、港股都有；行情里没有的 A 股退回财务数据库
 `mkt_snap` 最近一个快照日的收盘价（只读打开、查完关闭、按天缓存）。每行写明价格日期和来源。
 空间只在目标价币种与现价币种相同时计算（PRD 数据对象：A+H 公司的空间只按评级所挂代码的现价算，
-不跨币种比）；目标价是区间时按中值算。评级日之后出现疑似除权的不计算，见 mkt/exright.py。
+不跨币种比）；目标价是区间时按中值算。评级日之后有送转、拆股、配股的，
+先把目标价折算到现价的口径（target_adj，笔记原值 target_mid 不变）；折算不了的不计算，见 mkt/corp.py。
 """
 
 from __future__ import annotations
@@ -155,13 +156,12 @@ def coverage_map(data: KbData) -> dict[str, dict]:
 
 def ratings(data: KbData, db_path: Path | None) -> dict:
     """现价优先取行情取数的最新收盘（A 股、港股都有）；行情里没有的 A 股退回财务数据库快照。"""
-    from workbench.modules.mkt import exright
     from workbench.modules.mkt.currency import upside
     from workbench.modules.mkt.views import MktData
 
     comp = data.table("kb.company_profile")
     md = MktData(data.store)
-    mkt, exrights = md.latest_closes(), md.exrights()
+    mkt, checked = md.latest_closes(), md.corp_checked()
     need_db = any((c or "") and not (c or "").endswith(".HK") and c not in mkt for c in comp["code"].tolist())
     pdate, prices, reason = latest_close(db_path) if need_db else (None, {}, None)
     rows = records(comp, RATING_COLS)
@@ -179,11 +179,27 @@ def ratings(data: KbData, db_path: Path | None) -> dict:
             dates.add(r["price_date"])
         r["price"] = px
         r["price_currency"] = price_currency(code) if px is not None else None
-        r["upside"], r["upside_note"] = upside(r["target_mid"], r["currency"], px, r["price_currency"],
+        r["target_adj"], r["target_factor"], r["target_blocked"] = r["target_mid"], 1.0, False
+        notes = []
+        if r["target_mid"] is not None and r["price_date"]:
+            adj = md.adjust(code, r["rating_date"] or r["last_updated"] or "", r["price_date"])
+            if adj.blocked:
+                r["target_adj"], r["target_blocked"] = None, True
+                notes = [adj.blocked]
+            elif adj.events:
+                r["target_adj"], r["target_factor"] = r["target_mid"] / adj.factor, adj.factor
+                notes.append(f"目标价 {r['target_mid']:g} 按除权折算为 {r['target_adj']:.2f}：{adj.note}")
+            if not adj.blocked and adj.cash:
+                notes.append(f"评级日以来每股派现合计 {adj.cash:g} 元（税前），没有从目标价里扣")
+            if m and not adj.blocked and checked.get(code, "") < r["price_date"]:
+                notes.append(f"除权数据只核对到 {checked[code]}" if code in checked else
+                             "除权数据还没有核对过，涨跌停以内的小比例送转可能没有折算")
+        r["upside"], r["upside_note"] = upside(r["target_adj"], r["currency"], px, r["price_currency"],
                                                bool(r["target_is_range"]))
-        ex = exright.since(exrights, code, r["rating_date"] or r["last_updated"] or "")
-        if ex and r["upside"] is not None:
-            r["upside"], r["upside_note"] = None, exright.note(ex)
+        if r["target_blocked"]:
+            r["upside_note"] = notes[0]
+        elif r["upside"] is not None:
+            r["upside_note"] = "；".join([*filter(None, [r["upside_note"]]), *notes])
         if px is None:
             r["upside_note"] = "没有现价：加入自选或扫描覆盖池后运行“行情与汇率取数”"
     if not mkt and not prices and reason:
@@ -253,7 +269,7 @@ def company(data: KbData, code: str, company_id: str | None, db_path: Path | Non
         prof = {**r, "sections": json.loads(r.pop("sections_json") or "[]")}
         q = rated.get(r["path_profile"] + "|" + r["vault"]) or {}
         prof.update({x: q.get(x) for x in ("price", "price_currency", "price_date", "price_source", "upside",
-                                           "upside_note")})
+                                           "upside_note", "target_adj", "target_factor", "target_blocked")})
         from workbench.modules.mkt.currency import anchor_note
 
         prof["anchor_note"] = anchor_note(r["code"], code)

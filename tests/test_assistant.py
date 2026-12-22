@@ -217,6 +217,18 @@ def test_review_prompt(ws):
     assert "核查全部公司" in everyone and "核查 600001.SH 已经" in one
 
 
+def test_change_prompt_matches_kb_contract(ws):
+    """草稿格式要能被知识库按契约写法读出来。"""
+    from workbench.modules.assistant.server import CHANGE_PROMPT
+    from workbench.modules.kb.parse import FIELDS, parse_marginal
+
+    text = CHANGE_PROMPT.format(target="三季报", today="2026-12-20")
+    draft = text[text.index("## 2026"):text.index("5. ")].replace("影响方向：**", "影响方向：** 正面")
+    _, entries, issues = parse_marginal("---\ntype: marginal-change\n---\n" + draft)
+    assert len(entries) == 1 and entries[0]["date"] == "2026-12-20" and entries[0]["direction"] == "正面"
+    assert entries[0]["missing_fields"] == [] and issues == [] and len(FIELDS) == 5
+
+
 def test_truncation_reports_total(ws):
     scope.set_allowed(BOTH)
     d = tools.list_catalysts("all", limit=1)["data"]

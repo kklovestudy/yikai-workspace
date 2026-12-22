@@ -56,6 +56,25 @@ REVIEW_PROMPT = """\
 """
 
 
+CHANGE_PROMPT = """\
+请根据公告起草“边际变化”条目，供我确认。要处理的公告：{target}。
+1. 用 list_filings 找到公告，用 read_filing 读完；再用 get_research 读这家公司现有的观点和最近的边际变化。
+2. 只写相对现有观点有变化的内容。已经记过的不重复写；没有实质变化就直说，不要硬凑。
+3. 数字照公告原文抄，带单位、报告期和页码。公告里没有的不要补。
+4. 每条用下面的格式，方便我直接贴进“边际变化.md”。影响方向只能填 正面、中性、负面 之一：
+
+## {today}（资料日期 公告日期）
+
+- **事件：**
+- **影响方向：**
+- **证据：** 《公告标题》第几页
+- **对原有逻辑的修正：**
+- **后续验证点：**
+
+5. “对原有逻辑的修正”是你的推断，要写清依据的是我哪一条旧观点。不要建议改评级或目标价的具体数值。不要改任何文件。
+"""
+
+
 def _tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., str]:
     sig = inspect.signature(fn)
 
@@ -86,5 +105,9 @@ def build() -> MCPServer:
     @server.prompt(name="review_catalysts", title="核查到期催化剂", description="列出到期催化剂的实际结果和预期差，写成草稿")
     def review_catalysts(code: str = "") -> str:
         return REVIEW_PROMPT.format(target=f" {code.strip()} " if code.strip() else "全部公司")
+
+    @server.prompt(name="draft_change", title="从公告起草边际变化", description="读公告，对照现有观点，写成边际变化草稿")
+    def draft_change(filing: str) -> str:
+        return CHANGE_PROMPT.format(target=filing.strip(), today=tools.today().isoformat())
 
     return server

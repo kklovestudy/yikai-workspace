@@ -2,14 +2,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, uploadRaw } from "./client";
 import { TASKS_KEY } from "./hooks";
-import type { RunInfo } from "./types";
+import type { Raw, RunInfo } from "./types";
 
 export const DOCS_KEY = ["docs"] as const;
 
-export interface DocCompany {
-  code: string;
-  name: string;
-}
+export type DocCompany = Raw<"DocCompanyRef">;
 
 export interface DocMeta {
   title: string;
@@ -23,35 +20,9 @@ export interface DocMeta {
   note?: string;
 }
 
-export interface Doc extends DocMeta {
-  id: string;
-  filename: string;
-  original_name: string;
-  path: string;
-  ext: string;
-  size: number;
-  sha256: string;
-  imported_at: string;
-  updated_at: string;
-  missing: boolean;
-}
-
-export interface DocsPayload {
-  docs: Doc[];
-  types: string[];
-  industries: string[];
-  missing: number;
-}
-
-export interface UploadInfo {
-  upload_id: string;
-  name: string;
-  ext: string;
-  size: number;
-  sha256: string;
-  duplicate: { id: string; title: string; path: string } | null;
-  guess: DocMeta & { basis: string[] };
-}
+export type Doc = Raw<"Doc">;
+export type DocsPayload = Raw<"DocsPayload">;
+export type UploadInfo = Raw<"UploadInfo">;
 
 export function useDocs() {
   return useQuery({ queryKey: DOCS_KEY, queryFn: () => api.get<DocsPayload>("/api/docs"), retry: false, staleTime: 30_000 });
@@ -60,7 +31,7 @@ export function useDocs() {
 export function useCompanyDocs(code: string) {
   return useQuery({
     queryKey: [...DOCS_KEY, "company", code],
-    queryFn: () => api.get<{ docs: Doc[] }>(`/api/docs/company/${encodeURIComponent(code)}`),
+    queryFn: () => api.get<Raw<"CompanyDocs">>(`/api/docs/company/${encodeURIComponent(code)}`),
     enabled: !!code,
     retry: false,
     staleTime: 30_000,
@@ -84,10 +55,10 @@ export function useDocAction() {
   return useMutation({
     mutationFn: (a: { kind: "open" | "reveal" | "delete"; id: string } | { kind: "patch"; id: string; meta: Partial<DocMeta> }): Promise<unknown> =>
       a.kind === "patch"
-        ? api.patch<Doc>(`/api/docs/${encodeURIComponent(a.id)}`, a.meta)
+        ? api.patch<Raw<"DocRecord">>(`/api/docs/${encodeURIComponent(a.id)}`, a.meta)
         : a.kind === "delete"
-          ? api.del<Doc>(`/api/docs/${encodeURIComponent(a.id)}`)
-          : api.post<{ ok: boolean }>(`/api/docs/${encodeURIComponent(a.id)}/${a.kind}`),
+          ? api.del<Raw<"DocRemoved">>(`/api/docs/${encodeURIComponent(a.id)}`)
+          : api.post<Raw<"Ok">>(`/api/docs/${encodeURIComponent(a.id)}/${a.kind}`),
     onSettled: (_d, _e, a) => {
       if (a.kind === "patch" || a.kind === "delete") void qc.invalidateQueries({ queryKey: DOCS_KEY });
     },
@@ -97,7 +68,7 @@ export function useDocAction() {
 export function useDocText(id: string | null) {
   return useQuery({
     queryKey: [...DOCS_KEY, "text", id],
-    queryFn: () => api.get<{ text: string }>(`/api/docs/${encodeURIComponent(id!)}/text`),
+    queryFn: () => api.get<Raw<"DocText">>(`/api/docs/${encodeURIComponent(id!)}/text`),
     enabled: !!id,
     retry: false,
   });

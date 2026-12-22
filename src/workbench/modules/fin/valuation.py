@@ -10,7 +10,8 @@
 口径与 wb 的 PB（总市值 ÷ 最新归母净资产）一致。当前值用 wb 个股主表的 PB（最近一次行情快照）。
 
 分位 = 窗口内（含当前值）≤ 当前值的比例。默认近 5 年，可切全部；样本不足（月度 < 12、季度 < 4）不显示分位。
-打开失败（被 wb 占用、正在复制、版本过新）不抛错，返回原因给页面显示。
+结果按文件大小和修改时间缓存，库一更新就重读。更新途中打不开时先给上次读到的结果，并在来源里写明。
+打开失败又没有上次结果的（被 wb 占用、正在复制、版本过新）不抛错，返回原因给页面显示。
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 MIN_POINTS = {"M": 12, "Q": 4}
-_cache: dict[tuple[str, str, str], dict] = {}
+_cache: dict[tuple[str, str], tuple[tuple[int, int], dict]] = {}  # (库, 代码) → (文件大小与修改时间, 结果)
 _lock = threading.Lock()
 
 
@@ -97,17 +98,26 @@ def pb_history(
     db_path: Path, code: str, current: float | None = None, current_date: dt.date | None = None
 ) -> dict[str, Any]:
     """返回 {"ok", "freq", "series": [[date, pb], ...], "windows": {"5y": ..., "all": ...}} 或 {"ok": False, "reason"}。"""
-    key = (str(db_path), code, dt.date.today().isoformat())
+    key = (str(db_path), code)
+    try:
+        st = db_path.stat()
+    except OSError:
+        return {"ok": False, "reason": "财务数据库文件不存在"}
+    stamp = (st.st_size, st.st_mtime_ns)  # 打开之前取：读的途中又更新了，下次会再读
     with _lock:
-        if key in _cache:
-            hit = _cache[key]
-            return _with_current(hit, current, current_date)
+        old_stamp, old = _cache.get(key, (None, None))
+    if old and old_stamp == stamp:
+        return _with_current(old, current, current_date)
+
+    def failed(reason: str) -> dict[str, Any]:
+        if not old:
+            return {"ok": False, "reason": reason}
+        return _with_current({**old, "source": f"{old['source']}；{reason}，这是更新前上次读到的结果"}, current, current_date)
+
     try:
         import duckdb
     except ImportError:
         return {"ok": False, "reason": "工作台没有安装 duckdb，不能读财务数据库"}
-    if not db_path.is_file():
-        return {"ok": False, "reason": "财务数据库文件不存在"}
     try:
         con = duckdb.connect(str(db_path), read_only=True)
     except Exception as e:  # noqa: BLE001  被 wb 写锁占用、版本不兼容、文件不完整都不弹错
@@ -118,7 +128,7 @@ def pb_history(
             reason = "财务数据库正被 wb 使用，稍后重试"
         else:
             reason = f"财务数据库暂不可用，稍后重试（{msg[:120]}）"
-        return {"ok": False, "reason": reason}
+        return failed(reason)
     try:
         monthly = con.execute(
             "select month_end, pb from pbroe_pb where code = ? and pb > 0 "
@@ -134,7 +144,7 @@ def pb_history(
             "select period, value from fin_latest where code = ? and item = 'equity_parent'", [code]
         ).fetchall()
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "reason": f"查询财务数据库失败：{str(e)[:160]}"}
+        return failed(f"查询财务数据库失败：{str(e)[:160]}")
     finally:
         con.close()
     if len(monthly) >= MIN_POINTS["M"]:
@@ -149,7 +159,7 @@ def pb_history(
         src = "季末总市值 ÷ 当时已披露的归母净资产（按法定披露截止日对齐）"
     hit = {"ok": True, "code": code, "freq": freq, "source": src, "raw": series}
     with _lock:
-        _cache[key] = hit
+        _cache[key] = (stamp, hit)
     return _with_current(hit, current, current_date)
 
 

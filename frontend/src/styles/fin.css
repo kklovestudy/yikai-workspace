@@ -26,6 +26,9 @@
 .fin .kpi { display: flex; flex-direction: column; gap: 2px; }
 .fin .kpi b { font-size: 22px; font-weight: 700; font-family: var(--font-num); }
 .fin .kpi span { font-size: 12px; color: var(--soft); }
+.fin .kpi small { font-size: 11px; }
+.datadates { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; }
+.datadates small { color: var(--soft); }
 .fin .qhead h1 small { font-size: 15px; font-weight: 400; color: var(--soft); margin-left: 6px; }
 .fin .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--soft); }
 .fin .navbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
@@ -54,3 +57,8 @@
 .search-modal .res small { color: var(--soft); }
 .sbox { cursor: pointer; background: transparent; justify-content: flex-start; text-align: left; font: inherit; }
 .sbox kbd { margin-left: auto; }
+.fin .pickbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+.fin .pickbar .names { display: flex; flex-wrap: wrap; gap: 4px; }
+.fin .pickbar .names button { padding: 2px 6px; font-size: 12px; }
+.fin table.ft input.pick { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; }
+.fin table.ft input.pick:disabled { cursor: default; }

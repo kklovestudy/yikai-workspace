@@ -27,9 +27,16 @@ export function priceText(px: number | null, cur: string | null): string {
 }
 
 export function upsideText(u: number | null, note?: string | null): string {
-  // 评级日之后疑似除权时后端不给空间（目标价没复权），显示原因而不是“-”
+  // 评级日之后的除权折算不了时后端不给空间，显示原因而不是“-”
   if (u == null && note?.startsWith("疑似除权")) return "除权待核对";
   return u == null ? "-" : `${u > 0 ? "+" : ""}${(u * 100).toFixed(1)}%`;
+}
+
+/** 目标价的显示：评级日之后有送转、拆股时，在笔记原值后面写出折算到现价口径的值。 */
+export function targetText(r: Pick<RatingRow, "target_raw" | "target_adj" | "target_factor">): string {
+  if (!r.target_raw) return "-";
+  return r.target_factor && r.target_factor !== 1 && r.target_adj != null
+    ? `${r.target_raw}（除权折算 ${r.target_adj.toFixed(2)}）` : r.target_raw;
 }
 
 export function fmtDays(d: number | null): string {

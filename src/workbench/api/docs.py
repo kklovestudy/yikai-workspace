@@ -16,9 +16,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ValidationError
 
+from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.docs import library as lib
-from workbench.tasks.manager import TaskConflict, TaskError
+from workbench.tasks.manager import RunInfo, TaskConflict, TaskError
 from workbench.workspace import runtime_dir
 
 router = APIRouter(prefix="/api/docs")
@@ -44,7 +45,7 @@ def _err(e: Exception) -> HTTPException:
     return HTTPException(422 if isinstance(e, (lib.DocError, ValueError)) else 500, str(e))
 
 
-@router.get("")
+@router.get("", responses=s.doc(s.DocsPayload))
 def docs_list(state: StateDep) -> dict:
     ws, _ = _ws(state)
     try:
@@ -55,7 +56,7 @@ def docs_list(state: StateDep) -> dict:
             "missing": sum(1 for d in docs if d["missing"])}
 
 
-@router.post("/upload")
+@router.post("/upload", responses=s.doc(s.UploadInfo))
 async def docs_upload(request: Request, name: str, state: StateDep, tasks: TasksDep) -> dict:
     """流式收文件：每块在线程池里写盘，不把整份文件放进内存，也不卡住事件循环。"""
     ws, wid = _ws(state)
@@ -94,7 +95,7 @@ class ImportBody(BaseModel):
     items: list[ImportItem]
 
 
-@router.post("/import")
+@router.post("/import", responses=s.doc(RunInfo))
 def docs_import(body: ImportBody, state: StateDep, tasks: TasksDep) -> dict:
     _ws(state)
     errors = []
@@ -113,7 +114,7 @@ def docs_import(body: ImportBody, state: StateDep, tasks: TasksDep) -> dict:
     return run.model_dump()
 
 
-@router.patch("/{doc_id}")
+@router.patch("/{doc_id}", responses=s.doc(s.DocRecord))
 def docs_patch(doc_id: str, body: dict[str, Any], state: StateDep) -> dict:
     ws, _ = _ws(state)
     try:
@@ -126,7 +127,7 @@ def docs_patch(doc_id: str, body: dict[str, Any], state: StateDep) -> dict:
         raise HTTPException(404, str(e)) from e
 
 
-@router.delete("/{doc_id}")
+@router.delete("/{doc_id}", responses=s.doc(s.DocRemoved))
 def docs_delete(doc_id: str, state: StateDep) -> dict:
     ws, _ = _ws(state)
     try:
@@ -164,7 +165,7 @@ def docs_raw(doc_id: str, state: StateDep):
                                                   "Cache-Control": "no-store"})
 
 
-@router.get("/{doc_id}/text")
+@router.get("/{doc_id}/text", responses=s.doc(s.DocText))
 def docs_text(doc_id: str, state: StateDep) -> dict:
     """页内预览 Markdown：返回原文，前端用和知识库一样的渲染（不放行 HTML）。"""
     p = _file(state, doc_id)
@@ -175,7 +176,7 @@ def docs_text(doc_id: str, state: StateDep) -> dict:
     return {"text": p.read_text(encoding="utf-8", errors="replace")}
 
 
-@router.post("/{doc_id}/open")
+@router.post("/{doc_id}/open", responses=s.doc(s.Ok))
 def docs_open(doc_id: str, state: StateDep) -> dict:
     from workbench.utils.osopen import open_file
 
@@ -186,7 +187,7 @@ def docs_open(doc_id: str, state: StateDep) -> dict:
     return {"ok": True}
 
 
-@router.post("/{doc_id}/reveal")
+@router.post("/{doc_id}/reveal", responses=s.doc(s.Ok))
 def docs_reveal(doc_id: str, state: StateDep) -> dict:
     from workbench.utils.osopen import reveal
 
@@ -197,7 +198,7 @@ def docs_reveal(doc_id: str, state: StateDep) -> dict:
     return {"ok": True}
 
 
-@router.get("/company/{code}")
+@router.get("/company/{code}", responses=s.doc(s.CompanyDocs))
 def docs_company(code: str, state: StateDep, tasks: TasksDep) -> dict:
     from workbench.modules.fin.views import FinData, resolve_code
 

@@ -22,7 +22,7 @@ CHANGE_DAYS = 7
 
 def _freshness(store, kb_settings) -> list[dict]:
     from workbench.modules.fin.views import FinData, NoData
-    from workbench.modules.mkt.views import MktData
+    from workbench.modules.mkt.views import MktData, last_check
 
     out: list[dict] = []
     if not store:
@@ -54,6 +54,10 @@ def _freshness(store, kb_settings) -> list[dict]:
                                         "、".join(f"{c}（{d or '无'}）" for c, d in list(lag.items())[:6]) +
                                         ("等" if len(lag) > 6 else "") + "；这些股票的现价、空间和估值不是最新的")
                 out.append(item)
+    x = last_check(mkt)
+    if x and x["bad"]:
+        out.append({"key": "mkt_xcheck", "label": "行情源核对", "level": "warn", "link": "/data", "status": "stale",
+                    "latest": x["date"], "expected": None, "note": f"{x['date']} {x['text']}"})
     # 财务结果
     try:
         meta = FinData(store).meta()
@@ -98,9 +102,9 @@ def _coverage(store, db_path: Path | None, kb_settings) -> dict[str, Any]:
             continue
         sig = rating_signal(x.get("rating"), x.get("upside"), kb_settings.buy_min, kb_settings.sell_max)
         rows.append({k: x.get(k) for k in (
-            "company", "code", "vault", "industry", "rating", "rating_raw", "target_raw", "currency", "price",
+            "company", "code", "vault", "industry", "rating", "rating_raw", "target_raw", "target_adj", "target_factor", "currency", "price",
             "price_currency", "price_date", "upside", "upside_note", "rating_date", "latest_change_date",
-            "latest_change_direction", "n_overdue")} | sig)
+            "latest_change_direction", "price_source", "n_overdue")} | sig)
     return {"rows": rows, "price_date": r["price_date"], "levels": sorted(levels),
             "buy_min": kb_settings.buy_min, "sell_max": kb_settings.sell_max}
 

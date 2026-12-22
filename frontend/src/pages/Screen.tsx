@@ -8,6 +8,7 @@ import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, t
 import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
 import { Chart } from "../board/Chart";
 import { FinTable, type SortState } from "../components/FinTable";
+import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
 import { useKbCoverage, type CoverageBrief } from "../api/kb";
 import { applyFilter, beatTag, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
@@ -262,6 +263,7 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
 
 function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta: FinMeta["meta"] }) {
   const [st, set] = useViewState(view);
+  const pick = usePick();
   const covQ = useKbCoverage();
   const cov = covQ.data?.ok ? covQ.data.rows : undefined;
   const all = useMemo(() => {
@@ -369,7 +371,8 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
       </div>
       <div className="note">{paramNote(view, meta)} <span className="pill">参数只读 · 来自 wb 元信息</span></div>
       {view === "narrative" && <NarrChart rows={base} sel={st.extra} onPick={(n) => set({ extra: st.extra === n ? "" : n })} />}
-      <FinTable rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
+      <PickBar view={view} pick={pick} />
+      <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
         render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
     </div>
   );
@@ -398,6 +401,7 @@ function NarrChart({ rows, sel, onPick }: { rows: Row[]; sel: string; onPick: (n
 // ---------------------------------------------------------------- PB-ROE
 function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
   const [st, set] = useViewState("pbroe");
+  const pick = usePick();
   const covQ = useKbCoverage();
   const cov = covQ.data?.ok ? covQ.data.rows : undefined;
   const all = useMemo(() => withCoverage(rowsOf(data), cov), [data, cov]);
@@ -454,7 +458,8 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
           {date === latest && pb?.本期变动 ? `本期变动：${pb.本期变动}（相对上期 ${pb.相对上期}）。` : ""}
           {paramNote("pbroe", meta)} <span className="pill">参数只读 · 来自 wb 元信息</span>
         </div>
-        <FinTable rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
+        <PickBar view="pbroe" pick={pick} />
+        <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
           render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
       <div className="grid g2">

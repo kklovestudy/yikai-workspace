@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.fin import valuation
 from workbench.modules.fin.contract import DATASET_LABELS
@@ -40,7 +41,7 @@ def _data(tasks) -> FinData:
     return FinData(tasks.store())
 
 
-@router.get("/fin/meta")
+@router.get("/fin/meta", responses=s.doc(s.FinMeta))
 def fin_meta(tasks: TasksDep) -> dict:
     data = _data(tasks)
     try:
@@ -58,7 +59,7 @@ def fin_meta(tasks: TasksDep) -> dict:
     }
 
 
-@router.get("/fin/{view}")
+@router.get("/fin/{view}", responses=s.doc(s.ViewPayload))
 def fin_view(view: str, tasks: TasksDep) -> dict:
     if view not in VIEWS:
         raise HTTPException(404, f"没有这个子视图：{view}")
@@ -68,7 +69,7 @@ def fin_view(view: str, tasks: TasksDep) -> dict:
         raise HTTPException(404, str(e)) from e
 
 
-@router.get("/stocks/{code}")
+@router.get("/stocks/{code}", responses=s.doc(s.StockPayload))
 def stock(code: str, tasks: TasksDep) -> dict:
     from workbench.modules.mkt.views import MktData, a_live
 
@@ -81,7 +82,7 @@ def stock(code: str, tasks: TasksDep) -> dict:
     return out
 
 
-@router.get("/stocks/{code}/valuation")
+@router.get("/stocks/{code}/valuation", responses=s.doc(s.ValuationOk | s.ValuationNone))
 def stock_valuation(code: str, tasks: TasksDep, state: StateDep) -> dict:
     raw = state.source_path("finance_db")
     if not raw:
@@ -101,7 +102,7 @@ def stock_valuation(code: str, tasks: TasksDep, state: StateDep) -> dict:
     return res
 
 
-@router.get("/search")
+@router.get("/search", responses=s.doc(s.SearchResult))
 def global_search(q: str, tasks: TasksDep, state: StateDep) -> dict:
     q = (q or "").strip()
     if not q:
