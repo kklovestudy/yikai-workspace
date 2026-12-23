@@ -18,6 +18,10 @@ SYS = ROOT / "_系统"
 # 日常会用到的（根目录）
 WORKBENCH = ROOT / "工作台.xlsx"
 TEMPLATE_FILE = ROOT / "Wind取数表.xlsx"
+# 也可以拆成两份：日常那份小，每次更新都刷新；财报那份大，财报季才刷新
+TEMPLATE_DAILY = ROOT / "Wind取数表-日常.xlsx"
+TEMPLATE_FIN = ROOT / "Wind取数表-财报.xlsx"
+TEMPLATES = (TEMPLATE_FILE, TEMPLATE_DAILY, TEMPLATE_FIN)  # 导入顺序
 REPORTS = ROOT / "报告"
 EXPORTS = ROOT / "导出"
 INBOX = ROOT / "收件箱"            # 放 Wind 导出 Excel，更新时自动识别导入

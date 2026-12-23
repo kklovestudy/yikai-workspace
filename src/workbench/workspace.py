@@ -50,9 +50,14 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
         label="看板取数表", kind="file", hint="Wind 取数的 Excel，例如 database01.xlsx"
     ),
     "wind_xlsx": SourceDecl(
-        label="Wind 取数表",
+        label="Wind 取数表（日常）",
         kind="file",
-        hint="Wind取数表.xlsx，更新财务数据时读取；放在财务工作台文件夹里的可以不登记",
+        hint="Wind取数表-日常.xlsx，每次更新前刷新；没有拆分的，登记原来的 Wind取数表.xlsx",
+    ),
+    "wind_fin_xlsx": SourceDecl(
+        label="Wind 取数表（财报）",
+        kind="file",
+        hint="Wind取数表-财报.xlsx，财报季才刷新；没有拆分的不用登记",
     ),
     "finance_db": SourceDecl(
         label="财务数据库",
@@ -120,6 +125,9 @@ class WorkspaceConfig(BaseModel):
             if not _LOGICAL_NAME.match(name):
                 raise ValueError(f"数据源逻辑名不合法：{name}")
         # 旧工作区的 workspace.yaml 里没有后来新增的数据源，读取时补上，否则数据中心里没有地方登记
+        old = v.get("wind_xlsx")
+        if old and old.label == "Wind 取数表":  # 拆成两份之前的默认名称；用户自己改过的不动
+            v = {**v, "wind_xlsx": DEFAULT_SOURCES["wind_xlsx"]}
         return {**DEFAULT_SOURCES, **v}
 
 

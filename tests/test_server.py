@@ -164,7 +164,7 @@ def test_wizard_flow(client, tmp_path):
     assert s["workspace"]["name"] == "测试"
     states = {x["name"]: x["state"] for x in s["sources"]}
     assert states == {"board_xlsx": "ok", "wb_results": "missing", "finance_db": "unconfigured",
-                      "wind_xlsx": "unconfigured", "quant_strategies": "unconfigured"}
+                      "wind_xlsx": "unconfigured", "wind_fin_xlsx": "unconfigured", "quant_strategies": "unconfigured"}
     levels = {a["id"]: a["level"] for a in s["apps"]}
     assert levels == {"board": "full", "screen": "unavailable", "kb": "unavailable"}
 

@@ -48,6 +48,29 @@ def import_file(con, path: Path, kind_hint: str = "") -> tuple[str, dict]:
     return status, res
 
 
+def _book_notes(done: list[tuple[str, str, dict]]) -> list[tuple[str, str]]:
+    """每份取数表的导入结果。拆成两份时，只刷新其中一份是正常的，另一份写明沿用库里的数据。
+
+    日常那份没有出数、财报那份也没有新数据时，保留“还没有数值”这句，外面靠它停下来。
+    """
+    if len(done) < 2:
+        return [(n, s) for n, s, _ in done]
+
+    def state(status: str, res: dict) -> str:
+        if status.startswith("跳过"):
+            return "same"
+        pages = [str(v) for k, v in res.items() if not k.startswith("_")]
+        return "new" if any("未刷新" not in v for v in pages) else "blank"
+
+    states = [state(s, r) for _, s, r in done]
+    if "new" not in states:
+        if states[0] == "blank":
+            return [(done[0][0], "取数表里还没有数值——请先在 Wind 插件中刷新、等出数后保存，再运行本程序")]
+        return [(n, s if st == "same" else "还没有出数，沿用库里已有的数据") for (n, s, _), st in zip(done, states)]
+    text = {"same": "和上次相同，不用再读", "blank": "还没有出数，沿用库里已有的数据"}
+    return [(n, text.get(st, s)) for (n, s, _), st in zip(done, states)]
+
+
 def cmd_update(args):
     paths.ensure_dirs()
     p = load_params()
@@ -56,21 +79,25 @@ def cmd_update(args):
     universe_changed = False
 
     # 1) Wind 取数表
-    tpl = wind.TEMPLATE_FILE
+    books = [t for t in paths.TEMPLATES if t.exists()]
     _p("① 读取 Wind 取数表 …")
-    if not tpl.exists():
-        _p("   未找到取数表，先生成一份：", tpl)
-    elif _locked(tpl):
-        _p("   ⚠ 取数表正在 Excel 中打开，请保存并关闭后再运行。")
-        log.append("- ⚠ 取数表正在 Excel 中打开，本次未读取")
-    else:
+    if not books:
+        _p("   未找到取数表，先生成一份：", wind.TEMPLATE_FILE)
+    done = []
+    for tpl in books:
+        if _locked(tpl):
+            _p(f"   ⚠ {tpl.name} 正在 Excel 中打开，请保存并关闭后再运行。")
+            log.append(f"- ⚠ {tpl.name} 正在 Excel 中打开，本次未读取")
+            continue
         status, res = import_file(con, tpl, "template")
-        universe_changed = bool(res.get("_universe_changed"))
-        _p("  ", status)
-        log.append(f"- **Wind取数表**：{status}")
+        universe_changed |= bool(res.get("_universe_changed"))
+        done.append((tpl.stem, status, res))
         if res:
-            snap = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_Wind取数表_{dt.datetime.now():%H%M}.xlsx"
+            snap = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{tpl.stem}_{dt.datetime.now():%H%M}.xlsx"
             shutil.copy2(tpl, snap)   # 留一份当天快照，便于追溯
+    for name, status in _book_notes(done):
+        _p("  ", status if len(done) == 1 else f"{name}：{status}")
+        log.append(f"- **{name}**：{status}")
 
     # 2) 收件箱
     files = [f for f in sorted(paths.INBOX.glob("*.xls*")) if not f.name.startswith("~$")]
@@ -87,12 +114,15 @@ def cmd_update(args):
             shutil.move(str(f), str(dst))
 
     # 3) 新股/退市、或有新列 → 重建取数表
-    added = wind.missing_columns(tpl, p) if tpl.exists() else []
-    if universe_changed or not tpl.exists() or args.rebuild_template or added:
-        why = "、".join((["证券列表有变化"] if universe_changed else []) + [f"加入{c}" for c in added]) or "按要求"
-        _p(f"③ {why}，重建 Wind 取数表 …")
-        wind.make_template(con, None, p)
-        log.append(f"- 已重建 Wind 取数表（{why}）")
+    for tpl in books or [wind.TEMPLATE_FILE]:
+        if _locked(tpl):
+            continue
+        added = wind.missing_columns(tpl, p) if tpl.exists() else []
+        if universe_changed or not tpl.exists() or args.rebuild_template or added:
+            why = "、".join((["证券列表有变化"] if universe_changed else []) + [f"加入{c}" for c in added]) or "按要求"
+            _p(f"③ {why}，重建 {tpl.stem} …")
+            wind.make_template(con, None, p, out=tpl)
+            log.append(f"- 已重建 {tpl.stem}（{why}）")
 
     # 4) 工作台
     _p("④ 生成工作台 …")
@@ -169,9 +199,8 @@ def cmd_build(args):
 def cmd_template(args):
     p = load_params()
     con = db.connect()
-    tpl = wind.TEMPLATE_FILE
-    out = wind.make_template(con, None, p)
-    _p("已生成：", out)
+    for tpl in [t for t in paths.TEMPLATES if t.exists()] or [wind.TEMPLATE_FILE]:
+        _p("已生成：", wind.make_template(con, None, p, out=tpl))
 
 
 def _status_md(con) -> str:
