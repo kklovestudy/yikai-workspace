@@ -67,7 +67,7 @@ DEFAULT_SOURCES: dict[str, SourceDecl] = {
     "quant_strategies": SourceDecl(
         label="量化策略目录",
         kind="dir",
-        hint="每个策略一个子文件夹，结果在 <策略>\\导出\\strategy.json；没有可以不登记",
+        hint="只在第一次计算时用来搬以前的调仓记录和补充数据；新电脑不用登记",
     ),
 }
 

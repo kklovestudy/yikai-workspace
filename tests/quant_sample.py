@@ -1,10 +1,9 @@
-"""造一份量化策略结果 strategy.json。公司和数字都是编的，只为走通约定、接口和页面。"""
+"""造一份量化策略结果。公司和数字都是编的，只为走通约定、接口和页面。"""
 
 from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
 BASE = {
     "schema_version": 1,
@@ -16,8 +15,8 @@ BASE = {
     "kind": "月度提示",
     "report_period": "2026Q3",
     "previous_rebalance": "2026-10-30",
-    "rebalance_rule": "每季度一次",
-    "next_rebalance": "2027-01-29",
+    "rebalance_rule": "每年三次",
+    "next_rebalance": "2027-04-30",
     "changes": [{"code": "601398.SH", "name": "乙银行", "动作": "调出", "原因": "当前 ROE 7.0%，低于 9%"}],
     "funnel": [{"step": "全部股票", "count": 100}, {"step": "过了门槛", "count": 3}],
     "params": [{"key": "n_hold", "label": "目标持股数", "value": 2}],
@@ -49,9 +48,18 @@ def sample(**changes) -> dict:
     return {**copy.deepcopy(BASE), **changes}
 
 
-def write_strategy(root: Path, data: dict | None = None, folder: str = "样例策略") -> Path:
-    """写到 <root>/<folder>/导出/strategy.json，返回要登记的总目录 root。"""
-    out = root / folder / "导出"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "strategy.json").write_text(json.dumps(data or sample(), ensure_ascii=False), encoding="utf-8")
-    return root
+def publish(store, data: dict | None = None) -> None:
+    """不经过计算，直接写成生效的数据集，页面测试用。"""
+    import pandas as pd
+
+    from workbench.modules.fin.contract import DATA_FILE
+    from workbench.modules.quant.contract import INFO_FILE, PREFIX, validate
+
+    s = validate(data or sample())
+    assert not s.issues, s.issues
+    ds = PREFIX + s.info["id"]
+    sv = store.begin(ds)
+    pd.DataFrame(s.rows).to_parquet(sv.path / DATA_FILE, index=False)
+    (sv.path / INFO_FILE).write_text(json.dumps(s.info, ensure_ascii=False), encoding="utf-8")
+    store.finalize(sv, rows=len(s.rows), data_date=s.info["data_date"])
+    store.publish(ds, sv.version)
