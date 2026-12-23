@@ -49,7 +49,7 @@ class Config:
     coe: float = 10.0  # 股权要求回报率，百分数
     growth_min: float = 5.0  # 近三年净利年化增速达到多少算有增长，百分数
     growth_band: float = 2.0  # 增速在 growth_min 上下这么多个百分点以内时，合理 PB 平滑过渡
-    reinvest: float = 8.0  # 稳定增长公司留存利润再投资的回报率，百分数；公司自己的 ROE 更低时用 ROE
+    reinvest: float = 6.0  # 稳定增长公司留存利润再投资的回报率，百分数；公司自己的 ROE 更低时用 ROE
     fast_growth: float = 20.0  # 近三年营收年化增速达到它的算高增长，只观察不选
     payout_high: float = 50.0  # 没有增长的公司，分红率达到它算高分红
     drop_max: float = 5.0  # 利润在降的公司，假设以后每年最多降多少，百分数
@@ -424,7 +424,7 @@ def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config, base: pd.Index) 
     grid: dict[str, list[Any]] = {"roe_mean_min": [8, 12], "roe_floor": [6, 10], "roe_keep": [0.65, 0.85],
                                     "yield_min": [6, 10], "w_value": [0.0, 1.0], "std_penalty": [0.0, 1.0],
                                     "fair_min": [1.0], "coe": [8.0, 12.0], "growth_min": [3.0, 8.0],
-                                    "reinvest": [6.0, 10.0], "fast_growth": [15.0, 30.0]}
+                                    "reinvest": [4.0, 8.0], "fast_growth": [15.0, 30.0]}
     out = []
     for k, vs in grid.items():
         for v in vs:
