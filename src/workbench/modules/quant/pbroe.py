@@ -79,7 +79,7 @@ COLUMNS = [  # key、列名、数字格式、说明
     ("合理比实际", "合理PB÷PB", "x", "大于 1 表示现价低于合理 PB"),
     ("年初ROE", "ROE(年初口径)", "pct", "最近 12 个月归母净利 ÷ 一年前归母净资产，可以直接和隐含 ROE 比"),
     ("口径来源", "年初口径来源", "text", "换算：缺一年前的净资产，或这一年有大额增发、回购、并购，改由平均口径和分红率换算"),
-    ("隐含ROE", "隐含ROE", "pct", "按永续增长公式，现价要求公司长期做到的年初口径 ROE"),
+    ("隐含ROE", "隐含ROE", "pct", "按永续增长公式，现价要求公司长期做到的年初口径 ROE。分红率越低，它越接近要求回报率，和 PB 高低几乎无关，这时不能用来比贵贱"),
     ("分红率", "分红率", "pct", "近 12 个月分红（含中期）÷ 最近 12 个月归母净利，最高算 100%"),
     ("净利增速", "三年净利增速", "spct", "最近 12 个月归母净利比三年前，折成每年"),
     ("保守回报", "保守ROE÷PB", "pct", "按现价买入，保守 ROE 对应的净资产回报率"),
@@ -239,6 +239,8 @@ def funnel(d: pd.DataFrame, cfg: Config) -> list[dict[str, Any]]:
     ]
     if cfg.fair_min > 0:
         steps.append((f"合理 PB ÷ PB ≥ {cfg.fair_min:g}", d["eligible"]))
+    elif (steps[-1][1] & d["ok_trade"] & d["ok_quality"] & ~d["eligible"]).any():
+        steps.append(("合理 PB 算得出（三年前的净利有数且为正）", d["eligible"]))
     ok, out = pd.Series(True, index=d.index), []
     for name, c in steps:
         ok &= c.fillna(False).astype(bool)

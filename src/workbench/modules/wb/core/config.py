@@ -141,6 +141,7 @@ ITEMS = [
     Item("equity_parent", "归母所有者权益", "亿元", "stock", "ths_total_equity_atoopc_stock", wind="eqy_belongto_parcomsh"),
     Item("dps_pretax", "每股股利(税前)", "元", "ratio", "ths_dividend_ps_stock", "period1", 1.0, wind="div_cashbeforetax"),
     Item("payout_ratio", "现金分红比例", "%", "ratio", "ths_dividend_ratio_stock", "period1", 1.0),
+    Item("operating_profit", "营业利润", "亿元", "flow", "", wind="is_opprofit"),
     # 以下只来自旧库（无 iFinD 代码）
     Item("net_working_capital", "净营运资本(旧库口径)", "亿元", "stock", ""),
     Item("roe_deducted", "ROE(扣非/加权)", "%", "ratio", ""),
@@ -155,7 +156,12 @@ MKT_ITEMS = [
     ("dy_ttm", "股息率TTM", "%", "ths_dy_ttm_stock", lambda d: [d, "100"], 1.0, "dividendyield2", False),
     ("total_shares", "总股本", "亿股", "ths_total_shares_stock", lambda d: [d], 1e8, "total_shares", True),
     ("close", "收盘价(不复权)", "元", "ths_close_price_stock", lambda d: [d, "0", d], 1.0, "close", False),
+    ("amount_6m", "近半年日均成交额", "亿元", "", None, 1.0, "amt_nd", False),
 ]
+
+# 近半年日均成交额：Wind 的 amt_nd 给的是 N 个交易日的合计（含当天），入库时除以天数。
+# 这里是新取数表的默认天数，手上的取数表直接改那一列第 2 行
+AMOUNT_DAYS = 120
 
 # ---------------------------------------------------------------- 读写参数文件
 HEAD_FILL = PatternFill("solid", fgColor="1F3864")

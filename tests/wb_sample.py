@@ -47,6 +47,8 @@ def refresh(path: Path, day: dt.date, factor: float = 1.0) -> None:
                 cell.value = got[1]
             elif got and key == "mkt:market_cap":
                 cell.value = got[2] * factor
+            elif got and key == "mkt:amount_nd":
+                cell.value = 3_600_000.0
             elif got and key == "mkt:total_shares":
                 cell.value = 10.0
     wb.save(path)
