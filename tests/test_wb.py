@@ -401,7 +401,9 @@ def test_blocked_before_start(client, root, tmp_path):
     db = tmp_path / "finance.duckdb"
     shutil.copy2(root / pipeline.DB, db)
     _sources(client, finance_db=db)
-    assert "没有找到 Wind 取数表" in _run(client, "fin.update")["error"]
+    r = client.post("/api/tasks/fin.update/run", json={"params": {}})  # 点按钮时就提示，不排队
+    assert r.status_code == 409 and "没有找到 Wind 取数表" in r.text
+    assert not client.app.state.tasks.runs()
     # 手上的库比上次看到的旧
     ws = client.app.state.wb.current_workspace()[0]
     dbguard._save(ws, {"latest_period": "2099-12-31", "fingerprint": "x"})
