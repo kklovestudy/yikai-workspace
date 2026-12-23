@@ -6,8 +6,8 @@
   标的主数据 ref.security_master，见 modules/fin/pipeline.py；
 - fin.update：更新财务数据，把刷新好的 Wind 取数表写进 finance.duckdb 并重新计算；fin.build：只用数据库生成
   财务结果，换了新的数据库时自动运行。见 modules/wb/pipeline.py；
-- quant.import：读取策略结果，按约定读各量化策略写出的 strategy.json → 每个策略一个 quant.<id> 数据集，
-  见 modules/quant/pipeline.py；
+- quant.compute：计算量化策略名单，只读 finance.duckdb → 每个策略一个 quant.<id> 数据集，生效后把正式调仓的
+  持仓存进工作区 history/quant/，见 modules/quant/pipeline.py；
 - kb.scan：扫描研究知识库（M3），只读各 Obsidian 库第一层公司目录的公司主页和边际变化 →
   写 kb.* 数据集（公司档案、边际变化、催化剂、待补清单），见 modules/kb/pipeline.py；
 - mkt.fetch：行情与汇率取数（6.5），自选 ∪ 覆盖池的日线、当日估值和 HKD/CNY、USD/CNY，
@@ -34,7 +34,7 @@ from workbench.modules.kb import history
 from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
-from workbench.modules.quant.pipeline import quant_import
+from workbench.modules.quant.pipeline import quant_compute, save_holdings
 from workbench.modules.wb.pipeline import fin_build, fin_update
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
@@ -165,13 +165,14 @@ REGISTRY: dict[str, TaskDef] = {
             requires=("wb_results",),
         ),
         TaskDef(
-            type="quant.import",
-            label="读取策略结果",
+            type="quant.compute",
+            label="计算量化策略名单",
             group="quant",
-            run=quant_import,
-            description="读量化策略目录里各策略写出的名单（<策略>/导出/strategy.json），校验后给财务筛选的“量化策略”页签用；"
-            "不运行策略，也不改策略文件夹",
-            requires=("quant_strategies",),
+            run=quant_compute,
+            after=save_holdings,
+            description="读财务数据库，按 PB-ROE 和自由现金流两套规则选股，写入财务筛选的“量化策略”页签。"
+            "只有 4、8、10 月底正式调仓，其余时候只提示会换谁；调仓记录存在工作区 history/quant",
+            requires=("finance_db",),
         ),
         TaskDef(
             type="kb.scan",

@@ -88,7 +88,7 @@ export function Screen() {
         </div>
         <div className="fbar">
           {quant
-            ? <ImportButton key="quant" task="quant.import" label="读取策略结果" tip="读取量化策略目录里各策略写出的名单，不会运行策略" />
+            ? <ImportButton key="quant" task="quant.compute" label="计算名单" tip="用财务数据库按各策略的规则重新选股。不是调仓日时持仓不动，只提示会换谁" />
             : <>
               <ImportButton key="build" task="fin.build" label="从数据库生成" tip="只用财务数据库重新计算网页数据，不改数据库；换了新的数据库会自动运行" plain />
               <ImportButton key="fin" task="fin.update" label="更新财务数据" tip="先在 Excel 里刷新并保存、关闭 Wind 取数表。写入数据库前会自动备份" />
@@ -96,7 +96,7 @@ export function Screen() {
         </div>
       </div>
       {!quant && <DegradeBanner app={app} />}
-      {quant ? <LastRunNote tasks={["quant.import"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import"]} />}
+      {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import"]} />}
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>

@@ -1,27 +1,23 @@
-"""策略结果文件 strategy.json 的约定，所有量化策略共用一份。
+"""策略结果的约定，所有量化策略共用一份。
 
-登记的目录下，每个策略一个子文件夹，算完把结果写到 `<策略>/导出/strategy.json`。表格有哪些列、
-漏斗有几步、参数是什么都写在文件里，页面照着显示，所以加新策略不用改工作台。
+表格有哪些列、漏斗有几步、参数是什么都写在结果里，页面照着显示，所以加新策略不用改页面。
 
 - 比例一律是小数（0.1 表示 10%），总市值单位是亿元人民币；
 - 算不出的数写 null，不写 0；
 - `状态` 以“入选”或“候补”开头，候补后面写原因。入选就是现在的持仓；
-- 节奏各策略共用：只用当期数据，每月更新一次，每季度正式调仓一次。`kind` 是“调仓”时名单就是新持仓；
+- 节奏各策略共用：只用当期数据，每月更新一次，每年 4、8、10 月底正式调仓。`kind` 是“调仓”时名单就是新持仓；
   是“月度提示”时持仓不动，`changes` 列出如果现在调仓会换谁。`next_rebalance` 是下一个计划调仓日。
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 import math
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-OUT_DIR, OUT_FILE = "导出", "strategy.json"
 PREFIX = "quant."
 INFO_FILE = "strategy.json"  # 数据集版本里：除名单外的内容；名单在 data.parquet
 
@@ -48,7 +44,6 @@ _TEXT_ITEMS = ("notes", "sources")
 
 @dataclass
 class Strategy:
-    path: Path
     info: dict[str, Any] = field(default_factory=dict)
     rows: list[dict[str, Any]] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
@@ -56,13 +51,6 @@ class Strategy:
     @property
     def selected(self) -> int:
         return sum(str(r["状态"]).startswith("入选") for r in self.rows)
-
-
-def find_files(folder: Path) -> list[Path]:
-    """登记的可以是总目录，也可以直接是某个策略的文件夹。"""
-    own = folder / OUT_DIR / OUT_FILE
-    found = sorted(p for p in folder.glob(f"*/{OUT_DIR}/{OUT_FILE}") if p.is_file())
-    return ([own] if own.is_file() else []) + found
 
 
 def _is_num(v: Any) -> bool:
@@ -165,13 +153,9 @@ def _check_rows(d: dict[str, Any]) -> list[str]:
     return bad
 
 
-def read_strategy(path: Path) -> Strategy:
-    s = Strategy(path)
-    try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        s.issues = [f"读不出来：{e}"]
-        return s
+def validate(d: Any) -> Strategy:
+    """按约定检查一份结果，有问题写在 issues 里。"""
+    s = Strategy()
     if not isinstance(d, dict):
         s.issues = ["内容不是键值"]
         return s
@@ -183,7 +167,7 @@ def read_strategy(path: Path) -> Strategy:
         s.issues = _check_rows(d)
     if s.issues:
         return s
-    # 只留约定里的键：策略多写的内容不进数据集，免得接口返回没核对过的东西
+    # 只留约定里的键，免得接口返回没核对过的东西
     s.info = {k: d[k] for k in (*_TEXTS, *_TEXT_ITEMS)}
     s.info["previous_rebalance"] = d.get("previous_rebalance")
     for name, keys in _LISTS.items():
@@ -199,7 +183,7 @@ def compare(s: Strategy, prev: dict[str, Any] | None) -> list[str]:
     if prev:
         new_t, old_t = parse_time(s.info["generated_at"]), parse_time(prev["generated_at"])
         if new_t == old_t:
-            out.append(f"生成时间 {s.info['generated_at']} 和当前数据相同，策略可能还没重新运行")
+            out.append(f"生成时间 {s.info['generated_at']} 和当前数据相同，名单没有重新计算")
         elif new_t < old_t:
             out.append(f"生成时间倒退：{prev['generated_at']} → {s.info['generated_at']}")
         if s.info["data_date"] < prev["data_date"]:
