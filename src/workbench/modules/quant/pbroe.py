@@ -1,6 +1,6 @@
 """PB-ROE 基本面选股：找连续五年 ROE 稳定、现在价格低于合理 PB 的公司。A 股，等权，目标 40 只。
 
-- 便宜程度一半看合理 PB ÷ 实际 PB（四种增长模式各有公式，见 pbroe_value.py），一半看同行业里的相对位置；
+- 便宜程度一半看合理 PB ÷ 实际 PB（三种类型各有公式，见 pbroe_value.py），一半看同行业里的相对位置；
 - ROE = 最近 12 个月归母净利 ÷ 最近 5 个季末归母净资产的平均；
 - 不检查成交额和停牌：用户 2026-12-22 定的，页面上写明；
 - 财务数据库 2024 年以前只有年末净资产。补充数据 `季末净资产_补.csv` 补了一部分，没补到的用期初、期末两点平均。
@@ -20,7 +20,7 @@ from workbench.modules.quant import cadence, source
 from workbench.modules.quant import pbroe_value as value
 
 ID, NAME = "pbroe", "PB-ROE 基本面选股"
-SUMMARY = "找连续五年 ROE 稳定的公司，按四种增长模式算合理 PB，买现价相对便宜的。"
+SUMMARY = "找连续五年 ROE 稳定的公司，按三种类型算合理 PB，买现价相对便宜的；高增长公司只列观察名单。"
 PRICE_ITEM = "pb_reported"
 FINANCIAL = {"银行", "非银金融"}
 FLOWS = {"net_profit_parent": "ni_cum", "operating_cash_flow": "cfo_cum"}
@@ -44,7 +44,9 @@ class Config:
     fair_min: float = 0.0  # 合理 PB ÷ 实际 PB 至少多少才合格，0 为不设门槛
     coe: float = 10.0  # 股权要求回报率，百分数
     growth_min: float = 5.0  # 近三年净利年化增速达到多少算有增长，百分数
-    payout_low: float = 30.0  # 有增长的公司，分红率低于它算高增长后降速
+    fast_growth: float = 20.0  # 增速、ROE 都达到，且分红率低于 fast_payout 的算高增长，只观察不选
+    fast_roe: float = 15.0
+    fast_payout: float = 30.0
     payout_high: float = 50.0  # 没有增长的公司，分红率达到它算高分红
     drop_max: float = 5.0  # 利润在降的公司，假设以后每年最多降多少，百分数
     std_penalty: float = 0.5
@@ -63,7 +65,9 @@ PARAM_TEXT = {
     "debt_max": "资产负债率上限，%（金融除外）", "yield_min": "保守 ROE ÷ PB 下限，%",
     "w_value": "合理 PB ÷ 实际 PB 的权重，其余给行业内便宜程度", "fair_min": "合理 PB ÷ 实际 PB 下限（0 为不设门槛）",
     "coe": "股权要求回报率，%", "growth_min": "近三年净利年化增速达到多少算有增长，%",
-    "payout_low": "有增长时，分红率低于多少算“高增长后降速”，%", "payout_high": "没有增长时，分红率达到多少算“高分红”，%",
+    "fast_growth": "增速达到多少才可能算高增长（只观察不选），%", "fast_roe": "ROE（年初口径）达到多少才可能算高增长，%",
+    "fast_payout": "分红率低于多少才可能算高增长，%",
+    "payout_high": "没有增长时，分红率达到多少算“高分红”，%",
     "drop_max": "利润在降的公司，假设以后每年最多降多少，%", "std_penalty": "ROE 波动的扣分系数",
     "list_days_min": "上市天数下限", "n_hold": "目标持股数",
     "n_min": "合格股票少于此数时留现金", "buffer": "老持仓排名在目标持股数的几倍以内就保留",
@@ -71,10 +75,12 @@ PARAM_TEXT = {
 }
 COLUMNS = [  # key、列名、数字格式、说明
     ("name", "股票", "text", ""), ("sw_l1", "申万一级", "text", ""),
-    ("状态", "状态", "text", "入选是现在的持仓；候补是过了全部门槛但不在持仓里的"),
+    ("状态", "状态", "text", "入选是现在的持仓；候补是过了全部门槛但不在持仓里的；观察是高增长公司，不参与选股"),
     ("weight", "权重", "pct", "等权"), ("rank", "名次", "int", "合格股票里的综合得分名次"),
     ("market_cap", "总市值(亿)", "yi", ""), ("PB", "PB", "x", "数据源口径 PB(MRQ)"),
-    ("增长模式", "增长模式", "text", "按近三年净利增速和分红率归类，各类用不同的合理 PB 公式"),
+    ("增长模式", "增长模式", "text", "按近三年净利增速、ROE 和分红率归类，各类用不同的合理 PB 公式；高增长公司不算合理 PB"),
+    ("维持年数", "要求ROE维持(年)", "int", ("只有高增长公司有：现价要求现在的 ROE 再维持几年，假设之后先降到 15%，再降到 10%。"
+     f"空着表示 {value.HOLD_MAX} 年也撑不起现价。年数少不等于便宜，可能是现在的 ROE 正处在高点")),
     ("合理PB", "合理PB", "x", "用年初口径的保守 ROE 和该类公式算出，要求回报率见参数"),
     ("合理比实际", "合理PB÷PB", "x", "大于 1 表示现价低于合理 PB"),
     ("年初ROE", "ROE(年初口径)", "pct", "最近 12 个月归母净利 ÷ 一年前归母净资产，可以直接和隐含 ROE 比"),
@@ -191,14 +197,17 @@ def score(snap: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     # 保守 ROE：当前值与五年均值取低，再按波动打折
     d["roe_c"] = np.minimum(d["roe_ttm"], d["roe_mean"]) - cfg.std_penalty * d["roe_std"]
     d["ep_c"] = d["roe_c"] / d["pb"]
-    # 四种增长模式。库里的年度分红率不含中期分红，所以先用股息率倒推；近 12 个月没有分红记录的再看年度分红率，都没有算 0
+    # 归类。库里的年度分红率不含中期分红，所以先用股息率倒推；近 12 个月没有分红记录的再看年度分红率，都没有算 0
     pay = d["dy_ttm"] / 100 * d["mcap"] * source.YI / d["ni_ttm"].where(d["ni_ttm"] > 0)
     d["payout"] = pay.fillna(d["payout_fy"]).fillna(0).clip(0, 1)
     r = cfg.coe / 100
-    d["kind"] = value.classify(d["growth"], d["payout"], cfg.growth_min / 100, cfg.payout_low / 100, cfg.payout_high / 100)
     # 年初口径的 ROE：有年初净资产就直接算，缺数或净资产大幅变动的年份由平均口径换算。模型用可持续的水平，取法同保守 ROE
     d["roe_direct"] = d["start_ttm"].notna()
     d["roe_start"] = (d["start_ttm"] / 100).fillna(value.start_roe(d["roe_ttm"] / 100, d["payout"]))
+    d["kind"] = value.classify(d["growth"], d["payout"], d["roe_start"], cfg.growth_min / 100, cfg.payout_high / 100,
+                               (cfg.fast_growth / 100, cfg.fast_roe / 100, cfg.fast_payout / 100))
+    d["watch"] = (d["kind"] == value.GROWTH) & d["ok_trade"] & d["ok_quality"]
+    d["years"] = value.hold_years(d["pb"], d["roe_start"], d["payout"], r).where(d["kind"] == value.GROWTH)
     y = pd.DataFrame({a: (d[a] / 100).fillna(value.start_roe(d[b] / 100, d["payout"])) for a, b in zip(START, YEARS, strict=True)})
     d["roe_model"] = np.minimum(d["roe_start"], y.mean(axis=1, skipna=False)) - cfg.std_penalty * y.std(axis=1, ddof=0, skipna=False)
     d["roe_implied"] = value.implied_roe(d["pb"].where(d["pb"] > 0), d["payout"], r)
@@ -212,7 +221,7 @@ def score(snap: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> pd.DataFrame:
         x = np.column_stack([d.loc[fit, "roe_c"], ind.values])
         t = np.log(d.loc[fit, "pb"]).values
         d.loc[fit, "resid"] = t - x @ np.linalg.lstsq(x, t, rcond=None)[0]
-    e = d["eligible"] = d["ok_trade"] & d["ok_quality"] & d["resid"].notna() & (d["ep_c"] >= cfg.yield_min)
+    e = d["eligible"] = d["ok_trade"] & d["ok_quality"] & ~d["watch"] & d["resid"].notna() & (d["ep_c"] >= cfg.yield_min)
     e = d["eligible"] = e & (d["upside"] >= cfg.fair_min)
     d["score"] = np.nan
     d.loc[e, "score"] = (cfg.w_value * d.loc[e, "upside"].rank(pct=True)
@@ -235,11 +244,12 @@ def funnel(d: pd.DataFrame, cfg: Config) -> list[dict[str, Any]]:
          (d["roe_ttm"] >= cfg.roe_ttm_min) & (d["roe_ttm"] >= cfg.roe_keep * d["roe_mean"])),
         (f"三年现金流 ÷ 净利 ≥ {cfg.cfo_ni_min:g}，负债率 ≤ {cfg.debt_max:g}%（金融除外）",
          isfin | ((d["cfo_ni"] >= cfg.cfo_ni_min) & (d["debt_ratio"] <= cfg.debt_max))),
+        ("不是高增长公司（单列观察名单）", ~d["watch"]),
         (f"保守 ROE ÷ PB ≥ {cfg.yield_min:g}%", (d["ep_c"] >= cfg.yield_min) & d["resid"].notna()),
     ]
     if cfg.fair_min > 0:
         steps.append((f"合理 PB ÷ PB ≥ {cfg.fair_min:g}", d["eligible"]))
-    elif (steps[-1][1] & d["ok_trade"] & d["ok_quality"] & ~d["eligible"]).any():
+    elif (steps[-1][1] & d["ok_trade"] & d["ok_quality"] & ~d["watch"] & ~d["eligible"]).any():
         steps.append(("合理 PB 算得出（三年前的净利有数且为正）", d["eligible"]))
     ok, out = pd.Series(True, index=d.index), []
     for name, c in steps:
@@ -294,6 +304,10 @@ def why_wait(r: pd.Series, w: pd.Series, d: pd.DataFrame, cfg: Config) -> str:
     return "候补：名次靠后"
 
 
+def why_watch(r: pd.Series) -> str:
+    return "观察：高增长" if pd.notna(r["years"]) else f"观察：高增长，维持 {value.HOLD_MAX} 年也撑不起现价"
+
+
 def why_drop(c: str, by: pd.DataFrame, cfg: Config) -> str:
     """老持仓为什么保不住：逐条看门槛，写出没过的那几条。"""
     if c not in by.index:
@@ -314,7 +328,9 @@ def why_drop(c: str, by: pd.DataFrame, cfg: Config) -> str:
         bad.append("现金流 ÷ 净利不达标")
     if not fin and not r["debt_ratio"] <= cfg.debt_max:
         bad.append("负债率不达标")
-    if not r["ep_c"] >= cfg.yield_min:
+    if r["watch"]:
+        bad.append("归为高增长公司，只观察，不参与选股")
+    elif not r["ep_c"] >= cfg.yield_min:
         bad.append("估值缺数据" if pd.isna(r["ep_c"]) else f"保守 ROE ÷ PB 为 {r['ep_c']:.1f}%，低于 {cfg.yield_min:g}%")
     if not bad and not r["upside"] >= cfg.fair_min:
         bad.append("合理 PB 算不出" if pd.isna(r["upside"]) else f"合理 PB ÷ PB 为 {r['upside']:.2f}，低于 {cfg.fair_min:g}")
@@ -329,16 +345,18 @@ def why_drop(c: str, by: pd.DataFrame, cfg: Config) -> str:
 
 def rows(d: pd.DataFrame, w: pd.Series, new: pd.Series, cfg: Config) -> pd.DataFrame:
     """w 是现在的持仓，new 是按今天的数据重选的结果；正式调仓时两者相同。"""
-    e = d[d["eligible"] | d["code"].isin(w.index)].sort_values("rank")
+    e = pd.concat([d[d["eligible"] | d["code"].isin(w.index)].sort_values("rank"),
+                   d[d["watch"] & ~d["code"].isin(w.index)].sort_values(["years", "code"])])
     by = d.set_index("code")
     fin = e["industry"].isin(FINANCIAL)
     return pd.DataFrame({
         "code": e["code"], "name": e["name"], "sw_l1": e["industry"],
-        "状态": ["入选" if c in w.index else "候补：现在调仓会调入" if c in new.index
+        "状态": ["入选" if c in w.index else why_watch(by.loc[c]) if by.at[c, "watch"]
+                 else "候补：现在调仓会调入" if c in new.index
                  else why_wait(by.loc[c], new, by, cfg) for c in e["code"]],
         "weight": e["code"].map(w), "rank": e["rank"], "market_cap": e["mcap"], "PB": e["pb"],
-        "增长模式": e["kind"].map(value.TYPES).astype(object).where(e["kind"].notna(), None),
-        "合理PB": e["fair"], "合理比实际": e["upside"], "年初ROE": e["roe_start"],
+        "增长模式": e["kind"].map({**value.TYPES, value.GROWTH: value.WATCH}).astype(object).where(e["kind"].notna(), None),
+        "维持年数": e["years"], "合理PB": e["fair"], "合理比实际": e["upside"], "年初ROE": e["roe_start"],
         "口径来源": np.where(e["roe_direct"], "直接算", "换算"), "隐含ROE": e["roe_implied"],
         "分红率": e["payout"], "净利增速": e["growth"],
         "保守回报": e["ep_c"] / 100, "保守ROE": e["roe_c"] / 100, "ROE_TTM": e["roe_ttm"] / 100,
@@ -350,7 +368,8 @@ def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config, base: pd.Index) 
     """每次只改一个参数重选一遍，看名单还剩多少只相同。只说明名单稳不稳，不说明赚不赚钱。"""
     grid: dict[str, list[Any]] = {"roe_mean_min": [8, 12], "roe_floor": [6, 10], "roe_keep": [0.65, 0.85],
                                     "yield_min": [6, 10], "w_value": [0.0, 1.0], "std_penalty": [0.0, 1.0],
-                                    "fair_min": [1.0], "coe": [8.0, 12.0], "growth_min": [3.0, 8.0]}
+                                    "fair_min": [1.0], "coe": [8.0, 12.0], "growth_min": [3.0, 8.0],
+                                    "fast_growth": [15.0, 30.0]}
     out = []
     for k, vs in grid.items():
         for v in vs:
@@ -377,9 +396,14 @@ def compute(data: dict[str, Any], date: dt.date, prev: pd.DataFrame, current: pd
     good = by[by["ok_trade"] & by["ok_quality"]]
     kinds = [f"{v} {int((good['kind'] == k).sum())} 只（持仓 {int((by['kind'].reindex(w.index) == k).sum())}）"
              for k, v in value.TYPES.items()]
+    held_fast = [str(by.at[c, "name"]) for c in w.index if c in by.index and by.at[c, "watch"]]
+    n_fast = int(by["watch"].sum())
     cheap = int((by["upside"].reindex(w.index) >= 1).sum())
     notes = [
         f"过了质量门槛的 {len(good)} 只里：{'、'.join(kinds)}。",
+        (f"还有 {n_fast} 只是高增长公司，不参与选股，单列在“观察”里，由你自己判断。那里不给合理 PB，只反推现价要求现在的 ROE "
+         "再维持几年。只看财务数字分不清成长股和周期股，请结合申万行业看。"
+         + (f"其中{'、'.join(held_fast)}还在持仓里，到下次调仓才会调出。" if held_fast and current is not None else "")),
         (f"按 {cfg.coe:g}% 的要求回报率，持仓里有 {cheap} 只的现价不高于合理 PB。合理 PB 用来排名，不是必须达到的门槛；"
          "它只说明现价低于这组假设下的价值，对要求回报率很敏感。"),
         "没有检查成交额和停牌，名单里可能有成交很少或正在停牌的股票，调仓前请看一眼。",
