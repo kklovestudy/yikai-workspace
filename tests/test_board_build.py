@@ -196,6 +196,29 @@ def test_build_blocked_keeps_current(client, sample, tmp_path):
     assert client.get("/api/board").json()["pages"][0]["version"] == v0
 
 
+def test_build_older_workbook_waits_for_confirm(client, sample, tmp_path):
+    """误选了旧的取数表：数据日期比当前看板早，4 页都暂存等确认，当前看板不变。"""
+
+    def older(wb):
+        ws = wb["万得全A"]
+        ws.delete_rows(ws.max_row - 4, 5)
+
+    _register(client, sample)
+    assert _run(client)["status"] == "succeeded"
+    before = client.get("/api/board").json()["pages"]
+
+    _register(client, build_sample(tmp_path / "old.xlsx", mutate=older))
+    info = _run(client)
+    assert info["status"] == "awaiting_confirm", info
+    assert any("早于当前看板" in w and before[0]["data_date"] in w for w in info["warnings"])
+    assert client.get("/api/board").json()["pages"] == before
+
+    # 确认后才换成旧数据
+    assert client.post(f"/api/tasks/runs/{info['id']}/confirm", headers=H).status_code == 200
+    after = client.get("/api/board").json()["pages"]
+    assert after[0]["data_date"] < before[0]["data_date"]
+
+
 def test_build_engine_check_blocks(client, tmp_path):
     # 契约只看关键列；engine.py 自己的自检（白酒盈利预测少于 5 家）也会阻断
     def few(wb):

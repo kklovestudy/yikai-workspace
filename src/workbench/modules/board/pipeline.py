@@ -5,7 +5,7 @@
   python-calamine 虽然快（主力机实测 0.11 秒对 1.0 秒），但把错误值和空单元格都读成空字符串，
   engine.py 里按 None 判断的逻辑（如 dropna、`d is None`）会变，口径就不再是原样，所以不用；
 - 阻断级：文件被 Excel 占用、契约不符（表头、错误值、Wind 未取完、行数不足）、engine.py 自检失败；
-- 警告级：数据日期与当前看板相同（确认后仍用这次重算的结果替换）、板块 EMA20 现算兜底与表内口径不一致。
+- 警告级：数据日期早于当前看板（可能选错了文件）或与它相同（确认后用这次重算的结果替换）、板块 EMA20 现算兜底与表内口径不一致。
 """
 
 from __future__ import annotations
@@ -124,7 +124,11 @@ def board_build(ctx) -> None:
     warnings: list[str] = []
     store = ctx.store
     cur = store.info("board.overview").manifest if store and store.current_version("board.overview") else None
-    if cur and cur.data_date == asof:
+    if cur and cur.data_date and asof < cur.data_date:
+        warnings.append(
+            f"数据日期 {asof} 早于当前看板的 {cur.data_date}，可能选到了旧的取数表；确认后会用旧数据覆盖当前看板"
+        )
+    elif cur and cur.data_date == asof:
         warnings.append(
             f"数据日期 {asof} 与当前看板相同，取数表可能还没在 Wind 里刷新并保存；确认后用这次重算的结果替换"
         )
