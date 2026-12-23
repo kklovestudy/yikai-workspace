@@ -38,6 +38,8 @@ def write_market(path: Path, day: dt.date = dt.date(2026, 12, 21), last: str = "
         facts.append(pd.DataFrame({"code": CODES, "period": p.date(), **items}).melt(
             ["code", "period"], var_name="item", value_name="value"))
     prices = {"market_cap": eq * g.lognormal(0.3, 0.4, N), "pb_reported": g.lognormal(0.3, 0.4, N)}
+    pay = np.random.default_rng(seed + 1).uniform(0, 1, N)  # 另起一个随机数，不影响其他列
+    prices["dy_ttm"] = np.where(pay > 0.1, pay * cum.clip(0) / prices["market_cap"] * 100, np.nan)
     if amount:
         prices["amount_6m"] = g.lognormal(0, 1, N)
     t = {
