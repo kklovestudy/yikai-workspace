@@ -44,7 +44,8 @@ WS_PARAMS = Path("config") / "财务参数.xlsx"
 PARAMS_BEFORE = Path("config") / "财务参数_上一版.xlsx"
 # 报告和导出放在工作区，换电脑时跟着走
 REPORTS, EXPORTS = "reports", "exports"
-EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构")
+EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构",
+                "Wind取数表-日常", "Wind取数表-财报")
 # 补历史一次最多跑这么久：到时间先存下已经补到的，再点一次接着补
 FETCH_SECONDS = 20 * 60
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52, "PB-ROE选股": 55, "投研工作台结果表": 80}  # 日志行的开头 → 进度

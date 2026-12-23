@@ -2,6 +2,7 @@
 
 - GET /api/fin/meta：结果表的生成时间、数据日期、参数（阈值说明从这里读，不在前端写死）；
 - GET /api/fin/{view}：low / real / narrative / quarterly / pbroe / chip，紧凑格式 columns + rows；
+- GET /api/fin/industry：申万一级行业的估值汇总和筹码家数；
 - GET /api/stocks/{code}：个股一页通（主表、筛选命中、季报跟踪、兑现率、财务序列、PB-ROE、筹码）；
 - GET /api/stocks/{code}/valuation：PB 历史分位（只读 finance.duckdb，查完即关）；
 - GET /api/reports、/api/reports/{name}：已生成的个股和产业链报告（生成走任务 fin.report）；
@@ -24,7 +25,14 @@ from workbench.api.deps import StateDep, TasksDep
 from workbench.modules.fin import valuation
 from workbench.modules.fin.contract import DATASET_LABELS
 from workbench.modules.fin.master import search as search_master
-from workbench.modules.fin.views import VIEWS, FinData, NoData, stock_payload, view_payload
+from workbench.modules.fin.views import (
+    VIEWS,
+    FinData,
+    NoData,
+    industry_payload,
+    stock_payload,
+    view_payload,
+)
 from workbench.modules.kb.pipeline import DATASETS as KB_DATASETS
 from workbench.modules.kb.views import KbData
 from workbench.modules.kb.views import search as kb_search
@@ -81,6 +89,14 @@ def fin_params(state: StateDep) -> dict:
     return {"path": str(path), "models": BIZ_MODELS, "biz": biz,
             "items": [{"group": g, "key": k, "name": cn, "note": note, "kind": wb_params.kind_of(k),
                        "value": values[k], "default": v} for g, k, v, cn, note in PARAM_DEFAULTS]}
+
+
+@router.get("/fin/industry", responses=s.doc(s.IndustryPayload))
+def fin_industry(tasks: TasksDep) -> dict:
+    try:
+        return industry_payload(_data(tasks))
+    except NoData as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.get("/fin/{view}", responses=s.doc(s.ViewPayload))

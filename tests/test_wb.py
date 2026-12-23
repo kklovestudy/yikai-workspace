@@ -675,6 +675,29 @@ def test_exports(client, root):
     assert _tree(root) == before
 
 
+def test_blank_workbooks(client, root):
+    """重新生成空的取数表：放进工作区，不动手上那份；用的是《指标字典》里改过的字段代码。"""
+    book = openpyxl.load_workbook(root / pipeline.PARAMS)
+    ws = book["指标字典"]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[0].value == "revenue")
+    row[4].value = "my_revenue"
+    book.save(root / pipeline.PARAMS)
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    pages = {}
+    for name in (pipeline.WIND_DAILY, pipeline.WIND_FIN):
+        info = _run(client, "fin.export", kind=name.removesuffix(".xlsx"))
+        assert info["status"] == "succeeded", info
+        pages[name] = openpyxl.load_workbook(io.BytesIO(client.get(f"/api/exports/{name}").content))
+    assert pages[pipeline.WIND_DAILY].sheetnames == ["使用说明", "一致预期", "行情", "全A代码表"]
+    assert pages[pipeline.WIND_FIN].sheetnames == ["使用说明", "财务", "财务-年报"]
+    fin = pages[pipeline.WIND_FIN]["财务"]
+    col = next(c.column for c in fin[5] if c.value == "fin:revenue")
+    assert fin.cell(4, col).value == "my_revenue" and str(fin.cell(6, col).value).startswith("=WSS(")
+    assert {fin.cell(r, 1).value for r in range(6, fin.max_row + 1)} == {"600519.SH", "000333.SZ", "601398.SH"}
+    assert _tree(root) == before
+
+
 def _params(client):
     d = client.get("/api/fin/params").json()
     return {i["key"]: i["value"] for i in d["items"]}, {b["code"]: b["model"] for b in d["biz"]}

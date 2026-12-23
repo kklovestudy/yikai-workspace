@@ -10,6 +10,8 @@ const KINDS: { key: string; note: string; ask?: string; must?: boolean }[] = [
   { key: "行情", note: "一天的全部股票，默认最新一天", ask: "日期，如 2026-12-22" },
   { key: "全部指标", note: "全部股票的估值、叙事反算和筛选指标" },
   { key: "筹码结构", note: "主导与边际资金、季度结构、前十大流通股东、南向持股" },
+  { key: "Wind取数表-日常", note: "重新生成一份空的取数表：一致预期、行情、全A代码表。改了 Wind 字段代码后用；成交额天数恢复为 120 天。到 Excel 里用 Wind 刷新并保存后，在数据中心登记" },
+  { key: "Wind取数表-财报", note: "重新生成一份空的取数表：财务、财务-年报。改了 Wind 字段代码后用。到 Excel 里用 Wind 刷新并保存后，在数据中心登记" },
 ];
 
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);

@@ -125,7 +125,7 @@ def _rows(payload):
 
 
 def test_import_task_and_views(client, tmp_path):
-    assert client.get("/api/fin/low").status_code == 404
+    assert client.get("/api/fin/low").status_code == 404 and client.get("/api/fin/industry").status_code == 404
     res = write_results(tmp_path / "results")
     db = write_duckdb(tmp_path / "finance.duckdb")
     assert (
@@ -181,6 +181,21 @@ def test_import_task_and_views(client, tmp_path):
     pb = client.get("/api/fin/pbroe").json()
     assert pb["latest"] == "2026-10-31" and len(pb["funnel"]["rows"]) == 2
     assert client.get("/api/fin/nope").status_code == 404
+
+    d = client.get("/api/fin/industry").json()  # 行业汇总只数纳入筛选的，筹码行业按家数
+    ind = {r["sw_l1"]: r for r in _rows(d["summary"])}
+    assert sum(r["公司数"] for r in ind.values()) == len(low)
+    for name, r in ind.items():
+        mine = [x for x in low if x["sw_l1"] == name]
+        ok = [x for x in mine if x["mode_mid"] == "geo"]
+        assert r["总市值"] == pytest.approx(sum(x["market_cap"] for x in mine)) and r["有预期公司数"] == len(ok)
+        assert r["低估家数"] == sum(x["低估命中数"] >= 2 for x in mine)
+        want = sum(x["L/E3_mid"] * x["E3"] for x in ok) / sum(x["E3"] for x in ok) if ok else None
+        assert r["合计L/E3"] == (pytest.approx(want) if ok else None)
+    chips = _rows(client.get("/api/fin/chip").json())
+    got = _rows(d["chip"])
+    assert sum(r["公司数"] for r in got) == len(chips)
+    assert sum(v for r in got for k, v in r.items() if k.startswith("主导:")) == len([c for c in chips if c["主导资金"]])
 
     s = client.get("/api/stocks/000333.SZ").json()
     labels = {(h["label"], h["detail"]) for h in s["hits"]}
