@@ -518,7 +518,10 @@ def test_old_workspace_gets_new_source(tmp_path):
     raw = read_yaml(ws / "workspace.yaml")
     del raw["sources"]["quant_strategies"]
     raw["sources"]["finance_db"]["label"] = "我改过的名字"
+    del raw["sources"]["wind_fin_xlsx"]
+    raw["sources"]["wind_xlsx"]["label"] = "Wind 取数表"  # 拆成两份之前建的工作区
     write_yaml(ws / "workspace.yaml", raw)
     src = load_workspace(ws).sources
     assert src["quant_strategies"].kind == "dir"
     assert src["finance_db"].label == "我改过的名字"
+    assert [src[k].label for k in ("wind_xlsx", "wind_fin_xlsx")] == ["Wind 取数表（日常）", "Wind 取数表（财报）"]

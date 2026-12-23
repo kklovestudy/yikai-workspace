@@ -46,6 +46,12 @@ class ViewPayload(Frame):
     funnel: NotRequired[Frame]
 
 
+class IndustryPayload(Base):
+    e3_year: int | None
+    summary: Frame
+    chip: Frame | None
+
+
 class ReportItem(Base):
     name: str
     kind: Literal["stock", "chain"]

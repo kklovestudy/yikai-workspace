@@ -159,6 +159,56 @@ def pbroe_current(pb: pd.DataFrame, latest: str | None) -> pd.DataFrame:
     return pb[cur | ~arch]
 
 
+# ---------------------------------------------------------------- 行业
+FUNDS = ("保险", "公募", "ETF", "外资", "南向")
+NO_FUND = ("无明显机构主导", "境外/港资（推定）")
+
+
+def industry_summary(main: pd.DataFrame) -> pd.DataFrame:
+    """申万一级汇总，和《工作台.xlsx》的“行业汇总”页一致：合计 L/E3 用中档折现率，只算能反推出 L 的公司。"""
+    x = low_view(main)
+    x = x[x["sw_l1"].notna()]
+    ok = x["mode_mid"] == "geo"
+    x = x.assign(_e3=x["E3"].where(ok), _l=(x["L/E3_mid"] * x["E3"]).where(ok), _low=(x["低估命中数"] >= 2).astype(int))
+    g = x.groupby("sw_l1")
+    out = pd.DataFrame({
+        "公司数": g.size(),
+        "总市值": g["market_cap"].sum(),
+        "有预期公司数": g["_e3"].count(),
+        "合计E3": g["_e3"].sum(min_count=1),
+        "合计L": g["_l"].sum(min_count=1),
+        "PB中位数": g["PB"].median(),
+        "动态PE中位数": g["动态PE"].median(),
+        "兑现率中位数": g["兑现率_中位数"].median(),
+        "低估家数": g["_low"].sum(),
+        "兑现型家数": g["兑现型_我的规则"].sum(),
+    })
+    out["合计L/E3"] = out["合计L"] / out["合计E3"].where(out["合计E3"] > 0)
+    return out.reset_index().sort_values("总市值", ascending=False, kind="mergesort")
+
+
+def industry_chip(chip: pd.DataFrame) -> pd.DataFrame:
+    """各行业的主导资金、边际资金家数，和《工作台.xlsx》的“筹码行业”页一致（A+H 只算一家）。"""
+    d = chip.assign(sw_l1=chip["sw_l1"].replace("", None).fillna("（未分类）"))
+    g = d.groupby("sw_l1")
+    out = pd.DataFrame({"公司数": g.size()})
+    for c in (*FUNDS, *NO_FUND):
+        out[f"主导:{c}"] = (d["主导资金"] == c).groupby(d["sw_l1"]).sum()
+    for c in FUNDS:
+        for way, mark in (("增持", "↑"), ("减持", "↓")):
+            out[f"边际:{c}{mark}"] = ((d["边际资金"] == c) & (d["边际方向"] == way)).groupby(d["sw_l1"]).sum()
+    return out.reset_index().sort_values("公司数", ascending=False, kind="mergesort")
+
+
+def industry_payload(data: FinData) -> dict:
+    chip = data.table("筹码主表", required=False)
+    return {
+        "e3_year": (data.meta().get("E1~E3年份") or [None] * 3)[2],
+        "summary": frame(industry_summary(data.table("个股主表"))),
+        "chip": frame(industry_chip(chip)) if chip is not None and len(chip) else None,
+    }
+
+
 # ---------------------------------------------------------------- JSON
 def _cell(v: Any) -> Any:
     if v is None:

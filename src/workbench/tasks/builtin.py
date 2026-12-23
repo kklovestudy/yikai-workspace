@@ -213,7 +213,7 @@ REGISTRY: dict[str, TaskDef] = {
             run=fin_export,
             description="把财务数据库里的数据导成 Excel，存进工作区 exports/，在财务筛选的“导出”页签下载；数据库只读",
             requires=("finance_db",),
-            params={"kind": "个股、财务截面、一致预期、行情、全部指标、筹码结构", "target": "个股和一致预期填股票，财务截面填报告期，行情填日期"},
+            params={"kind": "个股、财务截面、一致预期、行情、全部指标、筹码结构、Wind取数表-日常、Wind取数表-财报", "target": "个股和一致预期填股票，财务截面填报告期，行情填日期"},
         ),
         TaskDef(
             type="fin.params",

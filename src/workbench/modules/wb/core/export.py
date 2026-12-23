@@ -119,4 +119,7 @@ def run(con, what: str, target: str = "", start: str = "2018-01-01"):
                             order by 港股代码, 日期""").df()
         return _write({"主导与边际": r["overview"], "季度结构(占总股本%)": wide.rename(columns={"company": "代码", "period": "季末"}),
                        "前十大流通股东": h, "南向持股": sb}, "筹码结构")
+    if what in (paths.TEMPLATE_DAILY.stem, paths.TEMPLATE_FIN.stem):  # 空表，刷新后才有数；文件名固定，拿来就能登记
+        from . import wind
+        return wind.make_template(con, None, load_params(), out=paths.EXPORTS / f"{what}.xlsx")
     raise SystemExit(f"未知导出类型 {what}")

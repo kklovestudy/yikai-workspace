@@ -1090,6 +1090,13 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** IndustryPayload */
+        IndustryPayload: {
+            /** E3 Year */
+            e3_year: number | null;
+            summary: components["schemas"]["Frame"];
+            chip: components["schemas"]["Frame"] | null;
+        };
         /** KbCatalysts */
         KbCatalysts: {
             /** Rows */
