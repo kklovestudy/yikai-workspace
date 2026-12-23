@@ -24,7 +24,7 @@ ID, NAME = "pbroe", "PB-ROE 基本面选股"
 SUMMARY = "找连续五年 ROE 稳定的公司，按三种类型算合理 PB，买现价相对便宜的；高增长公司只列观察名单。"
 PRICE_ITEM = "pb_reported"
 FINANCIAL = {"银行", "非银金融"}
-FLOWS = {"net_profit_parent": "ni_cum", "operating_cash_flow": "cfo_cum"}
+FLOWS = {"net_profit_parent": "ni_cum", "operating_cash_flow": "cfo_cum", "revenue": "rev_cum"}
 YEARS = [f"roe_y{i}" for i in range(1, 6)]
 START = [f"start_y{i}" for i in range(1, 6)]
 OTHER, OTHER_MIN = "other_equity", 20  # 其他权益工具，亿元
@@ -49,9 +49,8 @@ class Config:
     coe: float = 10.0  # 股权要求回报率，百分数
     growth_min: float = 5.0  # 近三年净利年化增速达到多少算有增长，百分数
     growth_band: float = 2.0  # 增速在 growth_min 上下这么多个百分点以内时，合理 PB 平滑过渡
-    fast_growth: float = 20.0  # 增速、ROE 都达到，且分红率低于 fast_payout 的算高增长，只观察不选
-    fast_roe: float = 15.0
-    fast_payout: float = 30.0
+    reinvest: float = 8.0  # 稳定增长公司留存利润再投资的回报率，百分数；公司自己的 ROE 更低时用 ROE
+    fast_growth: float = 20.0  # 近三年营收年化增速达到它的算高增长，只观察不选
     payout_high: float = 50.0  # 没有增长的公司，分红率达到它算高分红
     drop_max: float = 5.0  # 利润在降的公司，假设以后每年最多降多少，百分数
     std_penalty: float = 0.5
@@ -72,8 +71,8 @@ PARAM_TEXT = {
     "w_value": "合理 PB ÷ 实际 PB 的权重，其余给行业内便宜程度", "fair_min": "合理 PB ÷ 实际 PB 下限（0 为不设门槛）",
     "coe": "股权要求回报率，%", "growth_min": "近三年净利年化增速达到多少算有增长，%",
     "growth_band": "增速在分界上下多少个百分点以内时，合理 PB 平滑过渡",
-    "fast_growth": "增速达到多少才可能算高增长（只观察不选），%", "fast_roe": "ROE（年初口径）达到多少才可能算高增长，%",
-    "fast_payout": "分红率低于多少才可能算高增长，%",
+    "reinvest": "再投资回报率：稳定增长公司留下的利润能赚多少，%",
+    "fast_growth": "近三年营收年化增速达到多少算高增长（只观察不选），%",
     "payout_high": "没有增长时，分红率达到多少算“高分红”，%",
     "drop_max": "利润在降的公司，假设以后每年最多降多少，%", "std_penalty": "ROE 波动的扣分系数",
     "list_days_min": "上市天数下限", "n_hold": "目标持股数",
@@ -85,7 +84,7 @@ COLUMNS = [  # key、列名、数字格式、说明
     ("状态", "状态", "text", "入选是现在的持仓；候补是过了全部门槛但不在持仓里的；观察是高增长公司，不参与选股"),
     ("weight", "权重", "pct", "等权"), ("rank", "名次", "int", "合格股票里的综合得分名次"),
     ("market_cap", "总市值(亿)", "yi", ""), ("PB", "PB", "x", "数据源口径 PB(MRQ)"),
-    ("增长模式", "增长模式", "text", "按近三年净利增速、ROE 和分红率归类，各类用不同的合理 PB 公式；高增长公司不算合理 PB"),
+    ("增长模式", "增长模式", "text", "近三年营收增速达到 20% 的是高增长，不算合理 PB；其余按净利增速和分红率归类，各用不同的合理 PB 公式"),
     ("维持年数", "要求ROE维持(年)", "int", ("只有高增长公司有：现价要求现在的 ROE 再维持几年，假设之后先降到 15%，再降到 10%。"
      f"空着表示 {value.HOLD_MAX} 年也撑不起现价。年数少不等于便宜，可能是现在的 ROE 正处在高点")),
     ("合理PB", "合理PB", "x", "用年初口径的保守 ROE 和该类公式算出，要求回报率见参数。增速在 5% 上下 2 个百分点以内的，两类公式按位置加权"),
@@ -97,6 +96,7 @@ COLUMNS = [  # key、列名、数字格式、说明
      "说明现价要求越低。高增长公司，或 ROE 到 100% 也不够的为空")),
     ("分红率", "分红率", "pct", "近 12 个月分红（含中期）÷ 最近 12 个月归母净利，最高算 100%"),
     ("净利增速", "三年净利增速", "spct", "最近 12 个月归母净利比三年前，折成每年"),
+    ("营收增速", "三年营收增速", "spct", "最近 12 个月营收比三年前，折成每年。达到 20% 的归为高增长"),
     ("保守回报", "保守ROE÷PB", "pct", "按现价买入，保守 ROE 对应的净资产回报率"),
     ("保守ROE", "保守ROE", "pct", "当前与五年平均取低，再减半个标准差"),
     ("ROE_TTM", "ROE(TTM)", "pct", "最近 12 个月归母净利 ÷ 最近 5 个季末归母净资产平均"),
@@ -174,16 +174,16 @@ def fundamentals(fin: pd.DataFrame, date: dt.date, two_point: bool = True) -> pd
     f = f.assign(k=f["period"].dt.year * 4 + f["period"].dt.quarter - 1)  # 季度序号，便于取前几期
     last = f.groupby("code")["k"].max()
     codes = last.index
-    by = {c: f.set_index(["code", "k"])[c] for c in ("ni_cum", "equity", "cfo_cum", "debt_ratio", "payout")}
+    by = {c: f.set_index(["code", "k"])[c] for c in ("ni_cum", "equity", "cfo_cum", "rev_cum", "debt_ratio", "payout")}
 
     def at(col: str, k) -> pd.Series:
         s = by[col].reindex(pd.MultiIndex.from_arrays([codes, np.asarray(k)]))
         return pd.Series(s.values, index=codes, dtype=float)
 
-    def ttm(k) -> pd.Series:
+    def ttm(k, col: str = "ni_cum") -> pd.Series:
         k = pd.Series(k, index=codes)
         qn = k % 4  # 0 为一季报，3 为年报
-        return at("ni_cum", k) + np.where(qn == 3, 0.0, at("ni_cum", k - qn - 1) - at("ni_cum", k - 4))
+        return at(col, k) + np.where(qn == 3, 0.0, at(col, k - qn - 1) - at(col, k - 4))
 
     def roe(k) -> tuple[pd.Series, pd.Series]:
         """截至季度 k 的 ROE：滚动 12 个月归母净利 ÷ 最近 5 个季末归母净资产均值。"""
@@ -223,13 +223,16 @@ def fundamentals(fin: pd.DataFrame, date: dt.date, two_point: bool = True) -> pd
         o[c] = start(fy1 - 4 * i)
     o["ni_ttm"], before = ttm(last), ttm(last - 12)
     o["growth"] = (o["ni_ttm"].where(o["ni_ttm"] > 0) / before.where(before > 0)) ** (1 / 3) - 1
+    now, before = ttm(last, "rev_cum"), ttm(last - 12, "rev_cum")
+    o["sales_growth"] = (now.where(now > 0) / before.where(before > 0)) ** (1 / 3) - 1
     o["payout_fy"] = at("payout", fy1) / 100
     return o
 
 
-def assumptions(cfg: Config) -> tuple[float, float, tuple[float, float]]:
-    """合理 PB 公式的共同假设：要求回报率、利润每年最多降多少、平滑过渡的增速区间。"""
-    return cfg.coe / 100, cfg.drop_max / 100, ((cfg.growth_min - cfg.growth_band) / 100, (cfg.growth_min + cfg.growth_band) / 100)
+def assumptions(cfg: Config) -> tuple[float, float, tuple[float, float], float]:
+    """合理 PB 公式的共同假设：要求回报率、利润每年最多降多少、平滑过渡的增速区间、再投资回报率。"""
+    band = ((cfg.growth_min - cfg.growth_band) / 100, (cfg.growth_min + cfg.growth_band) / 100)
+    return cfg.coe / 100, cfg.drop_max / 100, band, cfg.reinvest / 100
 
 
 def score(snap: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> pd.DataFrame:
@@ -253,8 +256,8 @@ def score(snap: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     # 年初口径的 ROE：有年初净资产就直接算，缺数或净资产大幅变动的年份由平均口径换算。模型用可持续的水平，取法同保守 ROE
     d["roe_direct"] = d["start_ttm"].notna()
     d["roe_start"] = (d["start_ttm"] / 100).fillna(value.start_roe(d["roe_ttm"] / 100, d["payout"]))
-    d["kind"] = value.classify(d["growth"], d["payout"], d["roe_start"], cfg.growth_min / 100, cfg.payout_high / 100,
-                               (cfg.fast_growth / 100, cfg.fast_roe / 100, cfg.fast_payout / 100))
+    d["kind"] = value.classify(d["growth"], d["payout"], d["sales_growth"], cfg.growth_min / 100, cfg.payout_high / 100,
+                               cfg.fast_growth / 100)
     d["watch"] = (d["kind"] == value.GROWTH) & d["ok_trade"] & d["ok_quality"]
     d["years"] = value.hold_years(d["pb"], d["roe_start"], d["payout"], r).where(d["kind"] == value.GROWTH)
     y = pd.DataFrame({a: (d[a] / 100).fillna(value.start_roe(d[b] / 100, d["payout"])) for a, b in zip(START, YEARS, strict=True)})
@@ -410,7 +413,7 @@ def rows(d: pd.DataFrame, w: pd.Series, new: pd.Series, cfg: Config) -> pd.DataF
         "增长模式": e["kind"].map({**value.TYPES, value.GROWTH: value.WATCH}).astype(object).where(e["kind"].notna(), None),
         "维持年数": e["years"], "合理PB": e["fair"], "合理比实际": e["upside"], "年初ROE": e["roe_start"],
         "口径来源": np.where(e["roe_direct"], "直接算", "换算"), "隐含ROE": e["roe_implied"], "反推ROE": need,
-        "分红率": e["payout"], "净利增速": e["growth"],
+        "分红率": e["payout"], "净利增速": e["growth"], "营收增速": e["sales_growth"],
         "保守回报": e["ep_c"] / 100, "保守ROE": e["roe_c"] / 100, "ROE_TTM": e["roe_ttm"] / 100,
         "ROE五年平均": e["roe_mean"] / 100, "ROE最差一年": e["roe_min"] / 100, "行业内偏离": np.expm1(e["resid"]),
         "现金流净利比": e["cfo_ni"].where(~fin), "负债率": e["debt_ratio"].where(~fin) / 100})
@@ -421,7 +424,7 @@ def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config, base: pd.Index) 
     grid: dict[str, list[Any]] = {"roe_mean_min": [8, 12], "roe_floor": [6, 10], "roe_keep": [0.65, 0.85],
                                     "yield_min": [6, 10], "w_value": [0.0, 1.0], "std_penalty": [0.0, 1.0],
                                     "fair_min": [1.0], "coe": [8.0, 12.0], "growth_min": [3.0, 8.0],
-                                    "fast_growth": [15.0, 30.0]}
+                                    "reinvest": [6.0, 10.0], "fast_growth": [15.0, 30.0]}
     out = []
     for k, vs in grid.items():
         for v in vs:
@@ -450,14 +453,18 @@ def compute(data: dict[str, Any], date: dt.date, prev: pd.DataFrame, current: pd
              for k, v in value.TYPES.items()]
     held_fast = [str(by.at[c, "name"]) for c in w.index if c in by.index and by.at[c, "watch"]]
     n_fast = int(by["watch"].sum())
+    blind = int(good["sales_growth"].isna().sum())
     cheap = int((by["upside"].reindex(w.index) >= 1).sum())
     notes = [
         f"过了质量门槛的 {len(good)} 只里：{'、'.join(kinds)}。",
-        (f"还有 {n_fast} 只是高增长公司，不参与选股，单列在“观察”里，由你自己判断。那里不给合理 PB，只反推现价要求现在的 ROE "
+        (f"还有 {n_fast} 只近三年营收每年增长 {cfg.fast_growth:g}% 以上，不参与选股，单列在“观察”里，由你自己判断。那里不给合理 PB，只反推现价要求现在的 ROE "
          "再维持几年。只看财务数字分不清成长股和周期股，请结合申万行业看。"
+         + (f"另有 {blind} 只缺营收，没法判断是不是高增长，仍按普通公司处理。" if blind else "")
          + (f"其中{'、'.join(held_fast)}还在持仓里，到下次调仓才会调出。" if held_fast and current is not None else "")),
         (f"按 {cfg.coe:g}% 的要求回报率，持仓里有 {cheap} 只的现价不高于合理 PB。合理 PB 主要用来排名，不是必须达到的门槛；"
          "它只说明现价低于这组假设下的价值，对要求回报率很敏感。"),
+        (f"稳定增长公司留下的利润，假设只能赚 {cfg.reinvest:g}%（自己的 ROE 更低时用 ROE），不再假设能赚到原来的 ROE。"
+         + ("它低于要求回报率，所以分红越多，合理 PB 越高。" if cfg.reinvest < cfg.coe else "")),
         "没有检查成交额和停牌，名单里可能有成交很少或正在停牌的股票，调仓前请看一眼。",
         "只用当期数据选股，不再做回测。2026 年 12 月做过一次，只有 9 期，超额在统计上不显著，不能说明规则有效。",
         "2024 年以前的季末净资产库里不全，入围和临界的股票用 iFinD 补过"
