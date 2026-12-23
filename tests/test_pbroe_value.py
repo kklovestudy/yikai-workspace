@@ -7,6 +7,7 @@ import pytest
 
 from workbench.modules.quant import pbroe_value as v
 
+BAND = (0.03, 0.07)
 RATES = (0.08, 0.10, 0.12)
 ROES = (0.08, 0.10, 0.12, 0.15, 0.20, 0.25)
 
@@ -70,11 +71,11 @@ def test_classify():
     g, p, roe = s(0.20, 0.199, 0.20, 0.20), s(0.29, 0.29, 0.30, 0.29), s(0.15, 0.15, 0.15, 0.149)
     q = v.classify(g, p, roe, 0.05, 0.5, fast)
     assert q.tolist() == [v.GROWTH] + [v.STEADY] * 3
-    assert v.fair_pb(q, roe, p, g, 0.10, 0.05).isna().tolist() == [True, False, False, False]
-    pb = v.fair_pb(k, s(*[0.15] * 6), d, growth, 0.10, 0.05)
+    assert v.fair_pb(q, roe, p, g, 0.10, 0.05, BAND).isna().tolist() == [True, False, False, False]
+    pb = v.fair_pb(k, s(*[0.15] * 6), d, growth, 0.10, 0.05, (0.05, 0.05))
     assert pb[0] == pytest.approx(v.steady(s(0.15), s(0.3), 0.10)[0]) and pd.isna(pb[5])
     assert pb[4] == pytest.approx(v.flat(s(0.15), s(0.9), 0.10, s(0.05))[0])  # 降幅按 5% 封顶
-    assert v.fair_pb(s(1), s(-0.1), s(0.4), s(0.1), 0.10, 0.05).isna().all()
+    assert v.fair_pb(s(1), s(-0.1), s(0.4), s(0.1), 0.10, 0.05, BAND).isna().all()
 
 
 def test_hold_years():
@@ -83,3 +84,22 @@ def test_hold_years():
     exact = v.fading(s(0.35), s(0.2), 0.10, years=4)[0]
     got = v.hold_years(s(exact, exact + 0.01, 0.5, 1e6, float("nan")), roe, d, 0.10)
     assert got.tolist()[:3] == [4, 5, 0] and got[3:].isna().all()  # 太贵的、没有 PB 的为空
+
+
+def test_smooth_growth_edge():
+    """增速 3% 以下、7% 以上就是文档公式，正中间是两者平均，分界两边不跳。"""
+    g = s(0.03, 0.0499, 0.05, 0.07)
+    n = len(g)
+    k = v.classify(g, s(*[0.6] * n), s(*[0.12] * n), 0.05, 0.5, (0.20, 0.15, 0.30))
+    pb = v.fair_pb(k, s(*[0.12] * n), s(*[0.6] * n), g, 0.10, 0.05, BAND)
+    low, high = v.flat(s(0.12), s(0.6), 0.10, s(0))[0], v.steady(s(0.12), s(0.6), 0.10)[0]
+    assert pb.tolist() == pytest.approx([low, low + (high - low) * 0.4975, (low + high) / 2, high])
+
+
+def test_required_roe():
+    """反推出来的 ROE 代回公式，正好等于现价；高增长、ROE 到 100% 也不够的、没有 PB 的为空。"""
+    k, d = s(v.STEADY, v.HIGH, v.LOW, v.STEADY, v.GROWTH, v.LOW, v.STEADY), s(0.4, 0.8, 0.3, 0.5, 0.2, 0.0, 0.5)
+    g, pb = s(0.1, -0.02, 0.0, 0.05, 0.4, 0.0, 0.1), s(2.0, 1.2, 0.6, 1.5, 5.0, 1.0, float("nan"))
+    roe = v.required_roe(pb, k, d, g, 0.10, 0.05, BAND)
+    assert roe[4:].isna().all()
+    assert v.fair_pb(k, roe, d, g, 0.10, 0.05, BAND)[:4].tolist() == pytest.approx([2.0, 1.2, 0.6, 1.5], rel=1e-6)

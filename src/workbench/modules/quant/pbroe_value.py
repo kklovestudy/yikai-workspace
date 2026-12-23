@@ -15,6 +15,7 @@ d 是分红率，r 是股权要求回报率，都用小数。
 
 两种无增长合用一个公式：dRr ÷ [(r + a)(r - c(1-d))]，a 是利润每年的降幅。a = 0 时是文档第 2 类，d = 1 时是文档第 4 类，
 这样分红率在分界两边时合理 PB 不会跳变。
+稳定增长和无增长之间，增速在分界上下 2 个百分点以内时两个公式按位置加权，也不会跳变。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ STEADY, LOW, HIGH, GROWTH = 1, 2, 3, 9
 TYPES = {STEADY: "稳定增长", LOW: "低分红无增长", HIGH: "高分红无增长"}
 WATCH = "高增长（观察）"
 HOLD_MAX = 30  # 反推年数最多算到这么多年
+ROE_MAX = 1.0  # 反推 ROE 最多算到 100%
 
 
 def start_roe(avg_roe: pd.Series, d: pd.Series) -> pd.Series:
@@ -67,11 +69,31 @@ def flat(roe: pd.Series, d: pd.Series, r: float, drop: pd.Series, cash: float = 
     return d * roe * r / ((r + drop) * (r - cash * (1 - d)))
 
 
-def fair_pb(kind: pd.Series, roe: pd.Series, d: pd.Series, growth: pd.Series, r: float, drop_max: float) -> pd.Series:
-    """按各自的类型算合理 PB；ROE 不为正、没有归类和高增长的为空。利润在降的，按过去三年的降幅一直降，最多 drop_max。"""
-    out = flat(roe, d, r, (-growth).clip(0, drop_max))
-    out = out.where(kind != STEADY, steady(roe, d, r))
+def fair_pb(kind: pd.Series, roe: pd.Series, d: pd.Series, growth: pd.Series, r: float, drop_max: float,
+            band: tuple[float, float]) -> pd.Series:
+    """按各自的类型算合理 PB；ROE 不为正、没有归类和高增长的为空。利润在降的，按过去三年的降幅一直降，最多 drop_max。
+
+    band：增速在这两个数之间时，稳定增长和无增长两个公式按增速的位置加权，免得差零点几个百分点合理 PB 就跳一截。"""
+    low, high = band
+    w = ((growth - low) / (high - low)).clip(0, 1) if high > low else (growth >= high).astype(float)
+    out = w * steady(roe, d, r) + (1 - w) * flat(roe, d, r, (-growth).clip(0, drop_max))
     return out.where((roe > 0) & kind.isin(list(TYPES)))
+
+
+def required_roe(pb: pd.Series, kind: pd.Series, d: pd.Series, growth: pd.Series, r: float, drop_max: float,
+                 band: tuple[float, float]) -> pd.Series:
+    """fair_pb 倒过来：ROE 要到多少，合理 PB 才等于现价。ROE 到 ROE_MAX 还不够的、没有合理 PB 的为空。"""
+    lo, hi = pd.Series(0.0, index=pb.index), pd.Series(ROE_MAX, index=pb.index)
+
+    def fair(roe: pd.Series) -> pd.Series:
+        return fair_pb(kind, roe, d, growth, r, drop_max, band)
+
+    ok = (pb > 0) & (fair(hi) >= pb)
+    for _ in range(40):  # 合理 PB 随 ROE 单调上升，二分即可
+        mid = (lo + hi) / 2
+        up = fair(mid) < pb
+        lo, hi = lo.where(~up, mid), hi.where(up, mid)
+    return hi.where(ok)
 
 
 def hold_years(pb: pd.Series, roe: pd.Series, d: pd.Series, r: float) -> pd.Series:
