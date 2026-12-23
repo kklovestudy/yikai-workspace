@@ -1,11 +1,16 @@
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
-from workbench import launcher, runtime
+import pytest
+
+from workbench import launcher, runtime, shortcut
 
 
 def test_stale_lock_is_cleared(isolated_env):
@@ -68,3 +73,74 @@ def test_开着系统代理也能探活和退出(isolated_env, monkeypatch):
         srv.shutdown()
         srv.server_close()
     assert seen == [("GET", "/api/health"), ("POST", "/api/system/shutdown")]
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="桌面图标只在 Windows 上建")
+
+
+def _read_lnk(path: Path) -> list[str]:
+    script = (
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+        "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:P);"
+        "$l.TargetPath; $l.Arguments; $l.WorkingDirectory; $l.IconLocation"
+    )
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", script],
+        capture_output=True, check=True, env={**os.environ, "P": str(path)},
+    )
+    return r.stdout.decode("utf-8").splitlines()
+
+
+@windows_only
+def test_桌面图标只建一次_删掉不再建_换目录会更新(isolated_env, tmp_path, monkeypatch):
+    desktop = tmp_path / "我的 桌面's"
+    desktop.mkdir()
+    lnk = desktop / shortcut.NAME
+    one, two = tmp_path / "程序 一", tmp_path / "程序 二"
+    for d in (one, two):
+        d.mkdir()
+
+    monkeypatch.setattr(shortcut, "PROGRAM_DIR", one)
+    shortcut.ensure(sys.executable, desktop)
+    target, args, cwd, icon = _read_lnk(lnk)
+    assert Path(target) == Path(sys.executable)
+    assert args == "-m workbench start"
+    assert Path(cwd) == one
+    assert icon.endswith("workbench.ico,0") and shortcut.ICON.is_file()
+
+    monkeypatch.setattr(shortcut, "PROGRAM_DIR", two)
+    shortcut.ensure(sys.executable, desktop)
+    assert Path(_read_lnk(lnk)[2]) == two
+
+    lnk.unlink()
+    shortcut.ensure(sys.executable, desktop)
+    monkeypatch.setattr(shortcut, "PROGRAM_DIR", one)
+    shortcut.ensure(sys.executable, desktop)
+    assert not lnk.exists()
+
+
+def test_桌面图标建不成也不报错_下次再试(isolated_env, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("公司策略禁用")
+
+    monkeypatch.setattr(shortcut.subprocess, "run", boom)
+    shortcut.ensure("pythonw.exe")
+    assert not (runtime.lock_file().parent / ".desktop_icon").exists()
+
+
+@windows_only
+def test_没有命令行窗口时启动失败用弹窗说明(isolated_env, monkeypatch):
+    import ctypes
+
+    shown = []
+    monkeypatch.delenv("WORKBENCH_NO_BROWSER", raising=False)
+    monkeypatch.setattr(ctypes.windll.user32, "MessageBoxW", lambda *a: shown.append(a[1]), raising=False)
+
+    def busy(port):
+        raise RuntimeError("端口都被占用")
+
+    monkeypatch.setattr(launcher, "running_instance_port", lambda: None)
+    monkeypatch.setattr(launcher, "pick_port", busy)
+    monkeypatch.setattr(sys, "stdout", None)
+    assert launcher.start() == 1
+    assert "端口都被占用" in shown[0]

@@ -48,6 +48,7 @@ yikai-workspace/
 
 1. 把发行包 `invest-workbench-<版本>.zip` 整个解压到任意目录（不要在压缩包里直接双击）。包里自带 `uv.exe`、Python 和全部依赖，只支持 64 位 Windows。
 2. 双击 `start.bat`。第一次会用包里的文件装好运行环境，不联网，之后几秒就能打开。
+   启动成功后桌面会多一个“投研工作台”图标，以后双击它直接打开，不出现命令行窗口。
 3. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、Wind 取数表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
 
 第二台电脑按计时验收的完整步骤见 [docs/部署验收-第二台电脑.md](docs/部署验收-第二台电脑.md)。
@@ -59,8 +60,8 @@ yikai-workspace/
 [Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
 另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。网页左下角显示当前版本号。
 
-直接关窗口后台服务会继续运行，再双击 `start.bat` 会直接打开窗口。
-启动失败时 `start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
+直接关窗口后台服务会继续运行，再双击桌面图标或 `start.bat` 会直接打开窗口。更新程序后第一次请用 `start.bat` 启动，它会装好新的依赖，并把桌面图标指向新目录。
+启动失败时，从桌面图标打开的会弹窗说明原因，`start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
 
 > 从 git 仓库启动（开发机）时要联网装依赖，下载 PyPI 或 Python 慢可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
 > `set UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`
