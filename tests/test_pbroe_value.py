@@ -29,6 +29,26 @@ def test_steady():
     check({0.10: [2.84, 2.58, 2.35]}, lambda r: v.steady(s(0.2, 0.2, 0.2), s(0.4, 0.6, 0.8), r))
 
 
+def test_reinvest():
+    """留存利润只赚 q：不高于 ROE；q 低于要求回报率时分红越多越值钱，等于时和分红率无关，不设上限就是文档公式。"""
+    roe, d = s(*[0.18] * 4), s(0, 0.2, 0.5, 0.8)
+    assert v.steady(roe, d, 0.10).tolist() == pytest.approx([2.841, 2.611, 2.312, 2.065], abs=0.001)
+    assert v.steady(roe, d, 0.10, reinvest=0.08).is_monotonic_increasing
+    assert v.steady(roe, d, 0.10, reinvest=0.10).tolist() == pytest.approx([1.8] * 4)
+    # 长期增速不超过前 5 年：全部分红就是 R ÷ r；分红 80%、只赚 6% 时一直增长 1.2%；分红不到三分之二的仍是 2%
+    top = v.steady(s(0.18, 0.18), s(1, 0.8), 0.10, reinvest=0.06)
+    assert top.tolist() == pytest.approx([1.8, 0.18 * 0.8 / (0.10 - 0.012)])
+    low = s(*[0.07] * 4)
+    assert v.steady(low, d, 0.10, reinvest=0.08).tolist() == pytest.approx(v.steady(low, d, 0.10).tolist())
+    # 逐年算一遍：原有净资产 1 一直赚 18%，每年留下的利润加进去只赚 8%，5 年后留存只够维持 2% 增长
+    e, pv = 0.18, 0.0
+    for t in range(1, 6):
+        pv += e * 0.5 / 1.1**t
+        e += e * 0.5 * 0.08
+    pv += e * (1 - 0.02 / 0.08) / (0.10 - 0.02) / 1.1**5
+    assert v.steady(s(0.18), s(0.5), 0.10, reinvest=0.08)[0] == pytest.approx(pv)
+
+
 def test_flat():
     """表 3、表 4（低分红、留存现金赚 4%），表 5（全分红），表 9（全分红且利润下降）。"""
     zero = s(*[0.0] * 6)
@@ -64,14 +84,13 @@ def test_start_roe():
 
 def test_classify():
     growth, d = s(0.05, 0.05, 0.049, 0.049, -0.1, float("nan")), s(0.30, 0.29, 0.50, 0.49, 0.9, 0.5)
-    fast = (0.20, 0.15, 0.30)
-    k = v.classify(growth, d, s(*[0.15] * 6), 0.05, 0.5, fast)
+    k = v.classify(growth, d, s(*[0.1] * 5, float("nan")), 0.05, 0.5, 0.20)
     assert k.tolist()[:5] == [v.STEADY, v.STEADY, v.HIGH, v.LOW, v.HIGH] and pd.isna(k[5])
-    # 三条都满足才算高增长，差一条就是稳定增长；高增长不给合理 PB
-    g, p, roe = s(0.20, 0.199, 0.20, 0.20), s(0.29, 0.29, 0.30, 0.29), s(0.15, 0.15, 0.15, 0.149)
-    q = v.classify(g, p, roe, 0.05, 0.5, fast)
-    assert q.tolist() == [v.GROWTH] + [v.STEADY] * 3
-    assert v.fair_pb(q, roe, p, g, 0.10, 0.05, BAND).isna().tolist() == [True, False, False, False]
+    # 高增长只看营收：利润翻倍但营收没涨的不算，营收涨但利润在降、算不出利润增速的也算；高增长不给合理 PB
+    g, p, roe = s(0.1, 0.1, 0.6, -0.1, float("nan"), 0.1), s(*[0.6] * 6), s(*[0.15] * 6)
+    q = v.classify(g, p, s(0.20, 0.199, 0.05, 0.3, 0.3, float("nan")), 0.05, 0.5, 0.20)
+    assert q.tolist() == [v.GROWTH, v.STEADY, v.STEADY, v.GROWTH, v.GROWTH, v.STEADY]
+    assert v.fair_pb(q, roe, p, g, 0.10, 0.05, BAND).isna().tolist() == [True, False, False, True, True, False]
     pb = v.fair_pb(k, s(*[0.15] * 6), d, growth, 0.10, 0.05, (0.05, 0.05))
     assert pb[0] == pytest.approx(v.steady(s(0.15), s(0.3), 0.10)[0]) and pd.isna(pb[5])
     assert pb[4] == pytest.approx(v.flat(s(0.15), s(0.9), 0.10, s(0.05))[0])  # 降幅按 5% 封顶
@@ -90,7 +109,7 @@ def test_smooth_growth_edge():
     """增速 3% 以下、7% 以上就是文档公式，正中间是两者平均，分界两边不跳。"""
     g = s(0.03, 0.0499, 0.05, 0.07)
     n = len(g)
-    k = v.classify(g, s(*[0.6] * n), s(*[0.12] * n), 0.05, 0.5, (0.20, 0.15, 0.30))
+    k = v.classify(g, s(*[0.6] * n), s(*[0.1] * n), 0.05, 0.5, 0.20)
     pb = v.fair_pb(k, s(*[0.12] * n), s(*[0.6] * n), g, 0.10, 0.05, BAND)
     low, high = v.flat(s(0.12), s(0.6), 0.10, s(0))[0], v.steady(s(0.12), s(0.6), 0.10)[0]
     assert pb.tolist() == pytest.approx([low, low + (high - low) * 0.4975, (low + high) / 2, high])
@@ -103,3 +122,5 @@ def test_required_roe():
     roe = v.required_roe(pb, k, d, g, 0.10, 0.05, BAND)
     assert roe[4:].isna().all()
     assert v.fair_pb(k, roe, d, g, 0.10, 0.05, BAND)[:4].tolist() == pytest.approx([2.0, 1.2, 0.6, 1.5], rel=1e-6)
+    roe = v.required_roe(pb, k, d, g, 0.10, 0.05, BAND, 0.08)
+    assert v.fair_pb(k, roe, d, g, 0.10, 0.05, BAND, 0.08)[:4].tolist() == pytest.approx([2.0, 1.2, 0.6, 1.5], rel=1e-6)
