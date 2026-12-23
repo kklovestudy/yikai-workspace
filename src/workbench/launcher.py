@@ -322,6 +322,32 @@ def _wait_lock_cleared(pid: int, seconds: float) -> bool:
     return False
 
 
+def _process_handles(pids: list[int]) -> list[int]:
+    """先拿到句柄再发停机请求，免得进程退出后编号被别的程序用掉。只有 Windows 上正在运行的程序会占住目录。"""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    synchronize = 0x00100000
+    return [h for h in (k32.OpenProcess(synchronize, False, pid) for pid in pids if pid) if h]
+
+
+def _wait_exited(handles: list[int], seconds: float) -> None:
+    if not handles:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    deadline = time.monotonic() + seconds
+    for h in handles:
+        k32.WaitForSingleObject(wintypes.HANDLE(h), max(0, int((deadline - time.monotonic()) * 1000)))
+        k32.CloseHandle(wintypes.HANDLE(h))
+
+
 def stop() -> int:
     """先走和“退出工作台”按钮相同的优雅停机；超时才强制结束进程。"""
     lock = read_lock()
@@ -334,9 +360,11 @@ def stop() -> int:
         print("清理了残留的锁文件")
         return 0
     token = lock.get("token")
+    handles = _process_handles([pid, int(lock.get("launcher_pid", 0))])
     # 端口关闭后服务进程还要跑完停机收尾（结束后台线程、取消任务），最后才删 workbench.lock；
     # 等它删掉再返回，否则紧接着的启动或检查会看到还没删的锁。超时就按没能正常退出处理。
     if token and _request_shutdown(port, token) and _wait_down(port, 15) and _wait_lock_cleared(pid, 15):
+        _wait_exited(handles, 10)  # 进程退完才放开程序目录，之后才能更新或改名
         print("工作台已退出")
         return 0
     print("没能正常退出，强制结束进程")
@@ -346,6 +374,7 @@ def stop() -> int:
         print(f"结束进程 {pid} 失败：{e}")
         return 1
     _wait_down(port, 10)
+    _wait_exited(handles, 10)
     clear_lock()
     print("工作台已退出")
     return 0

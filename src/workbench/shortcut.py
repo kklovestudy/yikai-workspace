@@ -7,8 +7,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
 from pathlib import Path
 
 from workbench import PROGRAM_DIR
@@ -18,23 +16,38 @@ from workbench.utils.fileio import atomic_write_text
 NAME = "投研工作台.lnk"
 ICON = Path(__file__).parent / "resources" / "workbench.ico"
 
-# 路径都从环境变量传进去，不拼进脚本，目录名带引号、空格、中文都不受影响。
-# 桌面位置问系统要：常被 OneDrive 挪走。桌面上同名但不是本程序建的图标不碰。
-_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-$dir = $env:WB_LNK_DESKTOP
-if (-not $dir) { $dir = [Environment]::GetFolderPath('Desktop') }
-$path = Join-Path $dir $env:WB_LNK_NAME
-$exists = Test-Path -LiteralPath $path
-if ($env:WB_LNK_ONLY_UPDATE -eq '1' -and -not $exists) { exit 0 }
-$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
-if ($exists -and $lnk.Arguments -ne $env:WB_LNK_ARGS) { exit 0 }
-$lnk.TargetPath = $env:WB_LNK_TARGET
-$lnk.Arguments = $env:WB_LNK_ARGS
-$lnk.WorkingDirectory = $env:WB_LNK_WORKDIR
-$lnk.IconLocation = $env:WB_LNK_ICON + ',0'
-$lnk.Save()
-"""
+ARGS = "-m workbench start"
+
+
+def _save(path: Path, python: str, only_update: bool) -> None:
+    """直接用系统的 Unicode 接口写快捷方式。WScript.Shell 只认系统代码页，英文系统上写不了中文名字和路径。"""
+    import pythoncom
+    from win32com.shell import shell
+
+    exists = path.exists()
+    if only_update and not exists:
+        return
+    pythoncom.CoInitialize()
+    link = pythoncom.CoCreateInstance(
+        shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink
+    )
+    file = link.QueryInterface(pythoncom.IID_IPersistFile)
+    if exists:
+        file.Load(str(path))
+        if link.GetArguments() != ARGS:
+            return  # 桌面上同名但不是本程序建的图标不碰
+    link.SetPath(python)
+    link.SetArguments(ARGS)
+    link.SetWorkingDirectory(str(PROGRAM_DIR))
+    link.SetIconLocation(str(ICON), 0)
+    file.Save(str(path), True)
+
+
+def _desktop() -> Path:
+    """桌面位置问系统要：常被 OneDrive 挪走。"""
+    from win32com.shell import shell
+
+    return Path(shell.SHGetKnownFolderPath(shell.FOLDERID_Desktop, 0, None))
 
 
 def ensure(python: str, desktop: Path | None = None) -> None:
@@ -44,26 +57,9 @@ def ensure(python: str, desktop: Path | None = None) -> None:
         done = marker.read_text(encoding="utf-8") if marker.is_file() else None
         if done == str(PROGRAM_DIR):
             return
-        subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT],
-            check=True,
-            capture_output=True,
-            timeout=30,
-            stdin=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            env={
-                **os.environ,
-                "WB_LNK_DESKTOP": str(desktop or ""),
-                "WB_LNK_NAME": NAME,
-                "WB_LNK_ONLY_UPDATE": "0" if done is None else "1",
-                "WB_LNK_TARGET": python,
-                "WB_LNK_ARGS": "-m workbench start",
-                "WB_LNK_WORKDIR": str(PROGRAM_DIR),
-                "WB_LNK_ICON": str(ICON),
-            },
-        )
+        _save((desktop or _desktop()) / NAME, python, only_update=done is not None)
         marker.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(marker, str(PROGRAM_DIR))
-    except (OSError, UnicodeError, subprocess.SubprocessError) as e:
+    except Exception as e:  # noqa: BLE001  图标只是方便，任何原因建不成都不能影响启动
         logging.getLogger("workbench").warning("桌面图标没有建成：%s", e)
         print("桌面图标没有建成，不影响使用，仍可双击 start.bat 打开。")

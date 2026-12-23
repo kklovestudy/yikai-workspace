@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,9 @@ def write_lock(port: int, token: str | None = None) -> None:
         "port": port,
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if os.name == "nt" and sys.prefix != sys.base_prefix:
+        # venv 里的 python.exe 只是个外壳，真正的进程是它的子进程；外壳退出得更晚，也占着程序目录
+        payload["launcher_pid"] = os.getppid()
     if token:
         payload["token"] = token
     atomic_write_text(f, json.dumps(payload))
