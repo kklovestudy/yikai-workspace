@@ -135,7 +135,7 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
     case "low":
       return [...head, mcap,
         { key: "PB", label: "PB", fmt: "x", tip: "总市值 ÷ 最新归母净资产" },
-        { key: "净现金/总市值", label: "净现金/市值", fmt: "pct", tip: "货币资金+交易性金融资产−长期借款−应付债券；金融行业留空" },
+        { key: "净现金/总市值", label: "净现金/市值", fmt: "pct", tip: "货币资金+交易性金融资产−短期借款−一年内到期的非流动负债−长期借款−应付债券；金融行业留空" },
         { key: "预测PE", label: `预测PE(${y1}E)`, fmt: "x", tip: "总市值 ÷ E1" },
         { key: "预测股息率", label: "预测股息率", fmt: "pct", tip: `E1 × ${base} 年分红率 ÷ 总市值` },
         { key: "股息率TTM", label: "股息率TTM", fmt: "pct" },

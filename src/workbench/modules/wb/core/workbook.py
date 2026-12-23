@@ -245,7 +245,7 @@ def build(con, p, out=None) -> dict:
             ("预测PE\n达标", "命中_预测PE", TEXT, 7), ("命中数", "低估命中数", INT, 7),
             ("叙事类型", "叙事类型", TEXT, 12), ("L/E3\n(10%)", "L/E3_mid", X2, 8), ("兑现率\n中位数", "兑现率_中位数", PCT, 8)]
     note = (f"阈值：PB<{p['pb_max']}｜净现金/总市值≥{p['netcash_min']:.0%}｜预测股息率≥{p['fdy_min']:.0%}｜预测PE在{p['fpe_min']}~{p['fpe_max']}倍之间"
-            f"　净现金=货币资金+交易性金融资产−长期借款−应付债券（金融行业不算）；预测股息率=E1×{base}年分红率÷总市值。")
+            f"　净现金=货币资金+交易性金融资产−短期借款−一年内到期的非流动负债−长期借款−应付债券（金融行业不算）；预测股息率=E1×{base}年分红率÷总市值。")
     Sheet(wb, "低估筛选", "C00000").table(lv, spec, "低估标的筛选", note, cond=[
         ("PB<阈值", TICK), ("净现金\n达标", TICK), ("股息率\n达标", TICK), ("预测PE\n达标", TICK),
         ("命中数", ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF", end_type="num", end_value=4,
@@ -526,9 +526,9 @@ def _stock_sheet(wb, m, meta, con, p):
     w = calc.fin_wide(con, since=years[0])
     a = w[w["q"] == 4].copy()
     a["_gm"] = 1 - a.get("operating_cost") / a.get("revenue")
-    a["_ocf_np"] = a.get("operating_cash_flow") / a.get("net_profit_parent")
+    a["_ocf_np"] = a.get("operating_cash_flow") / calc.positive(a["net_profit_parent"])
     a["_dar"] = a.get("total_liabilities") / a.get("total_assets")
-    a["_roe"] = a.get("net_profit_parent") / a.get("equity_parent")
+    a["_roe"] = a.get("net_profit_parent") / calc.positive(a["equity_parent"])
     _, rd = None, calc.realisation(con, p)[0]
     rdi = rd.set_index(["code", "y"])
     ha = wb.create_sheet("_年度")
@@ -676,7 +676,7 @@ def _dictionary(wb, p, meta):
     rows = [
         ("总市值", "最近一次《行情》快照的总市值（亿元）", "Wind mkt_cap_ard（首次建库为 iFinD）", ""),
         ("PB", "总市值 ÷ 最新报告期归母所有者权益", "计算", "自行计算，保证不同来源口径一致"),
-        ("净现金", "货币资金 + 交易性金融资产 − 长期借款 − 应付债券", "最新报告期资产负债表", "银行、非银金融不计算；交易性金融资产缺失按 0"),
+        ("净现金", "货币资金 + 交易性金融资产 − 短期借款 − 一年内到期的非流动负债 − 长期借款 − 应付债券", "最新报告期资产负债表", "银行、非银金融不计算；交易性金融资产缺失按 0"),
         ("预测PE / 动态PE", "总市值 ÷ E1（E1>0）", "计算", "与邹佩轩模板 Y 列一致"),
         ("预测股息率", "E1 × 基准年现金分红比例 ÷ 总市值", "计算", "分红比例缺失时用 每股股利×总股本÷E0"),
         ("E0", "基准年归母净利润（年报实际值）", "财务库", "基准年：5 月起=上一年，1-4 月=前年（可在参数里固定）"),

@@ -4,12 +4,13 @@ import datetime as dt
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 
 import pytest
 from fastapi.testclient import TestClient
-from wb_sample import make_root, refresh
+from wb_sample import SRC, make_root, refresh
 
 from workbench.modules.fin import dbguard
 from workbench.modules.wb import files, pipeline
@@ -75,6 +76,49 @@ def _tree(root):
 def _date(client):
     r = client.get("/api/fin/meta")
     return r.json()["meta"]["数据日期"]["行情快照日"] if r.status_code == 200 else None
+
+
+# ---------------------------------------------------------------- 和原财务工作台不同的口径
+FIXED = """
+import datetime as dt, json
+from workbench.modules.wb.core import calc, db, parquet_export
+from workbench.modules.wb.core.config import load_params
+
+con, p, code = db.connect(), load_params(), "000333.SZ"
+def put(year, month, day, **items):
+    for item, v in items.items():
+        con.execute("delete from fin_fact where code=? and period=? and item=?", [code, dt.date(year, month, day), item])
+        con.execute("insert into fin_fact by name select ? as code, ? as period, ? as item, ?::double as value, "
+                    "'wind' as source, now() as fetched_at", [code, dt.date(year, month, day), item, v])
+
+put(2026, 9, 30, cash=100, trading_fin_assets=50, st_loan=60, ncl_due_1y=20, lt_loan=10, bonds_payable=5)
+r = calc.master(con, p)
+m = r["master"].set_index("code")
+before = calc.earnings_volatility(con, p).set_index("code"), calc.realisation(con, p)[1].set_index("code")
+put(2024, 12, 31, net_profit_parent=-10, operating_cash_flow=-20, equity_parent=-5)
+s = parquet_export.fin_series_table(con, p, r["meta"])
+s = s[(s["code"] == code) & (s["period"] == dt.date(2024, 12, 31)) & (s["频率"] == "年")]["项目"].tolist()
+put(2024, 12, 31, net_profit_parent=352)
+con.execute("insert into fin_fact by name select * replace (date '2026-12-31' as period) from fin_fact "
+            "where code='600519.SH' and item='net_profit_parent' and period=date '2025-12-31'")
+after = calc.earnings_volatility(con, p).set_index("code"), calc.realisation(con, p)[1].set_index("code")
+print(json.dumps({
+    "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
+    "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
+}, ensure_ascii=False))
+"""
+
+
+def test_fixed_formulas(root):
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(SRC), "WB_ROOT": str(root)}
+    r = subprocess.run([sys.executable, "-c", FIXED], check=False, env=env, capture_output=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    d = json.loads(r.stdout.splitlines()[-1])
+    assert d["net"] == 100 + 50 - 60 - 20 - 10 - 5 and d["bank_blank"]  # 短期借款、一年内到期的也要扣
+    assert "资产负债率" in d["series"]
+    assert not {"经营现金流/归母", "ROE(期末)"} & set(d["series"])  # 负数除以负数不显示
+    assert d["vol_years"] == [6, 6] and d["real_years"] == [1, 1]  # 别家先发年报，不影响这家的窗口
 
 
 # ---------------------------------------------------------------- 真实跑 core
