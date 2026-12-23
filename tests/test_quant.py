@@ -275,6 +275,63 @@ def test_fast_growers_only_watched(tmp_path):
     assert "不是高增长公司（单列观察名单）" in n and r["funnel"][-1]["count"] == t["rank"].notna().sum()
 
 
+def test_price_gate_either_way(tmp_path):
+    """保守 ROE ÷ PB 达到 8%，或现价不高于合理 PB，有一条就算过；两条都不过时原因写全。"""
+    data, day = _load(pbroe, tmp_path), D(2026, 12, 21)
+    f, cfg = pbroe.fundamentals(data["f"], day), pbroe.Config()
+    d = pbroe.score(data["m"], f, cfg).set_index("code")
+    good = d[d["ok_quality"] & d["ok_trade"] & ~d["watch"] & d["upside"].notna()]
+    assert good["eligible"].equals((good["ep_c"] >= 8) | (good["upside"] >= 1))
+    assert (good["eligible"] & (good["ep_c"] < 8)).any()  # 样本里确实有靠第二条过的
+    out = good.index[~good["eligible"]][0]
+    why = pbroe.why_drop(out, d, cfg)
+    assert "低于 8%，且合理 PB ÷ PB 为" in why
+    # 反推的 ROE 不高于模型用的 ROE，和合理 PB 不低于现价是一回事
+    t = pbroe.compute(data, day, cadence.empty_held(), None)["rows"].set_index("code")
+    t = t[t["反推ROE"].notna()]
+    assert len(t) > 20 and ((t["反推ROE"] <= d["roe_model"].reindex(t.index)) == (t["合理比实际"] >= 1)).all()
+
+
+def test_other_equity(tmp_path):
+    """永续债：各期都取过才剔除；缺一期就一只都不动，并写明缺哪期。"""
+    ends = ["2020-12-31", "2021-12-31", "2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31", "2026-09-30"]
+
+    def with_periods(use):
+        def change(prices, facts, security):
+            fin = security.loc[security["sw_l1"].isin(pbroe.FINANCIAL), "code"]
+            has = fin.iloc[1:]  # 第一只没发过，数据源里是空的
+            e = facts[(facts["item"] == "equity_parent") & facts["code"].isin(has) & facts["period"].astype(str).isin(use)]
+            for i, r in enumerate(e.itertuples()):
+                facts.loc[len(facts) + 10**6 + i] = [r.code, r.period, "other_equity", r.value * 0.1]
+        return change
+
+    base = _load(pbroe, tmp_path)
+    fin = base["m"].loc[base["m"]["industry"].isin(pbroe.FINANCIAL), "code"].tolist()
+    part = _load(pbroe, tmp_path, change=with_periods(ends[1:]))
+    assert base["other_missing"] == ends and part["other_missing"] == ends[:1]
+    pd.testing.assert_frame_equal(part["f"], base["f"])
+    r = pbroe.compute(part, D(2026, 12, 21), cadence.empty_held(), None)
+    assert any("还没有剔除：缺 2020-12-31" in x for x in r["notes"])
+
+    full = _load(pbroe, tmp_path, change=with_periods(ends))
+    assert full["other_missing"] == []
+    a, b = (x["f"].set_index(["code", "period"]) for x in (base, full))
+    last = pd.Timestamp("2026-09-30")
+    cut = a.at[(fin[1], last), "equity"] * 0.1
+    assert b.at[(fin[1], last), "equity"] == pytest.approx(a.at[(fin[1], last), "equity"] - cut)
+    assert b.at[(fin[1], last), "ni_cum"] == pytest.approx(a.at[(fin[1], last), "ni_cum"] - cut * 0.04 * 0.75)
+    mid = pd.Timestamp("2025-06-30")  # 没取的季度按前后两期估
+    assert 0.08 < 1 - b.at[(fin[1], mid), "equity"] / a.at[(fin[1], mid), "equity"] < 0.12
+    rest = [c for c in CODES if c not in fin] + fin[:1]
+    pd.testing.assert_frame_equal(a.loc[rest], b.loc[rest])  # 非金融和没发过的不动
+    # 从补充文件来也一样
+    x = b.loc[(slice(None), pd.to_datetime(ends)), :].loc[fin[1:]]
+    y = a.loc[x.index, "equity"] - x["equity"]
+    y.div(source.YI).rename("other_yi").reset_index().to_csv(tmp_path / "其他权益工具_补.csv", index=False, encoding="utf-8-sig")
+    again = _load(pbroe, tmp_path)["f"].set_index(["code", "period"])
+    assert again["equity"].to_numpy() == pytest.approx(b["equity"].to_numpy(), nan_ok=True)
+
+
 def test_pbroe_needs_yield(tmp_path):
     def none(prices, facts, security):
         prices["dy_ttm"] = np.nan
