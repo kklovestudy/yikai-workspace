@@ -5,6 +5,7 @@
     第 3 行：指标中文名（给人看）
     第 4 行：Wind 字段代码（WSS 公式引用它；若某列刷新报错，用 Wind 函数向导查到正确代码替换这一格即可）
     第 5 行：导入键（程序识别用，勿改）
+    个别列用第 2 行放自己的参数：成交额的天数、历史年末列（导入键 hist: 开头）的报告期
     第 6 行起：A 列代码、B 列名称、C 列起为 WSS 批量公式（只写在第 6 行，Wind 自动向下填充）
 
 公式直接写成 =WSS(代码区域, 字段格, "参数", ...)（不带任何外部链接前缀），
@@ -23,7 +24,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import db, paths
-from .config import AMOUNT_DAYS, ITEMS, MKT_ITEMS
+from .config import AMOUNT_DAYS, HIST_ITEMS, ITEM_BY_KEY, ITEMS, MKT_ITEMS
 
 TEMPLATE_FILE = paths.TEMPLATE_FILE
 FIRST_ROW = 6
@@ -87,6 +88,13 @@ def _fin_cols():
     return cols
 
 
+def _hist_cols():
+    """历史年末列。公式和《财务》页一样，只是报告期取本列第 2 行。"""
+    opts = {key: o for key, _, _, o in _fin_cols()}
+    return [(f"hist:{item}:{y}", f"{ITEM_BY_KEY[item].cn} {y} 年末（{ITEM_BY_KEY[item].unit}）", ITEM_BY_KEY[item].wind,
+             [o.replace("$C$2", "{c}$2") for o in opts[f"fin:{item}"]]) for item, years in HIST_ITEMS for y in years]
+
+
 def _amount_days(path: Path) -> int:
     """成交额的天数：重建时沿用旧表里填的，没有才用默认值。"""
     if path.exists():
@@ -103,7 +111,8 @@ def _amount_days(path: Path) -> int:
 def missing_columns(path: Path, params) -> list[str]:
     """手上的取数表还没有的列（程序新增指标后靠它触发重建）。"""
     wb = openpyxl.load_workbook(path, read_only=True)
-    want = {"行情": _mkt_cols(getattr(params, "wind_override", {})), "财务": _fin_cols()}
+    want = {"行情": _mkt_cols(getattr(params, "wind_override", {})), "财务": _fin_cols(),
+            "财务-年报": _hist_cols()}
     out = []
     for title, cols in want.items():
         if title in wb.sheetnames:
@@ -146,7 +155,7 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
     for title, date_label, note in SHEETS:
         ws = wb.create_sheet(title)
         cols = {"一致预期": _cons_cols(), "行情": _mkt_cols(getattr(params, "wind_override", {})),
-                "财务": _fin_cols(), "财务-年报": _fin_cols()}[title]
+                "财务": _fin_cols(), "财务-年报": _fin_cols() + _hist_cols()}[title]
         ws["A1"] = f"{title}｜{note}"
         ws["A1"].font = Font(bold=True, size=12, color="1F3864")
         ws["A2"] = "参数"
@@ -172,8 +181,8 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
             ws[f"{c}4"] = field
             ws[f"{c}5"] = key
             ws[f"{c}{FIRST_ROW}"] = _wss(code_rng, f"{c}$4", [o.replace("{c}", c) for o in opts], n)
-            if key == "mkt:amount_nd":
-                ws[f"{c}2"] = days
+            if key == "mkt:amount_nd" or key.startswith("hist:"):
+                ws[f"{c}2"] = days if key == "mkt:amount_nd" else dt.date(int(key.split(":")[2]), 12, 31)
                 ws[f"{c}2"].fill = FILL_PARAM
                 ws[f"{c}2"].font = Font(bold=True, color="0000CC")
             ws.column_dimensions[c].width = 16
@@ -353,6 +362,15 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                     v = _auto_scale_money(v)
                 recs.append(pd.DataFrame({"code": codes, "period": d, "item": item, "value": v,
                                           "source": "wind", "fetched_at": now}))
+            elif kind == "hist":
+                item, period = rest[0], _to_date(rows[1][j])
+                if period is None:
+                    out["历史年末"] = f"《{title}》页“{rows[2][j]}”第 2 行不是日期，这一列没有导入"
+                    continue
+                if period == d:          # 和本页报告期相同，以跟 C2 走的那一列为准
+                    continue
+                recs.append(pd.DataFrame({"code": codes, "period": period, "item": item, "value": _auto_scale_money(v),
+                                          "source": "wind", "fetched_at": now}))
         if not recs and not info:
             out[title] = "未刷新（无数值），跳过"
             continue
@@ -368,6 +386,7 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                 _merge_security(con, sec.dropna(subset=["name"]))
             out[title] = f"交易日 {d}，{n} 条"
         else:
+            df = df.drop_duplicates(["code", "period", "item"], keep="first")  # 两列填了同一个报告期时不重复入库
             n = db.upsert_df(con, "fin_fact", df, ["code", "period", "item", "source"])
             out[title] = f"报告期 {d}，{df['item'].nunique() if n else 0} 个科目，{n} 条"
     # 全A代码表 → 在市证券
