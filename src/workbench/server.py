@@ -16,13 +16,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from workbench import PROGRAM_DIR, app_version
+from workbench.api import assistant as assistant_api
 from workbench.api import board as board_api
 from workbench.api import config as config_api
 from workbench.api import datasets as datasets_api
 from workbench.api import docs as docs_api
 from workbench.api import events as events_api
 from workbench.api import fin as fin_api
-from workbench.api import gateway as gateway_api
 from workbench.api import home as home_api
 from workbench.api import kb as kb_api
 from workbench.api import mkt as mkt_api
@@ -118,7 +118,6 @@ def create_app(
     app.state.request_shutdown = request_shutdown or (lambda: None)
     app.state.bus = bus = EventBus()
     app.state.sse_heartbeat = 15.0
-    app.state.gateway_last = {}  # 上次探测、测试的结果，只在内存里
     if registry is None:
         from workbench.tasks.builtin import REGISTRY as registry
     app.state.tasks = TaskManager(
@@ -146,7 +145,7 @@ def create_app(
     app.include_router(quant_api.router)
     app.include_router(docs_api.router)
     app.include_router(home_api.router)
-    app.include_router(gateway_api.router)
+    app.include_router(assistant_api.router)
     app.include_router(tasks_api.router)
     app.include_router(events_api.router)
 

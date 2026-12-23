@@ -15,7 +15,7 @@ import json
 import threading
 from typing import Any
 
-from workbench.env import EnvError, load_env, logs_dir, save_env
+from workbench.env import EnvError, load_env, logs_dir, update_env
 
 SCOPES = {
     "notes": "研究笔记（Obsidian 公司主页和边际变化，含评级、目标价、催化剂）",
@@ -41,15 +41,14 @@ def set_allowed(scopes: set[str]) -> None:
     unknown = scopes - set(SCOPES)
     if unknown:
         raise AssistantError(f"没有这个范围：{'、'.join(sorted(unknown))}（可选 {'、'.join(SCOPES)}）")
-    env = load_env()
-    save_env(env.model_copy(update={"assistant_allow": [s for s in SCOPES if s in scopes]}))
+    update_env(assistant_allow=[s for s in SCOPES if s in scopes])
 
 
 def require(scope: str) -> None:
     if scope not in allowed():
         raise AssistantError(
-            f"没有开放：{SCOPES[scope]}。要开放，请用户本人在工作台程序目录运行 "
-            f"python -m workbench assistant on --only {scope}"
+            f"没有开放：{SCOPES[scope]}。要开放，请用户本人在工作台“数据中心”的"
+            "“连接 AI 工具”里勾选"
         )
 
 

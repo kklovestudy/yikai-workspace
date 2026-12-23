@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from workbench.datasets import SNAPSHOTS_DIR, DatasetStore
-from workbench.modules.assistant import scope
+from workbench.modules.assistant import scope, workflows
 from workbench.modules.assistant.scope import AssistantError
 from workbench.modules.assistant.text import read_pages
 from workbench.modules.docs import library
@@ -119,6 +119,11 @@ def status() -> dict[str, Any]:
                  "closed": [f"{k}：{v}" for k, v in scope.SCOPES.items() if k not in on],
                  "never": "行情、财务筛选结果、券商研报、调研纪要不提供给助手",
                  "today": today().isoformat()}, ["工作台本机设置"])
+
+
+def get_workflow(name: str, target: str = "") -> dict[str, Any]:
+    """步骤是程序自带的文字，不含用户的数据，所以不看开关；照着做时用到的查询各自再查。"""
+    return _out({"name": name, "steps": workflows.steps(name, target, today())}, ["工作台内置的研究流程"])
 
 
 # ---------------------------------------------------------------- 研究笔记
