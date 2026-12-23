@@ -1,6 +1,7 @@
 """财务数据更新（modules/wb）：在副本上算、备份后替换、失败和断电后恢复、只有数据库也能生成。"""
 
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -198,6 +199,26 @@ def test_build_from_database_only(client, root, tmp_path):
     assert db.read_bytes() == before and [p.name for p in db.parent.iterdir()] == [db.name]
     assert watcher.check_once() == "unchanged"
     assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
+
+
+def test_reads_again_after_old_program(client, root):
+    """原程序导入过的取数表，工作台还要再读一次；自己读过的不重复读。"""
+    import duckdb
+
+    path = root / pipeline.WIND
+    refresh(path, dt.date(2026, 12, 22), 1.1)
+    con = duckdb.connect(str(root / pipeline.DB))
+    con.execute("insert into file_log values (?,?,?,?,now()::timestamp)", [hashlib.sha256(path.read_bytes()).hexdigest(), path.name, "Wind取数表", "旧"])
+    con.close()
+    _sources(client, finance_db=root / pipeline.DB)
+    for _ in range(2):
+        info = _run(client, "fin.update")
+        assert info["status"] == "succeeded", (info["error"], info["details"])
+    con = duckdb.connect(str(root / pipeline.DB), read_only=True)
+    days = con.execute("select count(*) from mkt_snap where trade_date='2026-12-22'").fetchone()[0]
+    logs = con.execute("select count(*) from file_log where kind='Wind取数表' and result<>'旧'").fetchone()[0]
+    con.close()
+    assert days > 0 and logs == 1
 
 
 def test_new_columns(client, root):
