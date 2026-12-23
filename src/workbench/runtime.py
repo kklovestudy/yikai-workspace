@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import sys
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -15,18 +16,32 @@ from workbench.utils.fileio import atomic_write_text
 
 APP_ID = "invest-workbench"
 PORT_SPAN = 20  # 默认端口被占用时本次运行最多往后顺延几个
+DRAIN_TIMEOUT = 30.0  # 退出时最多等任务多久；stop 命令要等得比它长
 
 
 def lock_file() -> Path:
     return env_dir() / "workbench.lock"
 
 
+class LockUnreadable(RuntimeError):
+    """锁文件在，但读不出来（多半被杀毒软件短暂占用）：不知道有没有实例在跑，不能当成没有。"""
+
+
 def read_lock() -> dict | None:
-    try:
-        data = json.loads(lock_file().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) and "port" in data else None
-    except (OSError, ValueError):
-        return None
+    """没有锁文件或内容不是锁 → None；一直读不了 → LockUnreadable。"""
+    delay = 0.05
+    for attempt in range(6):  # 合计约 1.5 秒
+        try:
+            data = json.loads(lock_file().read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) and "port" in data else None
+        except (FileNotFoundError, ValueError):
+            return None
+        except OSError as e:
+            if attempt == 5:
+                raise LockUnreadable(f"读不了 {lock_file()}：{e}") from e
+            time.sleep(delay)
+            delay *= 2
+    return None
 
 
 def write_lock(port: int, token: str | None = None) -> None:
@@ -50,7 +65,10 @@ def write_lock(port: int, token: str | None = None) -> None:
 def clear_lock(only_pid: int | None = None) -> None:
     """only_pid 给定时只删自己写的锁，避免误删后来启动的实例的锁。"""
     if only_pid is not None:
-        cur = read_lock()
+        try:
+            cur = read_lock()
+        except LockUnreadable:
+            return  # 核对不了是不是自己的就留着；残留的锁下次启动会清掉
         if cur and cur.get("pid") != only_pid:
             return
     try:
@@ -73,7 +91,8 @@ def probe_health(port: int, timeout: float = 0.5) -> bool:
 
 
 def running_instance_port() -> int | None:
-    """锁文件在且探活通过 → 返回端口；锁是断电或强杀留下的残留 → 清掉并返回 None。"""
+    """锁文件在且探活通过 → 返回端口；锁是断电或强杀留下的残留 → 清掉并返回 None。
+    锁文件读不了时抛 LockUnreadable。"""
     lock = read_lock()
     if not lock:
         if lock_file().exists():

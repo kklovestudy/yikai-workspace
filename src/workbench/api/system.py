@@ -12,7 +12,7 @@ from workbench import PROGRAM_DIR, app_version
 from workbench.api.deps import StateDep
 from workbench.apps import AppStatus, app_statuses
 from workbench.env import env_dir
-from workbench.runtime import APP_ID
+from workbench.runtime import APP_ID, DRAIN_TIMEOUT
 from workbench.state import SourceStatus
 
 router = APIRouter(prefix="/api")
@@ -77,7 +77,7 @@ def shutdown(request: Request) -> dict:
     busy = [r.id for r in app.state.tasks.runs(20) if r.status in ("queued", "running")]
 
     def _bye() -> None:
-        app.state.tasks.shutdown(timeout=30)
+        app.state.tasks.shutdown(timeout=DRAIN_TIMEOUT)
         app.state.bus.close()
         app.state.request_shutdown()
 

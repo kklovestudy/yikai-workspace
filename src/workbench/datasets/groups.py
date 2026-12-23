@@ -4,14 +4,18 @@
 否则会出现主表是新的、季报跟踪是旧的这种撕裂。所以回滚以组为单位：
 
 - 找出组内当前版本里最新的一次运行（按 _manifest.json 的 run_id；没有 run_id 的按单表算）；
-- 这次运行写出的所有表一起指回各自的上一份；任何一张没有上一份就整组不动，返回原因。
+- 这次运行写出的所有表一起指回各自的上一份；任何一张没有上一份就整组不动，返回原因；
+  切到一半失败，已经退回的表切回原版本。和同组任务的互斥由调用方负责（TaskManager.hold_group）。
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from workbench.datasets.store import DatasetError
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -74,5 +78,21 @@ def rollback_group(store, key: str) -> dict:
     if missing:
         raise DatasetError(f"上次{g.action}写出的 {len(ids)} 张表里有 {len(missing)} 张没有更早的版本"
                            f"（{'、'.join(missing[:4])}），为免数据前后不一致，整组都不回滚")
-    done = {ds: store.rollback(ds) for ds in ids}
+    before = {ds: store.read_current(ds) for ds in ids}
+    done: dict[str, str] = {}
+    try:
+        for ds in ids:
+            done[ds] = store.rollback(ds)
+    except Exception as e:
+        stuck = []
+        for ds in reversed(ids):
+            try:
+                if store.read_current(ds) != before[ds]:
+                    store.restore(ds, before[ds])
+            except Exception:  # 继续切回其余的表
+                log.exception("%s 没能切回回滚前的版本", ds)
+                stuck.append(ds)
+        left = (f"但 {'、'.join(stuck)} 没能切回原版本，请在数据中心核对版本" if stuck
+                else "整组保持回滚前的版本")
+        raise DatasetError(f"回滚{g.label}失败，{left}：{e}") from e
     return {"group": g.key, "run_id": run_id, "rolled_back": done}

@@ -7,6 +7,7 @@ import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,6 +51,8 @@ def test_开着系统代理也能探活和退出(isolated_env, monkeypatch):
 
     class H(BaseHTTPRequestHandler):
         def _ok(self):
+            # 请求体要读掉再回应，否则 Windows 上关连接时偶发复位
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             seen.append((self.command, self.path))
             self.send_response(200)
             self.end_headers()
@@ -159,3 +162,68 @@ def test_停止时等后台进程真正退出(isolated_env, monkeypatch):
     finally:
         p.kill()
         p.wait()
+
+
+def test_后台收任务要三十秒_stop不能提前强杀(isolated_env, monkeypatch):
+    """网页“退出”接口最多等任务 30 秒才关端口；stop 等得比它短，就会在写数据的半途强杀进程。"""
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    closed_at = 33.0  # 30 秒等任务，加 uvicorn 收尾
+    killed = []
+    monkeypatch.setattr(launcher, "time", clock)
+    monkeypatch.setattr(launcher, "read_lock", lambda: {"pid": 1, "port": 1, "token": "t"} if now[0] <= closed_at + 5 else None)
+    monkeypatch.setattr(launcher, "probe_health", lambda *a, **k: now[0] < closed_at)
+    monkeypatch.setattr(launcher, "_request_shutdown", lambda *a: True)
+    monkeypatch.setattr(launcher, "_process_handles", lambda pids: [])
+    monkeypatch.setattr(launcher.os, "kill", lambda *a: killed.append(a))
+    assert launcher.stop() == 0
+    assert not killed
+
+
+def _unreadable(monkeypatch, times=None):
+    """读锁文件时报占用；times 给定时只报这么多次。"""
+    real, left = Path.read_text, [times]
+
+    def read_text(self, *a, **k):
+        if self == runtime.lock_file() and left[0] != 0:
+            if left[0] is not None:
+                left[0] -= 1
+            raise PermissionError(13, "文件被占用")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_锁文件一时读不了_重试后照常读到(isolated_env, monkeypatch):
+    runtime.write_lock(port=1)
+    _unreadable(monkeypatch, times=2)
+    assert runtime.read_lock()["port"] == 1
+
+
+def test_锁文件一直读不了_不能说没有在运行_也不能删(isolated_env, monkeypatch, capsys):
+    runtime.write_lock(port=1)
+    _unreadable(monkeypatch)
+    assert launcher.stop() == 1
+    assert "工作台没有在运行" not in capsys.readouterr().out
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("不能再起一个实例"))
+    assert launcher.start(no_browser=True) == 1
+    runtime.clear_lock(only_pid=os.getpid() + 1)
+    assert runtime.lock_file().exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="独占打开文件是 Windows 的行为")
+def test_别的程序独占打开锁文件时_stop不能说没有在运行(isolated_env, capsys):
+    import ctypes
+    from ctypes import wintypes
+
+    runtime.write_lock(port=1)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    handle = k32.CreateFileW(str(runtime.lock_file()), 0x80000000, 0, None, 3, 0, None)  # 不共享
+    assert handle != wintypes.HANDLE(-1).value
+    try:
+        assert launcher.stop() == 1
+        assert "工作台没有在运行" not in capsys.readouterr().out
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(handle))
+    assert runtime.lock_file().exists()

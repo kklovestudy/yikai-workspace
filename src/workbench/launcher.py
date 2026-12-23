@@ -29,6 +29,8 @@ from pathlib import Path
 from workbench import PROGRAM_DIR, app_version, shortcut
 from workbench.env import EnvError, env_dir, load_env, logs_dir
 from workbench.runtime import (
+    DRAIN_TIMEOUT,
+    LockUnreadable,
     clear_lock,
     local_opener,
     pick_port,
@@ -105,12 +107,12 @@ def serve(port: int | None, dev: bool) -> int:
     _setup_logging(interactive)
     log = logging.getLogger("workbench")
 
-    if not dev:
-        other = running_instance_port()
-        if other:
-            print(f"工作台已在运行：http://127.0.0.1:{other}", file=sys.stderr)
-            return 3
     try:
+        if not dev:
+            other = running_instance_port()
+            if other:
+                print(f"工作台已在运行：http://127.0.0.1:{other}", file=sys.stderr)
+                return 3
         if port is None:
             port = pick_port(load_env().port)
         token = secrets.token_urlsafe(32)
@@ -229,7 +231,10 @@ def _fail(message: str) -> int:
 def start(no_browser: bool = False) -> int:
     if no_browser:
         os.environ["WORKBENCH_NO_BROWSER"] = "1"
-    running = running_instance_port()
+    try:
+        running = running_instance_port()
+    except LockUnreadable as e:
+        return _fail(f"启动失败：{e}。过一会儿再试。")
     if running:
         print(f"工作台已在运行，打开窗口：http://127.0.0.1:{running}/")
         open_window(running)
@@ -314,9 +319,12 @@ def _wait_down(port: int, seconds: float) -> bool:
 def _wait_lock_cleared(pid: int, seconds: float) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        lock = read_lock()
-        if not lock or int(lock.get("pid", 0)) != pid:
-            return True
+        try:
+            lock = read_lock()
+            if not lock or int(lock.get("pid", 0)) != pid:
+                return True
+        except LockUnreadable:
+            pass  # 读不了不代表已经删掉
         time.sleep(0.2)
     return False
 
@@ -349,7 +357,11 @@ def _wait_exited(handles: list[int], seconds: float) -> None:
 
 def stop() -> int:
     """先走和“退出工作台”按钮相同的优雅停机；超时才强制结束进程。"""
-    lock = read_lock()
+    try:
+        lock = read_lock()
+    except LockUnreadable as e:
+        print(f"无法确认工作台是否在运行，没有做任何操作。{e}。过一会儿再试，或在网页右上角“退出工作台”。")
+        return 1
     if not lock:
         print("工作台没有在运行")
         return 0
@@ -362,7 +374,9 @@ def stop() -> int:
     handles = _process_handles([pid, int(lock.get("launcher_pid", 0))])
     # 端口关闭后服务进程还要跑完停机收尾（结束后台线程、取消任务），最后才删 workbench.lock；
     # 等它删掉再返回，否则紧接着的启动或检查会看到还没删的锁。超时就按没能正常退出处理。
-    if token and _request_shutdown(port, token) and _wait_down(port, 15) and _wait_lock_cleared(pid, 15):
+    # 端口要等任务收完才关（最多 DRAIN_TIMEOUT），等得短了会在写数据的半途强杀进程
+    if (token and _request_shutdown(port, token) and _wait_down(port, DRAIN_TIMEOUT + 10)
+            and _wait_lock_cleared(pid, 15)):
         _wait_exited(handles, 10)  # 进程退完才放开程序目录，之后才能更新或改名
         print("工作台已退出")
         return 0
