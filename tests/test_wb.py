@@ -150,6 +150,9 @@ a = calc.fin_wide(con, ["net_profit_parent", "equity_parent", "other_equity"])
 a = a[a["q"] == 4]
 partial = bool(calc.common_equity(a, 5)["equity_parent"].equals(a["equity_parent"]))  # 缺一年就都不剔除
 put(2026, 9, 30, equity_parent=1000, other_equity=200)
+from workbench.modules.wb.core import pbroe
+pbroe.sync_live(con, p)
+live = con.execute("select mv / pb from pbroe_pb where code=? and source='wind_snap' order by month_end desc limit 1", [code]).fetchone()[0]
 pb = calc.master(con, p)["master"].set_index("code").loc[code]
 pb = bool(abs(pb["PB"] - pb["market_cap"] / 800) < 1e-9)
 def ytd(year, *v):
@@ -167,7 +170,7 @@ forecast = {
 }
 print(json.dumps({
     "first": first, "flat": flat, "tpl": bool((m["兑现型_模板规则"] & ~m["L/E3_mid"].between(0.8, 1.3)).sum() == 0), "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
-    "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "partial": partial, "pb": pb, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "partial": partial, "live": round(live, 6), "pb": pb, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
 }, ensure_ascii=False))
@@ -182,7 +185,7 @@ def test_fixed_formulas(root):
     assert d["net"] == 100 + 50 - 60 - 20 - 10 - 5 and d["bank_blank"]  # 短期借款、一年内到期的也要扣
     # 含中期分红；封顶 100%；没有派息按 0；亏损不算。整列没有股息率时退回年报口径
     assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None], [0.16, 0, 0.3, None]]
-    assert d["partial"] and d["pb"]
+    assert d["partial"] and d["pb"] and d["live"] == 800
     assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, None], "q4_loss": [50, d["forecast"]["q4_loss"][1]]}
     assert d["flat"] == [1] * 5 and d["tpl"]
     assert d["first"] == [1.004, 0.5, 0.415, 0.167, 0.5]  # 跨年时连续；填“否”用固定值
