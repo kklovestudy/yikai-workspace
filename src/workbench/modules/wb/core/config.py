@@ -142,6 +142,10 @@ ITEMS = [
     Item("dps_pretax", "每股股利(税前)", "元", "ratio", "ths_dividend_ps_stock", "period1", 1.0, wind="div_cashbeforetax"),
     Item("payout_ratio", "现金分红比例", "%", "ratio", "ths_dividend_ratio_stock", "period1", 1.0),
     Item("operating_profit", "营业利润", "亿元", "flow", "", wind="is_opprofit"),
+    # 优先股、永续债是其他权益工具的明细，从净资产里扣除时只用合计
+    Item("other_equity", "其他权益工具", "亿元", "stock", "", wind="bs_other_equity_instruments"),
+    Item("other_equity_pref", "其他权益工具:优先股", "亿元", "stock", "", wind="bs_other_equity_instruments_PRE"),
+    Item("other_equity_perp", "其他权益工具:永续债", "亿元", "stock", "", wind="bs_perpetual_debt"),
     # 以下只来自旧库（无 iFinD 代码）
     Item("net_working_capital", "净营运资本(旧库口径)", "亿元", "stock", ""),
     Item("roe_deducted", "ROE(扣非/加权)", "%", "ratio", ""),

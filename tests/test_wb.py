@@ -177,6 +177,12 @@ def test_new_columns(client, root):
 
     wb = openpyxl.load_workbook(path)
     assert "fin:operating_profit" in [c.value for c in wb["财务"][5]]
+    for page in ("财务", "财务-年报"):  # 其他权益工具：合计、优先股、永续债，报告期跟 C2 走
+        ws = wb[page]
+        cells = [c for c in ws[5] if str(c.value).startswith("fin:other_equity")]
+        assert [ws.cell(4, c.column).value for c in cells] == [
+            "bs_other_equity_instruments", "bs_other_equity_instruments_PRE", "bs_perpetual_debt"]
+        assert all('"rptDate="&TEXT($C$2,"yyyymmdd")' in ws.cell(6, c.column).value for c in cells)
     ws = wb["行情"]
     cell = next(c for c in ws[5] if c.value == "mkt:amount_nd")
     assert ws.cell(2, cell.column).value == 120
@@ -186,11 +192,19 @@ def test_new_columns(client, root):
     wb.save(path)
 
     refresh(path, dt.date(2026, 12, 22), 1.1)
+    wb = openpyxl.load_workbook(path)
+    ws = wb.create_sheet("财务")
+    for row in ([], [None, None, dt.datetime(2026, 9, 30)], [], [], ["导入键", None, "fin:other_equity", "fin:other_equity_perp"],
+                ["601398.SH", None, 3000.0, 2500.0], ["600519.SH", None, None, None]):
+        ws.append(row)
+    wb.save(path)
     info = _run(client, "fin.update")
     assert info["status"] == "succeeded", (info["error"], info["details"])
     con = duckdb.connect(str(root / pipeline.DB), read_only=True)
     got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m' and trade_date='2026-12-22'").fetchone()
+    other = con.execute("select code, item, value from fin_fact where item like 'other_equity%' order by item").fetchall()
     con.close()
+    assert other == [("601398.SH", "other_equity", 3000.0), ("601398.SH", "other_equity_perp", 2500.0)]  # 没有的留空，不当 0
     assert got == (3, 6.0)  # 360 万万元 ÷ 60 天 = 6 亿元
 
 
