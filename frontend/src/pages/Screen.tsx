@@ -48,7 +48,7 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
     case "narrative":
       return `市值反推终局利润 L：E1~E3 一致预期 → ${p.N} 年等比过渡 → 永续（g=${p.g}）；折现率 ${pct(p.r_low)} / ${pct(p.r_mid)} / ${pct(p.r_high)}；mode_mid 为空的不参与（含 ST）`;
     case "quarterly":
-      return `最新报告期；外推/一致预期 > 105% 记为超预期，< 95% 记为不及预期。完成度 = YTD 归母 ÷ 当年一致预期`;
+      return `最新报告期；外推全年 = 今年累计 + 去年剩余季度利润 × √今年累计同比倍数；与一致预期的差距超过这家公司往年的外推误差，才记为超预期或不及预期。完成度 = YTD 归母 ÷ 当年一致预期`;
     case "pbroe": {
       const r = (m["PB-ROE"]?.参数 ?? {}) as Record<string, any>;
       return `样本池：${r.行业 ?? ""}，总市值 ≥ ${r["市值下限(亿)"] ?? ""} 亿；双低 = PB、ROE 都在自身历史 ${pct(r.分位阈值 ?? 0)} 分位以下（至少 ${r.最少月数 ?? ""} 个月样本）；调仓日每年 4/8/10 月末；档案建档后不再改写`;
@@ -177,6 +177,7 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
         { key: "去年同期完成度", label: "去年同期完成度", fmt: "pct" },
         { key: "剩余需完成", label: "剩余需完成", fmt: "yi" }, { key: "剩余期隐含同比", label: "剩余期隐含同比", fmt: "spct" },
         { key: "季节性外推全年", label: "外推全年", fmt: "yi" }, { key: "外推/一致预期", label: "外推/一致预期", fmt: "pct" },
+        { key: "外推误差", label: "往年外推误差", fmt: "pct", tip: "前三年同一报告期，外推与实际全年利润相差的中位数；至少两年，不低于 5%" },
         { key: "_beat", label: "判断", fmt: "text" }];
     case "chip":
       return [{ key: "name", label: "股票", fmt: "text" }, { key: "类型", label: "类型", fmt: "text" },
@@ -199,7 +200,7 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
   const cov = covQ.data?.ok ? covQ.data.rows : undefined;
   const all = useMemo(() => {
     const rows = rowsOf(data);
-    if (view === "quarterly") for (const r of rows) r._beat = beatTag(r["外推/一致预期"]);
+    if (view === "quarterly") for (const r of rows) r._beat = beatTag(r["外推/一致预期"], r["外推误差"]);
     return withCoverage(rows, cov);
   }, [data, view, cov]);
   const inds = useMemo(() => industries(all), [all]);

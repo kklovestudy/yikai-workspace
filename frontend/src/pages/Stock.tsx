@@ -299,6 +299,7 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
             {kv("完成度 / 去年同期", null, "text")}
             <dd style={{ gridColumn: 2, marginTop: -22 }}>{fmt(qt.完成度, "pct")} / {fmt(qt.去年同期完成度, "pct")}</dd>
             {kv("外推/一致预期", qt["外推/一致预期"], "pct")}
+            {kv("往年外推误差", qt["外推误差"] ?? null, "pct")}
             {kv("剩余期隐含同比", qt.剩余期隐含同比, "spct")}
           </dl>
         </div>

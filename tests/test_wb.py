@@ -107,8 +107,20 @@ import pandas as pd
 x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "close": [10.0] * 4, "total_shares": [250.0] * 4,
                   "payout_ratio_2025": [16, 1950, 30, None], "dps_pretax_2025": [None] * 4})
 pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None))]
+def ytd(year, *v):
+    return [{"code": "x", "year": year, "q": q, "net_profit_parent": n} for q, n in zip((1, 2, 3, 4), v)]
+w = [*ytd(2020, 10, 20, 30, 40), *ytd(2021, 10, 20, 30, 40), *ytd(2022, 10, 20, 30, 40), *ytd(2023, 10, 20, 30, 40)]
+def fc(*rows):
+    f = calc.forecast_year(pd.DataFrame([*w, *rows]))
+    r = f[f["year"] == rows[-1]["year"]].iloc[-1]
+    return [None if pd.isna(v) else round(v, 4) for v in (r["外推"], r["外推误差"])]
+forecast = {
+    "up": fc(*ytd(2024, 10, 20, 43.2)),                                # 同比 1.44 倍，剩余 10 × 1.2
+    "impaired": fc(*ytd(2024, 10, 20, 30, 12), *ytd(2025, 10, 20, 30)),  # 去年四季度大额减值，剩余用三年中位数
+    "loss": fc(*ytd(2024, -5)), "ly_loss": fc(*ytd(2024, -5, -5, -5, 5), *ytd(2025, 10)), "annual": fc(*ytd(2024, 10, 20, 30, 50)),
+}
 print(json.dumps({
-    "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "forecast": forecast, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
 }, ensure_ascii=False))
@@ -123,6 +135,7 @@ def test_fixed_formulas(root):
     assert d["net"] == 100 + 50 - 60 - 20 - 10 - 5 and d["bank_blank"]  # 短期借款、一年内到期的也要扣
     # 含中期分红；封顶 100%；没有派息按 0；亏损不算。整列没有股息率时退回年报口径
     assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None]]
+    assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, 0.05]}
     assert "资产负债率" in d["series"]
     assert not {"经营现金流/归母", "ROE(期末)"} & set(d["series"])  # 负数除以负数不显示
     assert d["vol_years"] == [6, 6] and d["real_years"] == [1, 1]  # 别家先发年报，不影响这家的窗口

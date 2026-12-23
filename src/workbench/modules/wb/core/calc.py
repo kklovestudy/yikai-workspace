@@ -263,10 +263,39 @@ def master(con, p: Params) -> dict:
 
 
 # ================================================================ 季报跟踪
+def forecast_year(w: pd.DataFrame) -> pd.DataFrame:
+    """按已披露季报外推全年归母净利，并给出这家公司往年用同样方法的误差。
+
+    全年 = 今年累计 + 去年剩余季度利润 × √(今年累计 ÷ 去年同期累计)，同比倍数限在 0~2。开方是因为前几个季度的
+    增速通常不会全部延续。去年同期完成度不在 15%~100% 的（四季度大额减值等），剩余季度利润改用近三年中位数。
+    去年同期亏损的不外推；今年累计亏损的，按剩余季度不赚不亏算。
+    外推误差 = 前三年同一报告期 |外推 ÷ 实际 − 1| 的中位数，至少两年、不低于 5%。
+    """
+    x = w[["code", "year", "q", "net_profit_parent"]].rename(columns={"net_profit_parent": "ytd"})
+    x = x.merge(x[x["q"] == 4][["code", "year", "ytd"]].rename(columns={"ytd": "fy"}), on=["code", "year"], how="left")
+    hist = x[["code", "year", "q", "ytd", "fy"]]
+    for k in (1, 2, 3):
+        x = x.merge(hist.assign(year=hist["year"] + k).rename(columns={"ytd": f"ytd{k}", "fy": f"fy{k}"}),
+                    on=["code", "year", "q"], how="left")
+    rest = pd.concat([x[f"fy{k}"] - x[f"ytd{k}"] for k in (1, 2, 3)], axis=1)
+    done = x["ytd1"] / positive(x["fy1"])
+    left = rest.iloc[:, 0].where(done.between(0.15, 1), rest.median(axis=1).where(rest.notna().sum(axis=1) >= 2))
+    x["外推"] = x["ytd"] + left * np.sqrt((x["ytd"] / positive(x["ytd1"])).clip(0, 2))
+    x.loc[x["q"] == 4, "外推"] = x["ytd"]
+    past = x[(x["q"] < 4) & (x["fy"] > 0)]
+    past = past.assign(e=(past["外推"] / past["fy"] - 1).abs())[["code", "year", "q", "e"]].dropna()
+    err = pd.concat([past.assign(year=past["year"] + k) for k in (1, 2, 3)]) \
+        .groupby(["code", "year", "q"])["e"].agg(["median", "count"]).reset_index()
+    x = x.merge(err, on=["code", "year", "q"], how="left")
+    x["外推误差"] = x["median"].where(x["count"] >= 2).clip(lower=0.05)
+    x.loc[x["q"] == 4, "外推误差"] = 0.05  # 年报就是实际数，不用外推
+    return x[["code", "year", "q", "外推", "外推误差"]]
+
+
 def quarterly_tracking(con, p: Params, w: pd.DataFrame | None = None) -> pd.DataFrame:
     """最新报告期：单季同比、YTD 对全年一致预期的完成度（与去年同期季节性对比）。"""
     if w is None:
-        w = fin_wide(con, ["revenue", "net_profit_parent", "operating_cash_flow"], since=dt.date.today().year - 3)
+        w = fin_wide(con, ["revenue", "net_profit_parent", "operating_cash_flow"], since=dt.date.today().year - 6)
     sq = single_quarter(w)
     latest = w.groupby("code")["period"].max().rename("最新报告期").reset_index()
     cur = w.merge(latest, left_on=["code", "period"], right_on=["code", "最新报告期"])
@@ -300,7 +329,7 @@ def quarterly_tracking(con, p: Params, w: pd.DataFrame | None = None) -> pd.Data
     t["剩余需完成"] = t["当年一致预期"] - t["YTD归母净利"]
     rem_ly = t["去年全年归母净利"] - t["去年同期YTD归母净利"]
     t["剩余期隐含同比"] = np.where((rem_ly > 0) & (t["q"] < 4), t["剩余需完成"] / rem_ly - 1, np.nan)
-    t["季节性外推全年"] = np.where(t["去年同期完成度"] > 0.15, t["YTD归母净利"] / t["去年同期完成度"], np.nan)
+    t = t.merge(forecast_year(w).rename(columns={"外推": "季节性外推全年"}), on=["code", "year", "q"], how="left")
     t["外推/一致预期"] = np.where(t["当年一致预期"] > 0, t["季节性外推全年"] / t["当年一致预期"], np.nan)
     return t
 

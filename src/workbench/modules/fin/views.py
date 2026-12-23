@@ -282,11 +282,15 @@ def _series_pivot(fs: pd.DataFrame, freq: str, order: list[str], last: int | Non
     return {"periods": [p.isoformat() for p in periods], "items": items}
 
 
-def beat_tag(x: float | None) -> str:
-    """季报跟踪的超预期判断：外推/一致预期 > 105% 超预期，< 95% 不及预期。"""
-    if x is None or (isinstance(x, float) and not math.isfinite(x)):
+def beat_tag(row: dict | None) -> str:
+    """季报跟踪的超预期判断：外推与一致预期的差距超过这家公司往年的外推误差才算，历史不足两年的不判断。
+
+    旧方式导入的结果没有“外推误差”列，按 5%。
+    """
+    x, err = (row or {}).get("外推/一致预期"), (row or {}).get("外推误差", 0.05)
+    if x is None or err is None or not math.isfinite(x) or not math.isfinite(err):
         return ""
-    return "超预期" if x > 1.05 else "不及预期" if x < 0.95 else "符合预期"
+    return "超预期" if x > 1 + err else "不及预期" if x < 1 - err else "符合预期"
 
 
 def screen_hits(main: dict | None, quarterly: dict | None, pb_cur: pd.DataFrame) -> list[dict]:
@@ -303,7 +307,7 @@ def screen_hits(main: dict | None, quarterly: dict | None, pb_cur: pd.DataFrame)
             hits.append({"view": "narrative", "label": "叙事反算", "detail": main["叙事类型"]})
     x = (quarterly or {}).get("外推/一致预期")
     if x is not None:
-        hits.append({"view": "quarterly", "label": "季报跟踪", "detail": f"{beat_tag(x)}（外推/一致预期 {x:.0%}）"})
+        hits.append({"view": "quarterly", "label": "季报跟踪", "detail": f"{beat_tag(quarterly) or '历史不足，不判断'}（外推/一致预期 {x:.0%}）"})
     for r in pb_cur.itertuples(index=False):
         hits.append({"view": "pbroe", "label": "PB-ROE", "detail": f"{str(r.组别)[:1]} 组 · {r.类型}"})
     return hits
@@ -338,7 +342,7 @@ def cross_signals(data: FinData, codes: list[str]) -> dict[str, dict]:
         arch = pc[pc["类型"] == "调仓（已建档）"] if len(pc) else pc
         out[c] = {
             "hits": [h for h in screen_hits(r, None, pc)],
-            "beat": beat_tag(x),
+            "beat": beat_tag(qr),
             "beat_ratio": x,
             "beat_period": (qr or {}).get("period"),
             "pb": (r or {}).get("PB"),
