@@ -22,10 +22,8 @@ export function QuickFacts({ code: raw }: { code: string }) {
   const d = stock.data, last = quote.data?.last;
   const p = primaryProfile(kb.data, code);
   const next = nextCatalyst(p);
-  // 换股时接口先留着上一只的数据，代码对不上就当作还在读取
-  const fresh = d && (d.security.code === code || d.security.hk_code === code || d.security.a_code === code);
   if (stock.error && !p && !last) return <small className="muted">{(stock.error as Error).message}</small>;
-  if (!fresh && !stock.error) return <small className="muted">读取中…</small>;
+  if (!d && !stock.error) return <small className="muted">读取中…</small>;
   return (
     <div className="fin">
       <b>{d?.security.name || p?.company || code}</b> <small>{code}{d?.security.sw_l1 ? ` ${d.security.sw_l1}` : ""}</small>

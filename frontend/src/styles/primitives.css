@@ -29,9 +29,14 @@ h1 { font-size: 20px; font-weight: 600; line-height: 1.25; font-family: var(--fo
 h2 { font-size: 15px; font-weight: 600; }
 h3 { font-size: 13.5px; font-weight: 600; }
 small, .muted { color: var(--soft); }
+.note { font-size: 12px; color: var(--soft); }
 code { font-family: var(--font-mono); font-size: 12.5px; background: var(--chip); padding: 0 4px; border-radius: 3px; }
 ::selection { background: var(--hl); }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+/* Chrome 121 以前不认上面两个属性（统信自带的是 87），深色下会露出白色滚动条；新版认了上面的就忽略下面这几条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 
 .linkbtn { border: 0; background: transparent; box-shadow: none; padding: 0; min-height: 0; color: var(--link); text-align: left; font-size: inherit; }
 .linkbtn:hover { text-decoration: underline; background: transparent; }
@@ -102,6 +107,7 @@ code { font-family: var(--font-mono); font-size: 12.5px; background: var(--chip)
 .fs button.sel { background: var(--hl); }
 .fs button small { margin-left: auto; }
 .err-text { color: var(--claret); font-size: 13px; }
+.warn-text { color: var(--amber); }
 
 @media (max-width: 900px) { .wrow { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -49,11 +49,12 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
       ...(data.research ?? [])
         .filter((r) => !data.stocks.some((s) => s.code === r.code))
         .map((r) => ({
-          key: `r:${r.vault}:${r.code}`,
+          key: `r:${r.vault}:${r.code ?? r.company}`,
           group: "研究",
           label: `${r.company}  ${r.code ?? ""}`,
           sub: [r.vault, r.industry, r.rating].filter(Boolean).join(" · "),
-          go: `/stock/${encodeURIComponent(r.code ?? "")}?tab=res`,
+          // 没写代码的公司没有个股页，去知识库的评级表
+          go: r.code ? `/stock/${encodeURIComponent(r.code)}?tab=res` : "/kb?tab=ratings",
           code: r.code ?? undefined,
         })),
       ...(data.docs ?? []).map((d) => ({

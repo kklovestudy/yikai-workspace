@@ -59,6 +59,17 @@ export function PickBar({ view, pick }: { view: FinView | "quant"; pick: Pick })
   );
 }
 
+/** 加自选 / 移出自选。用的地方要给 key={code}：换股时出错提示跟着清掉。 */
+export function WatchButton({ code, watched, onText, offText, title }: { code: string; watched: boolean; onText: string; offText: string; title?: string }) {
+  const watch = useWatch();
+  return (
+    <>
+      <button disabled={watch.isPending} title={title} onClick={() => watch.mutate({ code, on: !watched })}>{watched ? onText : offText}</button>
+      {watch.error && <small className="err-text">{(watch.error as Error).message}</small>}
+    </>
+  );
+}
+
 /** 已在自选的股票改分组。 */
 export function GroupSelect({ code, group }: { code: string; group: string }) {
   const watch = useWatch();

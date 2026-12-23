@@ -14,6 +14,7 @@ import { useListCtx } from "../store/listctx";
 import { usePeek } from "../store/peek";
 import { FindingsPanel } from "../board/Findings";
 import { SummaryCards, Thermo } from "../board/Summary";
+import { CompanyLink } from "../components/CompanyLink";
 
 export function Home() {
   const { data: s } = useSystemStatus();
@@ -157,8 +158,8 @@ function SpaceBoard({ b }: { b: Brief }) {
             </thead>
             <tbody>
               {shown.slice(0, 15).map((r) => (
-                <tr key={`${r.vault}/${r.code}`} className="go" title="点一下看快览" onClick={() => usePeek.getState().setDrawer(r.code ?? null)}>
-                  <td className="l"><a onClick={(e) => { e.stopPropagation(); open(r); }}>{r.company}</a><small>{r.code}</small></td>
+                <tr key={`${r.vault}/${r.code ?? r.company}`} className={r.code ? "go" : ""} title={r.code ? "点一下看快览" : undefined} onClick={() => usePeek.getState().setDrawer(r.code ?? null)}>
+                  <td className="l">{r.code ? <a onClick={(e) => { e.stopPropagation(); open(r); }}>{r.company}</a> : r.company}<small>{r.code}</small></td>
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                   <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                   <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
@@ -183,7 +184,7 @@ function SpaceBoard({ b }: { b: Brief }) {
 function CatRow({ c }: { c: BriefCatalyst }) {
   return (
     <div>
-      <span style={{ minWidth: "6em" }}><Link to={`/stock/${encodeURIComponent(c.code)}?tab=res`}>{c.company}</Link></span>
+      <span style={{ minWidth: "6em" }}><CompanyLink code={c.code}>{c.company}</CompanyLink></span>
       <span style={{ flex: 1 }}>
         {c.overdue && <span className="pill a">待核查</span>} {c.event}
         <small className="muted"> · {c.date_raw}{c.status ? ` · ${c.status}` : ""}</small>
@@ -231,7 +232,7 @@ function ChangeFeed({ b }: { b: Brief }) {
         {ch.rows.map((r, i) => (
           <div key={i}>
             <span className={`pill ${dirClass(r.direction)}`} title={r.direction_raw}>{dirText(r.direction, r.direction_raw)}</span>
-            <span style={{ minWidth: "6em" }}><Link to={`/stock/${encodeURIComponent(r.code)}?tab=res`}>{r.company}</Link></span>
+            <span style={{ minWidth: "6em" }}><CompanyLink code={r.code}>{r.company}</CompanyLink></span>
             <span style={{ flex: 1 }}>{r.title || <span className="muted">（无标题）</span>}</span>
             <small className="muted">{r.date.slice(5)}</small>
           </div>

@@ -199,7 +199,7 @@ function ImportDialog({ onClose, types, industries, preset }: { onClose: () => v
                     <MetaSummary m={x.meta} onEdit={() => setItems((xs) => xs.map((y) => (y.key === x.key ? { ...y, open: true } : y)))} />
                   )}
                   {x.info.guess.basis.length > 0 && <small className="muted">识别依据：{x.info.guess.basis.join("；")}</small>}
-                  {metaProblem(x.meta) && <small className="dn">{metaProblem(x.meta)}</small>}
+                  {metaProblem(x.meta) && <small className="err-text">{metaProblem(x.meta)}</small>}
                 </>
               )}
             </div>
@@ -238,7 +238,7 @@ function EditDialog({ doc, onClose, types, industries }: { doc: Doc; onClose: ()
         <MetaFields m={m} set={setM} types={types} industries={industries} />
         {act.error && <div className="banner err"><span>{(act.error as Error).message}</span></div>}
         <div className="act">
-          {p && <small className="dn" style={{ marginRight: "auto" }}>{p}</small>}
+          {p && <small className="err-text" style={{ marginRight: "auto" }}>{p}</small>}
           <button onClick={onClose}>取消</button>
           <button className="pri" disabled={!!p || act.isPending} onClick={() => act.mutate({ kind: "patch", id: doc.id, meta: m }, { onSuccess: onClose })}>保存</button>
         </div>
@@ -284,7 +284,10 @@ function PreviewDialog({ doc, onClose, onOpen }: { doc: Doc; onClose: () => void
         ) : md.error ? (
           <div className="banner err"><span>{(md.error as Error).message}</span></div>
         ) : !md.data ? <small className="muted">读取中…</small> : (
-          <div className="mdv onepager" style={{ maxHeight: "74vh", overflow: "auto" }} dangerouslySetInnerHTML={{ __html: html }} />
+          /* 正文样式挂在 .kb 下；个股页打开时外层没有它 */
+          <div className="kb">
+            <div className="mdv onepager" style={{ maxHeight: "74vh", overflow: "auto" }} dangerouslySetInnerHTML={{ __html: html }} />
+          </div>
         )}
       </div>
     </div>
