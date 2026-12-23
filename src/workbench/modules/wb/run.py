@@ -37,25 +37,24 @@ def _pbroe(a: dict) -> int:
     from workbench.modules.wb.core import db, pbroe, pbroe_bootstrap
     from workbench.modules.wb.core.config import load_params
 
-    con = db.connect()
-    pbroe.ensure(con)
+    with db.connect() as con:
+        pbroe.ensure(con)
 
-    def rows() -> int:
-        return sum(con.execute(f"select count(*) from {t}").fetchone()[0] for t in ("pbroe_univ", "pbroe_pb", "pbroe_fin", "pbroe_cyc"))
+        def rows() -> int:
+            return sum(con.execute(f"select count(*) from {t}").fetchone()[0] for t in ("pbroe_univ", "pbroe_pb", "pbroe_fin", "pbroe_cyc"))
 
-    before = rows()
-    try:
-        st = pbroe_bootstrap.run(con, load_params(), progress=lambda t: print(t, flush=True), deadline=time.time() + a["seconds"])
-        note = "没有补完：到时间了" if st.get("未完成") else ""
-    except Exception as e:  # 断网、额度用完都会走到这里
-        if rows() == before:
-            raise SystemExit(f"没有补到数据：{e}") from e
-        note = f"没有补完：{e}"
-    print(f"新增 {rows() - before} 行", flush=True)
-    if note:
-        print(note, flush=True)
-    con.close()
-    return 0
+        before = rows()
+        try:
+            st = pbroe_bootstrap.run(con, load_params(), progress=lambda t: print(t, flush=True), deadline=time.time() + a["seconds"])
+            note = "没有补完：到时间了" if st.get("未完成") else ""
+        except Exception as e:  # 断网、额度用完都会走到这里
+            if rows() == before:
+                raise SystemExit(f"没有补到数据：{e}") from e
+            note = f"没有补完：{e}"
+        print(f"新增 {rows() - before} 行", flush=True)
+        if note:
+            print(note, flush=True)
+        return 0
 
 
 def _report(a: dict) -> int:

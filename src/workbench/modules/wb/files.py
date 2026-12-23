@@ -94,24 +94,40 @@ def _save(folder: Path, doc: dict) -> None:
     atomic_write_text(folder / JOURNAL, json.dumps(doc, ensure_ascii=False, indent=2))
 
 
+def replace(src: Path, dst: Path, wait: float) -> None:
+    """把一个文件写到 dst：先复制到同目录，再改名换掉；dst 被别的程序开着时等一会儿。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _tmp(dst)
+    try:
+        shutil.copyfile(src, tmp)
+        _replace(tmp, dst, wait)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def publish(items: list[Item], backup: Path, wait: float = 60.0) -> None:
     """备份 → 写 journal → 逐个替换。失败时恢复成替换前的样子，再把原异常抛出去。"""
     backup.mkdir(parents=True)
     rows: list[dict] = []
     try:
-        for i, it in enumerate(items):
-            old = signature(it.dst)
-            name = f"{i:02d}_{it.dst.name}" if old else None
-            if name:
-                copy_stable(it.dst, backup / name)
-            new: Sig = None
-            if it.src:
-                it.dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(it.src), str(_tmp(it.dst)))
-                new = signature(_tmp(it.dst))
-            rows.append({"dst": str(it.dst), "backup": name, "old": old, "new": new})
-        doc = {"state": "publishing", "items": rows}
-        _save(backup, doc)
+        try:
+            _save(backup, {"state": "preparing", "items": []})  # 进程在备份途中被结束，靠它认出这个目录
+            for i, it in enumerate(items):
+                old = signature(it.dst)
+                name = f"{i:02d}_{it.dst.name}" if old else None
+                if name:
+                    copy_stable(it.dst, backup / name)
+                new: Sig = None
+                if it.src:
+                    it.dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(it.src), str(_tmp(it.dst)))
+                    new = signature(_tmp(it.dst))
+                rows.append({"dst": str(it.dst), "backup": name, "old": old, "new": new})
+            doc = {"state": "publishing", "items": rows}
+            _save(backup, doc)
+        except BaseException:
+            shutil.rmtree(backup, ignore_errors=True)  # 原文件还一个都没动，这份不完整的备份没有用
+            raise
         try:
             for it in items:
                 if it.src:
@@ -174,14 +190,16 @@ def recover(db: Path, log: Callable[[str], None], wait: float = 10.0) -> bool:
 
 
 def prune(db: Path) -> None:
-    """只留最近两份备份。只删有 journal 且已经了结的，不碰别的文件夹。"""
+    """只留最近两份备份，备份到一半的直接删掉。只删带 journal 的，不碰别的文件夹。"""
     found = []
     for f in sorted((base_dir(db) / "备份").glob(f"*/{JOURNAL}")):
         try:
             state = json.loads(f.read_text(encoding="utf-8")).get("state")
         except (OSError, ValueError):
             continue
-        if state in ("done", "restored"):
+        if state == "preparing":
+            shutil.rmtree(f.parent, ignore_errors=True)
+        elif state in ("done", "restored"):
             found.append(f.parent)
     for d in found[:-KEEP_BACKUPS]:
         shutil.rmtree(d, ignore_errors=True)

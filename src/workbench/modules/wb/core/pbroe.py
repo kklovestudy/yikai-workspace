@@ -172,15 +172,17 @@ def sync_live(con, p) -> str:
     out = pd.DataFrame({"code": x["code"], "month_end": me, "snap_date": d, "pb": x["pb"], "mv": x["mv"],
                         "source": "wind_snap", "fetched_at": now})
     # 同一月份只保留最新一次快照
-    con.execute("delete from pbroe_pb where source='wind_snap' and month_end=? and snap_date<=?", [me, d])
-    n = db.upsert_df(con, "pbroe_pb", out, ["code", "month_end", "source"])
+    with con.transaction():
+        con.execute("delete from pbroe_pb where source='wind_snap' and month_end=? and snap_date<=?", [me, d])
+        n = db.upsert_df(con, "pbroe_pb", out, ["code", "month_end", "source"])
     sec = con.execute("select code, name, sw_l1, coalesce(is_st, false) as is_st from security "
                       "where coalesce(active, true)").df()
-    con.execute("delete from pbroe_univ where source='security' and year(snap_date)=? and month(snap_date)=?",
-                [me.year, me.month])
     u = sec.assign(snap_date=d, source="security", fetched_at=now)[
         ["snap_date", "code", "name", "sw_l1", "is_st", "source", "fetched_at"]]
-    db.upsert_df(con, "pbroe_univ", u, ["snap_date", "code", "source"])
+    with con.transaction():
+        con.execute("delete from pbroe_univ where source='security' and year(snap_date)=? and month(snap_date)=?",
+                    [me.year, me.month])
+        db.upsert_df(con, "pbroe_univ", u, ["snap_date", "code", "source"])
     return f"已写入 {me:%Y-%m} 月末 PB {n} 条（快照 {d}，归母净资产取至 {rp}）"
 
 

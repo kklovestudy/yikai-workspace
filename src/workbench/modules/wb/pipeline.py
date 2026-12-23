@@ -20,6 +20,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import duckdb
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
 
@@ -48,6 +49,7 @@ EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指�
                 "Wind取数表-日常", "Wind取数表-财报")
 # 补历史一次最多跑这么久：到时间先存下已经补到的，再点一次接着补
 FETCH_SECONDS = 20 * 60
+PARAMS_WAIT = 10.0  # 参数表被别的程序开着时等多久
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52, "PB-ROE选股": 55, "投研工作台结果表": 80}  # 日志行的开头 → 进度
 NO_WIND = "没有找到 Wind 取数表，请把它（一份，或者日常、财报两份）复制到这台电脑，在数据中心登记"
 
@@ -143,12 +145,31 @@ def _check_closed(paths: list[Path]) -> None:
                 raise _blocked(f"{p.name}：{busy.detail}")
 
 
-def _copy_db(lay: Layout, root: Path) -> files.Sig:
-    sig = files.copy_stable(lay.db, root / DB)
+def _copy_db(lay: Layout, root: Path) -> dict[Path, files.Sig]:
+    """复制数据库，返回原文件（含 .wal，没有时记 None）的签名，替换前核对有没有别人写过。"""
+    sigs = {lay.db: files.copy_stable(lay.db, root / DB)}
     wal = files.wal_of(lay.db)
-    if wal.is_file():  # 上次没有正常关闭时，最后的改动还在 .wal 里
-        files.copy_stable(wal, files.wal_of(root / DB))
-    return sig
+    sigs[wal] = files.signature(wal)
+    if sigs[wal]:  # 上次没有正常关闭时，最后的改动还在 .wal 里
+        sigs[wal] = files.copy_stable(wal, files.wal_of(root / DB))
+    return sigs
+
+
+def _fold_wal(db: Path) -> None:
+    """替换时只搬数据库文件：副本里要是还有 .wal，先并回去。"""
+    wal = files.wal_of(db)
+    if not wal.is_file():
+        return
+    try:
+        con = duckdb.connect(str(db))
+        try:
+            con.execute("checkpoint")
+        finally:
+            con.close()
+    except duckdb.Error as e:
+        raise _blocked(f"算好的数据库没有保存完整，当前数据不变：{str(e)[:200]}") from e
+    if wal.is_file():
+        raise _blocked("算好的数据库没有保存完整（.wal 还在），当前数据不变")
 
 
 def _copy_params(ctx, lay: Layout, root: Path) -> None:
@@ -289,9 +310,9 @@ def fin_build(ctx) -> None:
         if any("新一期调仓已建档" in t for t in lines):
             ctx.log("新一期 PB-ROE 调仓只算进了网页，没有写回数据库；点“更新财务数据”才会正式存档", "warn")
         res = _results(ctx, root, None)
-        _keep_book(ctx, root)
         source = {**_source(lay, root / DB, res), "fingerprint": fp}
         ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
+        _keep_book(ctx, root / BOOK)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -312,27 +333,17 @@ def _produce(ctx, mode: str, args: dict, made: str, dest: str, what: str) -> Non
         out = next((p for p in (root / made).iterdir() if p.is_file()), None)
         if not out:
             raise _blocked("没有生成文件，看日志")
-        _deliver(out, ctx.workspace / dest / out.name)
+        files.replace(out, ctx.workspace / dest / out.name, 0)
         ctx.set_summary(out.stem)
         ctx.progress(100, "完成")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
 
-def _deliver(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.tmp")
-    try:
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dst)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def _keep_book(ctx, root: Path) -> None:
+def _keep_book(ctx, book: Path) -> None:
     """这次算出的《工作台.xlsx》在工作区留一份，内容和网页一致。"""
     try:
-        _deliver(root / BOOK, ctx.workspace / EXPORTS / BOOK)
+        files.replace(book, ctx.workspace / EXPORTS / BOOK, 0)
     except OSError as e:
         ctx.log(f"{EXPORTS}/{BOOK} 没有更新，可能正在 Excel 里打开：{e}", "warn")
 
@@ -356,7 +367,10 @@ def fin_export(ctx) -> None:
 
 
 def fin_params(ctx) -> None:
-    """改参数并重新计算。先改副本，算完、检查通过后才替换《参数设置.xlsx》，上一版留在工作区。"""
+    """改参数并重新计算。先改副本，算完、检查通过后才替换《参数设置.xlsx》，上一版留在工作区。
+
+    数据检查有疑问时直接停下、不进“等待确认”：那样参数表已经写了，取消网页数据也收不回来。
+    """
     from workbench.workspace import runtime_dir
 
     lay = _database(ctx)
@@ -384,19 +398,27 @@ def fin_params(ctx) -> None:
         ctx.progress(10, "按新参数计算")
         _run_core(ctx, root, "build")
         res = _results(ctx, root, None)
-        ctx.check_cancel()
+        doubts = quality_warnings(res, *prev_state(ctx.store))
+        if doubts and not ctx.params.get("ignore_checks"):
+            raise _blocked("数据检查有疑问，参数没有保存。确认没问题，勾选“忽略数据检查的疑问”再保存", doubts)
+        for d in doubts:
+            ctx.log(f"已按要求忽略：{d}", "warn")
+        source = {**_source(lay, root / DB, res), "fingerprint": fp}
+        ingest(ctx, res, source, [])
         _check_closed([live, keep])
         if files.signature(live) != before:
             raise _blocked(f"计算期间 {live.name} 又被改过，没有覆盖它，请重新保存")
-        if live.is_file():
-            _deliver(live, ctx.workspace / PARAMS_BEFORE)
-        _deliver(root / PARAMS, live)
-        if live != keep:
-            _deliver(root / PARAMS, keep)
+        ctx.commit()
+        try:
+            if live.is_file():
+                files.replace(live, ctx.workspace / PARAMS_BEFORE, PARAMS_WAIT)
+            files.replace(root / PARAMS, live, PARAMS_WAIT)
+            if live != keep:
+                files.replace(root / PARAMS, keep, PARAMS_WAIT)
+        except OSError as e:
+            raise _blocked(f"参数没有保存：{e}。可能有别的程序正开着参数表") from e
         ctx.log(f"参数已保存；上一版在工作区 {PARAMS_BEFORE.as_posix()}")
-        _keep_book(ctx, root)
-        source = {**_source(lay, root / DB, res), "fingerprint": fp}
-        ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
+        _keep_book(ctx, root / BOOK)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -471,7 +493,7 @@ def _write(ctx, mode: str) -> None:
     root = work / ctx.run_id
     try:
         ctx.progress(3, "复制财务数据库")
-        live = {lay.db: _copy_db(lay, root)}
+        live = _copy_db(lay, root)
         for p, name in wind.items():
             live[p] = files.copy_stable(p, root / name)
         _copy_params(ctx, lay, root)
@@ -489,6 +511,7 @@ def _write(ctx, mode: str) -> None:
             lines = _run_core(ctx, root, mode, {"seconds": FETCH_SECONDS}, partial=True)
             ctx.progress(55, "重新计算")
             _run_core(ctx, root, "build")
+        _fold_wal(root / DB)
         res = _results(ctx, root, lay.root / BOOK if lay.root else None)
         doubts = quality_warnings(res, *prev_state(ctx.store))
         if doubts and not ctx.params.get("force"):
@@ -498,7 +521,6 @@ def _write(ctx, mode: str) -> None:
             )
         for d in doubts:
             ctx.log(f"已按要求忽略：{d}", "warn")
-        _keep_book(ctx, root)
         ingest(ctx, res, _source(lay, root / DB, res), [])
 
         ctx.check_cancel()
@@ -508,6 +530,7 @@ def _write(ctx, mode: str) -> None:
         if moved:
             raise _blocked(f"更新期间 {'、'.join(moved)} 又被改过，没有覆盖它，请重新运行")
         backup = base / "备份" / ctx.run_id
+        ctx.commit()  # 从这里起不能取消：磁盘换了、网页却按“已取消”丢掉，两边就对不上了
         try:
             files.publish(_items(lay, root, wind, sent), backup)
         except files.RecoveryError as e:
@@ -517,6 +540,8 @@ def _write(ctx, mode: str) -> None:
                 f"替换文件没有成功，已恢复成更新前的样子：{e}。可能有别的程序正开着数据库或 Excel"
             ) from e
         ctx.log(f"更新前的文件已备份到 {backup}")
+        # 副本里的工作簿已经搬到原位置了（数据库单独放时还在副本里）
+        _keep_book(ctx, lay.root / BOOK if lay.root else root / BOOK)
         files.prune(lay.db)
         if mode != "update":
             missing = [t for t in lines if "⚠" in t or t.startswith("没有补完")]

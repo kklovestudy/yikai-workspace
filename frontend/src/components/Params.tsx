@@ -17,6 +17,7 @@ function Form({ d }: { d: FinParams }) {
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [biz, setBiz] = useState<Record<string, string>>({});
   const [add, setAdd] = useState({ code: "", model: d.models[0] });
+  const [ignore, setIgnore] = useState(false);
   const values = paramDiff(d.items, edit);
   const models = bizDiff(d.biz, biz);
   const n = Object.keys(values).length + Object.keys(models).length;
@@ -31,7 +32,8 @@ function Form({ d }: { d: FinParams }) {
           <span>{n ? `改了 ${n} 处，还没有保存` : "没有改动"}</span>
           <span className="sp" />
           {n > 0 && <button onClick={() => { setEdit({}); setBiz({}); }}>放弃改动</button>}
-          <ImportButton task={TASK} label="保存并重新计算" tip="先按新参数算一遍，通过检查后才保存" params={{ values, biz: models }} blocked={n ? "" : "没有改动"} />
+          <label><input type="checkbox" checked={ignore} onChange={(e) => setIgnore(e.target.checked)} /> 忽略数据检查的疑问</label>
+          <ImportButton task={TASK} label="保存并重新计算" tip="先按新参数算一遍，通过检查后才保存" params={{ values, biz: models, ignore_checks: ignore }} blocked={n ? "" : "没有改动"} />
         </div>
         <div className="note">参数文件：{d.path}。保存后，上一版留在工作区 config 文件夹。Wind 字段代码仍在这个文件的《指标字典》页里改。</div>
       </div>

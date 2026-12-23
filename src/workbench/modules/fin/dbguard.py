@@ -82,9 +82,15 @@ def observe(path: Path) -> dict[str, Any]:
         if key in _cache:
             return dict(_cache[key])
     dates, err = latest_dates(path)
-    cur = {**dates, "size": st.st_size, "fingerprint": fingerprint(path), "error": err}
-    with _lock:
-        _cache[key] = cur
+    try:
+        fp = fingerprint(path)
+    except OSError as e:  # Windows 上别的程序占着库时，连文件都读不了
+        fp, dates = "", dict.fromkeys(DATES)
+        err = err or f"财务数据库暂时打不开（{str(e)[:80]}）"
+    cur = {**dates, "size": st.st_size, "fingerprint": fp, "error": err}
+    if err is None:  # 失败多半是一时的，缓存下来会到重启前都读不出
+        with _lock:
+            _cache[key] = cur
     return dict(cur)
 
 
@@ -143,6 +149,9 @@ def check(ws: Path, db: Path | None) -> dict[str, Any]:
 def accept(ws: Path, db: Path) -> dict[str, Any]:
     """用户确认以手上这份为准：把记录改成当前这份。"""
     cur = observe(db)
+    if cur["error"]:  # 读不出就不改记录，免得把比较用的日期清空
+        return {"status": "unknown", "current": cur, "recorded": load_state(ws).get("finance_db") or None,
+                "message": cur["error"]}
     rec = _record(cur)
     _save(ws, rec)
     return {"status": "ok", "current": cur, "recorded": rec, "message": ""}
