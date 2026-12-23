@@ -164,9 +164,9 @@ def fin_series_table(con, p, meta) -> pd.DataFrame:
     w = calc.fin_wide(con, since=years[0])
     a = w[w["q"] == 4].copy()
     a["_gm"] = 1 - a.get("operating_cost") / a.get("revenue")
-    a["_ocf_np"] = a.get("operating_cash_flow") / a.get("net_profit_parent")
+    a["_ocf_np"] = a.get("operating_cash_flow") / calc.positive(a["net_profit_parent"])
     a["_dar"] = a.get("total_liabilities") / a.get("total_assets")
-    a["_roe"] = a.get("net_profit_parent") / a.get("equity_parent")
+    a["_roe"] = a.get("net_profit_parent") / calc.positive(a["equity_parent"])
     rd = calc.realisation(con, p)[0]
     rows = []
     a = a[a["year"].isin(years)]

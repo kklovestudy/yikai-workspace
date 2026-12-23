@@ -68,6 +68,11 @@ def consensus_at(con, asof: dt.date | None = None, source="wind_west90") -> tupl
     return df.pivot_table(index="code", columns="col", values="value").reset_index(), asof
 
 
+def positive(s: pd.Series) -> pd.Series:
+    """分母不为正的置空：亏损或资不抵债时，负数除以负数会得出好看的正比率。"""
+    return s.where(s > 0)
+
+
 # ================================================================ 兑现率
 def realisation(con, p: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     """兑现率 = 全年实际归母净利润 ÷ 当年 Q1 末（3 月 31 日前后）卖方一致预期。
@@ -93,8 +98,8 @@ def realisation(con, p: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     d = d[d["e_q1"] > 0]
     d["ratio"] = d["act"] / d["e_q1"]
     years = int(p["my_years"])
-    last_full = int(act["y"].max()) if len(act) else dt.date.today().year - 1
-    recent = d[d["y"] > last_full - years]
+    # 窗口按每家公司自己最新的年报算；按全市场最大年份算，第一家公司发年报后其他公司都会少一年样本
+    recent = d[d["y"] > d["code"].map(act.groupby("code")["y"].max()) - years]
     g = recent.groupby("code")["ratio"]
     s = pd.DataFrame({
         "兑现率_样本年数": g.count(),
@@ -114,7 +119,7 @@ def earnings_volatility(con, p: Params) -> pd.DataFrame:
                        where item='net_profit_parent' and month(period)=12""").df()
     if a.empty:
         return pd.DataFrame(columns=["code"])
-    last = int(a["y"].max())
+    last = a.groupby("code")["y"].transform("max")  # 每家公司自己最新的年报，理由同 realisation
     a = a[a["y"] > last - n].sort_values(["code", "y"])
 
     def one(s):
@@ -124,10 +129,11 @@ def earnings_volatility(con, p: Params) -> pd.DataFrame:
             return pd.Series({"业绩波动率": np.nan, "亏损年数": loss, "波动率样本年数": len(v)})
         if loss:
             return pd.Series({"业绩波动率": np.nan, "亏损年数": loss, "波动率样本年数": len(v)})
-        return pd.Series({"业绩波动率": float(np.std(np.diff(np.log(v)), ddof=1)), "亏损年数": 0,
+        growth = np.diff(np.log(v))[np.diff(s["y"].values) == 1]  # 中间缺年份的不算一年增速
+        return pd.Series({"业绩波动率": float(np.std(growth, ddof=1)) if len(growth) > 1 else np.nan, "亏损年数": 0,
                           "波动率样本年数": len(v)})
 
-    return a.groupby("code")[["np"]].apply(one).reset_index()
+    return a.groupby("code")[["y", "np"]].apply(one).reset_index()
 
 
 # ================================================================ 主表：估值 + 叙事 + 筛选
@@ -171,7 +177,7 @@ def master(con, p: Params) -> dict:
     m.loc[m[f"np_std_{y3}"] <= 0, "分歧度"] = np.nan
     m["动态PE"] = np.where(E1 > 0, V / E1, np.nan)
 
-    N, t1, g = int(p["N"]), int(p["t1"]), float(p["g"])
+    N, t1, g = int(p["N"]), float(p["t1"]), float(p["g"])
     for tag, r in p.rates.items():
         L, mode = dcf.solve_L(V, E1, E2, E3, r, g, N, t1)
         m[f"L_{tag}"] = L
@@ -190,7 +196,8 @@ def master(con, p: Params) -> dict:
     m["PB"] = np.where(m["equity_parent"] > 0, V / m["equity_parent"], np.nan)
     tfa = m["trading_fin_assets"]
     m["交易性金融资产缺失"] = tfa.isna() & m["cash"].notna()
-    m["净现金"] = (m["cash"].fillna(0) + tfa.fillna(0) - m["lt_loan"].fillna(0) - m["bonds_payable"].fillna(0))
+    debt = m[["st_loan", "ncl_due_1y", "lt_loan", "bonds_payable"]].fillna(0).sum(axis=1)
+    m["净现金"] = m["cash"].fillna(0) + tfa.fillna(0) - debt
     m.loc[m["cash"].isna() | is_fin, "净现金"] = np.nan
     m["净现金/总市值"] = m["净现金"] / V
     m["预测PE"] = m["动态PE"]
