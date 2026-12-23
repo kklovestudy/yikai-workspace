@@ -169,13 +169,6 @@ def load(con, date: dt.date, extra: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 规则
-def due_quarter(asof: pd.Timestamp) -> int:
-    """到 asof 为止依法应当已披露的最近报告期（年 × 4 + 0～3）。"""
-    md = (asof.month, asof.day)
-    k = 2 if md >= (10, 31) else 1 if md >= (8, 31) else 0 if md >= (4, 30) else -2
-    return asof.year * 4 + k
-
-
 def fundamentals(fin: pd.DataFrame, date: dt.date, cfg: Config) -> pd.DataFrame:
     """只用 date 当天及以前披露的报告。流量都是滚动 12 个月。"""
     asof = pd.Timestamp(date)
@@ -275,7 +268,7 @@ def screen(sec: pd.DataFrame, fund: pd.DataFrame, date: dt.date, cfg: Config) ->
     cut("上市时间不够", pd.Series(young, index=d.index))
     cut("审计意见或立案等问题", d["excluded"] != 0)
     cut("净资产为负或重大亏损", (d["equity"] <= 0) | (d["ni"] < -cfg.loss_max * d["equity_1y"].clip(lower=0)))
-    cut("最近一期财报缺失", ~(d["report_k"] >= due_quarter(asof)))
+    cut("最近一期财报缺失", ~(d["report_k"] >= source.due_quarter(date)))
     # 第一步
     x = left()
     low = _tail(x["amount6m"], cfg.amount_drop)

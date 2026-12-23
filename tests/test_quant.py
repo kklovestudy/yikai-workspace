@@ -215,6 +215,39 @@ def test_pbroe_rules(tmp_path):
     assert "合理 PB ÷ PB 为" in pbroe.why_drop(out, d1, gate)
 
 
+@pytest.mark.parametrize("day,year,k", [
+    (D(2027, 1, 29), 2027, -2), (D(2027, 4, 15), 2027, -2), (D(2027, 4, 30), 2027, 0), (D(2027, 7, 30), 2027, 0),
+    (D(2027, 8, 30), 2027, 0), (D(2027, 8, 31), 2027, 1), (D(2027, 10, 28), 2027, 1),
+    (D(2027, 10, 29), 2027, 2), (D(2028, 4, 28), 2028, 0), (D(2027, 12, 31), 2027, 2)])  # 10-31、4-30 逢周末
+def test_due_quarter(day, year, k):
+    assert source.due_quarter(day) == year * 4 + k
+
+
+def test_april_keeps_unpublished(tmp_path):
+    """4 月中旬年报还没到截止日：没披露年报的公司仍按上年三季报算，不能当成逾期。"""
+    late = CODES[7]
+
+    def change(prices, facts, security):
+        facts.drop(facts.index[(facts["code"] == late) & (facts["period"] == D(2026, 12, 31))], inplace=True)
+
+    data = _load(pbroe, tmp_path, day=D(2027, 4, 15), last="2026-12-31", change=change)
+    assert pbroe.fundamentals(data["f"], D(2027, 4, 15))["roe_ttm"].notna()[late]
+    assert pd.isna(pbroe.fundamentals(data["f"], D(2027, 4, 30))["roe_ttm"][late])  # 过了截止日就算逾期
+
+
+def test_funnel_counts_missing_growth(tmp_path):
+    """三年前的净利缺数时算不出合理 PB：不合格，漏斗要多写一步，最后一步和合格只数一致。"""
+    data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
+    d = pbroe.score(data["m"], pbroe.fundamentals(data["f"], day), cfg)
+    gone = d.loc[d["eligible"], "code"].iloc[:3]
+    f = data["f"].copy()
+    f.loc[f["code"].isin(gone) & (f["period"] == "2023-09-30"), "ni_cum"] = np.nan
+    d2 = pbroe.score(data["m"], pbroe.fundamentals(f, day), cfg)
+    steps = pbroe.funnel(d2, cfg)
+    assert steps[-1]["count"] == d2["eligible"].sum() < steps[-2]["count"] and "算得出" in steps[-1]["step"]
+    assert "合理 PB 算不出" in pbroe.why_drop(gone.iloc[0], d2.set_index("code"), cfg)
+
+
 def test_pbroe_needs_yield(tmp_path):
     def none(prices, facts, security):
         prices["dy_ttm"] = np.nan

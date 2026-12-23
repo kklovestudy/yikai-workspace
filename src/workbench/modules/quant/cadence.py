@@ -26,7 +26,8 @@ FOLDER = "history/quant"
 HELD_COLS = ["code", "name", "weight", "rank"]
 
 
-def _planned(year: int, month: int) -> dt.date:
+def planned(year: int, month: int) -> dt.date:
+    """某年某月最后一个交易日。"""
     d = dt.date(year, month, calendar.monthrange(year, month)[1])
     while not is_trading_day(d):
         d -= dt.timedelta(days=1)
@@ -34,7 +35,7 @@ def _planned(year: int, month: int) -> dt.date:
 
 
 def _days(date: dt.date) -> list[dt.date]:
-    return [_planned(y, m) for y in (date.year - 1, date.year, date.year + 1) for m in MONTHS]
+    return [planned(y, m) for y in (date.year - 1, date.year, date.year + 1) for m in MONTHS]
 
 
 def due_day(date: dt.date) -> dt.date:
