@@ -336,6 +336,9 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                         out["成交额"] = "《行情》页成交额列第 2 行不是天数，这一列没有导入"
                         continue
                     item, v = "amount_6m", v / n / 1e4
+                    if not _amount_ok(v, data, keys):
+                        out["成交额"] = "《行情》页成交额和总市值对不上，请检查单位（应为万元）和第 2 行的天数，这一列没有导入"
+                        continue
                 if item in ("market_cap",):
                     v = _auto_scale_money(v)
                 if item == "total_shares":
@@ -385,6 +388,15 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
             out["全A代码表"] = f"在市 {len(codes)} 只；新增 {len(new)}，退市/剔除 {len(gone)}"
             out["_universe_changed"] = bool(new or gone)
     return out
+
+
+def _amount_ok(amount: pd.Series, data: pd.DataFrame, keys) -> bool:
+    """日均成交额 ÷ 总市值的中位数应在 0.01%~50%。单位错会差一万倍，天数错会差几十倍以上；没有总市值时不判断。"""
+    if "mkt:market_cap" not in keys:
+        return True
+    cap = _auto_scale_money(_num(data[f"c{list(keys).index('mkt:market_cap')}"]))
+    med = (amount / cap.where(cap > 0)).median()
+    return pd.isna(med) or 1e-4 <= med <= 0.5
 
 
 def _merge_security(con, sec: pd.DataFrame):
