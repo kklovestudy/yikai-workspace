@@ -106,6 +106,20 @@ import pandas as pd
 x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "close": [10.0] * 4, "total_shares": [250.0] * 4,
                   "payout_ratio_2025": [16, 1950, 30, None], "dps_pretax_2025": [None] * 4})
 pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None))]
+p.update(t1_auto="是")
+first = [round(calc.first_period(p, d, 2026), 3) for d in (dt.date(2026, 6, 30), dt.date(2026, 12, 31), dt.date(2027, 1, 31), dt.date(2030, 1, 1))]
+p.update(t1_auto="否", t1=0.5)
+first.append(calc.first_period(p, dt.date(2026, 6, 30), 2026))
+p.update(t1_auto="是", t1=1)
+def annual(stock, npm, years=range(2020, 2026)):  # 收入 100、资产 200、净资产 100，净利润按年给
+    for y, v in zip(years, npm):
+        for item, x in (("revenue", 100), ("net_profit_parent", v), ("total_assets", 200), ("equity_parent", 100)):
+            con.execute("insert into fin_fact by name select ? as code, ? as period, ? as item, ?::double as value, "
+                        "'wind' as source, now() as fetched_at", [stock, dt.date(y, 12, 31), item, x])
+annual("A1", [15] * 6); annual("A2", [15, 15, 15, 9, 15, 15]); annual("A3", [15, 15, 15, -1, 15, 15])
+annual("A4", [30, 2, 30, 2, 5, 2]); annual("A5", [15] * 3, range(2023, 2026))
+b = calc.business_type(con, p).set_index("code")
+tiers = {c: b.at[c, "折现率档"] for c in ("A1", "A2", "A3", "A4", "A5", "601398.SH")}
 def ytd(year, *v):
     return [{"code": "x", "year": year, "q": q, "net_profit_parent": n} for q, n in zip((1, 2, 3, 4), v)]
 w = [*ytd(2020, 10, 20, 30, 40), *ytd(2021, 10, 20, 30, 40), *ytd(2022, 10, 20, 30, 40), *ytd(2023, 10, 20, 30, 40)]
@@ -119,7 +133,8 @@ forecast = {
     "loss": fc(*ytd(2024, -5)), "ly_loss": fc(*ytd(2024, -5, -5, -5, 5), *ytd(2025, 10)), "annual": fc(*ytd(2024, 10, 20, 30, 50)),
 }
 print(json.dumps({
-    "forecast": forecast, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "first": first, "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
+    "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
 }, ensure_ascii=False))
@@ -135,6 +150,10 @@ def test_fixed_formulas(root):
     # 含中期分红；封顶 100%；没有派息按 0；亏损不算。整列没有股息率时退回年报口径
     assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None]]
     assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, 0.05]}
+    assert d["first"] == [0.504, 0, -0.085, -0.333, 0.5]  # 跨年时连续；填“否”用固定值
+    # 稳定高 ROE 用低档；一年低于 10% 用中档；亏过或大起大落用高档；年报不足、金融用中档
+    assert d["tiers"] == {"A1": "low", "A2": "mid", "A3": "high", "A4": "high", "A5": "mid", "601398.SH": "mid"}
+    assert d["bank"] == "金融" and d["same"]
     assert "资产负债率" in d["series"]
     assert not {"经营现金流/归母", "ROE(期末)"} & set(d["series"])  # 负数除以负数不显示
     assert d["vol_years"] == [6, 6] and d["real_years"] == [1, 1]  # 别家先发年报，不影响这家的窗口
