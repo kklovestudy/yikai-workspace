@@ -18,6 +18,8 @@ from itertools import groupby
 
 from workbench.modules.mkt import exright
 
+STALE_DAYS = 20  # 配股缴款期停牌约一周，碰上长假也不超过这个天数
+
 
 @dataclass
 class Adjust:
@@ -72,6 +74,11 @@ def adjust(code: str, actions: list[dict], closes: list[tuple[str, float]], sinc
             continue
         factor = 1 + ratio
         if paid:
+            # 配股折算要用除权前最后一个收盘价；日线没跟到除权日、或这个价隔得太远，就不拿旧价硬算
+            stale = after is None or (i > 0 and (dt.date.fromisoformat(ex) - dt.date.fromisoformat(days[i - 1])).days > STALE_DAYS)
+            if stale:
+                out.blocked = f"疑似除权，不计算空间：{ex} {text}，日线缺除权日附近的收盘价，算不出折算比例"
+                return out
             if base is None or base <= 0:
                 out.blocked = f"疑似除权，不计算空间：{ex} {text}，缺除权前收盘价，算不出折算比例"
                 return out

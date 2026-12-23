@@ -5,8 +5,11 @@ import threading
 import time
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from workbench.api import datasets as datasets_api
+from workbench.datasets import DatasetError, DatasetStore, groups
 from workbench.events import EventBus
 from workbench.server import create_app
 from workbench.tasks import TaskBlocked, TaskConflict, TaskDef, TaskManager
@@ -54,6 +57,7 @@ def make_registry(gates):
         "a1": TaskDef("a1", "A1", "g", gated("a1")),
         "a2": TaskDef("a2", "A2", "g", gated("a2")),
         "b1": TaskDef("b1", "B1", "other", gated("b1")),
+        "w2": TaskDef("w2", "W2", "w", gated("w2")),  # 和 write 同组
         "write": TaskDef("write", "写数据集", "w", write, params={"warn": "", "value": ""}),
         "blocked": TaskDef("blocked", "阻断", "x", blocked),
         "boom": TaskDef("boom", "出错", "x", boom),
@@ -63,7 +67,7 @@ def make_registry(gates):
 
 @pytest.fixture
 def gates():
-    return {k: Gate() for k in ("a1", "a2", "b1")}
+    return {k: Gate() for k in ("a1", "a2", "b1", "w2")}
 
 
 @pytest.fixture
@@ -517,3 +521,188 @@ def test_after_runs_once_published(ws, bus, tmp_path):
     assert len(seen) == 1  # 还没生效，不收尾
     m.confirm(r.id)
     assert seen[1:] == [r.datasets[0].version]
+
+
+# ---------------------------------------------------------------- 并发：组锁、确认、取消、回滚、启动恢复
+def pause(monkeypatch, name):
+    """让 DatasetStore.<name> 停在调用处，直到测试放行：用来把两个线程卡在确定的先后顺序上。"""
+    entered, release = threading.Event(), threading.Event()
+    orig = getattr(DatasetStore, name)
+
+    def slow(self, *a, **kw):
+        entered.set()
+        release.wait(5)
+        return orig(self, *a, **kw)
+
+    monkeypatch.setattr(DatasetStore, name, slow)
+    return entered, release
+
+
+def background(fn, *a):
+    out = {}
+
+    def run():
+        try:
+            out["value"] = fn(*a)
+        except Exception as e:  # noqa: BLE001
+            out["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t, out
+
+
+def awaiting(mgr):
+    run = mgr.start("write", {"warn": "1", "value": "new"})
+    return wait_status(mgr, run.id, "awaiting_confirm")
+
+
+def test_拿到组锁后才被取消_不能卡死整组(mgr, gates):
+    class CancelOnAcquire(dict):
+        armed = True
+
+        def __setitem__(self, group, run_id):
+            super().__setitem__(group, run_id)
+            if self.armed:  # cancel() 正好落在拿到组锁和进入执行之间
+                self.armed = False
+                mgr._runs[run_id].cancel.set()
+
+    mgr._group_busy = CancelOnAcquire()
+    wait_status(mgr, mgr.start("a1").id, "cancelled")
+    mgr.start("a2")
+    assert gates["a2"].started.wait(3), "同组后面的任务一直在排队"
+
+
+def test_同组任务在跑时不能确认(mgr, gates):
+    pending = awaiting(mgr)
+    other = mgr.start("w2")
+    assert gates["w2"].started.wait(3)
+    with pytest.raises(TaskConflict):
+        mgr.confirm(pending.id)
+    assert mgr.get(pending.id).status == "awaiting_confirm"
+    assert mgr.store().current_version("demo.sample") is None
+    gates["w2"].go.set()
+    wait_status(mgr, other.id, "succeeded")
+    assert mgr.confirm(pending.id).status == "succeeded"
+
+
+def test_确认生效期间占着组锁_且不能取消(mgr, gates, monkeypatch):
+    pending = awaiting(mgr)
+    entered, release = pause(monkeypatch, "publish")
+    t, out = background(mgr.confirm, pending.id)
+    assert entered.wait(3)
+    other = mgr.start("w2")
+    assert not gates["w2"].started.wait(0.8), "确认还在切换数据，同组任务就开跑了"
+    with pytest.raises(TaskConflict):
+        mgr.cancel(pending.id)
+    release.set()
+    t.join(5)
+    assert out["value"].status == "succeeded" and not out["value"].cancel_requested
+    assert gates["w2"].started.wait(3)
+    gates["w2"].go.set()
+    wait_status(mgr, other.id, "succeeded")
+
+
+@pytest.mark.parametrize("how", ["取消", "超期"])
+def test_暂存版本删到一半时不能再确认(mgr, monkeypatch, how):
+    pending = awaiting(mgr)
+    entered, release = pause(monkeypatch, "discard")
+    if how == "取消":
+        t, _ = background(mgr.cancel, pending.id)
+    else:
+        mgr._runs[pending.id].info.expires_at = "2000-01-01T00:00:00+08:00"
+        t, _ = background(mgr.runs)
+    assert entered.wait(3)
+    with pytest.raises(TaskConflict):
+        mgr.confirm(pending.id)
+    release.set()
+    t.join(5)
+    assert mgr.get(pending.id).status == "cancelled"
+    assert mgr.store().current_version("demo.sample") is None
+
+
+def test_退出要等确认生效完_之后不再接受确认(mgr, monkeypatch):
+    pending = awaiting(mgr)
+    entered, release = pause(monkeypatch, "publish")
+    confirming, confirmed = background(mgr.confirm, pending.id)
+    assert entered.wait(3)
+    stopping, stopped = background(mgr.shutdown, 5)
+    stopping.join(0.5)
+    assert stopping.is_alive(), "数据还在切换，shutdown 就返回了"
+    release.set()
+    confirming.join(5)
+    stopping.join(5)
+    assert stopped["value"] is True and confirmed["value"].status == "succeeded"
+    with pytest.raises(TaskConflict):
+        mgr.confirm(pending.id)
+
+
+def test_退出开始后_正在触发的任务不能再进队列(mgr):
+    def shutdown_midway(source_path):  # precheck 在第一次查 draining 之后、登记运行之前
+        mgr.shutdown(1)
+
+    mgr.registry["late"] = TaskDef("late", "Late", "w", lambda ctx: None, precheck=shutdown_midway)
+    with pytest.raises(TaskConflict):
+        mgr.start("late")
+
+
+def test_启动清理做完之前_别的请求不能开始写暂存(mgr, monkeypatch):
+    entered, release = pause(monkeypatch, "sweep")
+    first, _ = background(mgr.store)
+    assert entered.wait(3)
+    second, out = background(lambda: mgr.store().begin("demo.sample"))
+    second.join(0.5)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert out["value"].path.is_dir(), "新任务的暂存目录被启动清理删掉了"
+
+
+def published(store, ds, run_id):
+    sv = store.begin(ds)
+    (sv.path / "data.txt").write_text(run_id, encoding="utf-8")
+    store.finalize(sv, run_id=run_id)
+    store.publish(ds, sv.version)
+    return sv.version
+
+
+def test_整组回滚中途失败_已经退回的表要切回来(mgr, monkeypatch):
+    store = mgr.store()
+    for run_id in ("r1", "r2"):
+        for ds in ("fin.a", "fin.b"):
+            published(store, ds, run_id)
+    before = {ds: store.read_current(ds) for ds in ("fin.a", "fin.b")}
+    orig = DatasetStore._switch
+
+    def flaky(self, dataset_id, version, previous, action):
+        if dataset_id == "fin.b" and action == "rollback":
+            raise PermissionError("被别的程序占用")
+        orig(self, dataset_id, version, previous, action)
+
+    monkeypatch.setattr(DatasetStore, "_switch", flaky)
+    with pytest.raises(DatasetError):
+        groups.rollback_group(store, "fin")
+    assert {ds: store.read_current(ds) for ds in ("fin.a", "fin.b")} == before
+
+
+@pytest.mark.parametrize("route", ["整组", "单表"])
+def test_同组任务在跑时不能回滚(mgr, gates, route):
+    store = mgr.store()
+    published(store, "fin.a", "r1")
+    new = published(store, "fin.a", "r2")
+    mgr.registry["fin.slow"] = TaskDef("fin.slow", "慢", "fin", mgr.registry["a1"].run)
+    run = mgr.start("fin.slow")
+    assert gates["a1"].started.wait(3)
+    call = (
+        (lambda: datasets_api.rollback_group("fin", mgr))
+        if route == "整组"
+        else (lambda: datasets_api.rollback("fin.a", mgr))
+    )
+    with pytest.raises(HTTPException) as e:
+        call()
+    assert e.value.status_code == 409 and "慢" in e.value.detail
+    assert store.current_version("fin.a") == new
+    gates["a1"].go.set()
+    wait_status(mgr, run.id, "succeeded")
+    call()
+    assert store.current_version("fin.a") != new

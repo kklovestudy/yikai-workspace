@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from workbench.modules.mkt import codes, currency, sources, timing
+from workbench.modules.mkt import codes, corp, currency, sources, timing
 from workbench.modules.mkt.codes import CodeError, normalize, parse
 
 FX = Path(__file__).parent / "fixtures" / "mkt"
@@ -321,8 +321,9 @@ def test_scheduler_check_once(app_client):
 class _FakeData:
     """hk_block 只用到 close_on / latest_closes。"""
 
-    def __init__(self, closes: dict[str, list[tuple[str, float]]]) -> None:
-        self.closes = closes
+    def __init__(self, closes: dict[str, list[tuple[str, float]]], acts=None, checked=None) -> None:
+        self.closes, self.acts = closes, acts or {}
+        self.checked = dict.fromkeys(["600519.SH", "0700.HK"], "2026-12-31") if checked is None else checked
 
     def close_on(self, code, date):
         xs = [x for x in self.closes.get(code, []) if x[0] <= date]
@@ -330,6 +331,19 @@ class _FakeData:
 
     def latest_closes(self):
         return {c: {"price": xs[-1][1], "date": xs[-1][0]} for c, xs in self.closes.items() if xs}
+
+    def actions(self, code):
+        return self.acts.get(code, [])
+
+    def adjust(self, code, since, until):
+        return corp.adjust(code, self.actions(code), self.closes.get(code, []), since, until)
+
+    def limits_from(self, code):
+        c = self.closes.get(code, [])
+        return c[:5][-1][0] if c else ""
+
+    def corp_checked(self):
+        return self.checked
 
 
 META = {"数据日期": {"行情快照日": "2026-12-18"}, "E1~E3年份": [2026, 2027, 2028]}

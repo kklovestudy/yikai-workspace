@@ -3,6 +3,7 @@ JSON Lines 运行历史、SSE 推进度与日志。定时调度和错过补跑�
 
 - 同一任务不重复运行：已在排队、运行或等待确认时再触发会被拒绝；
 - 同一互斥组内排队，先到先跑；不同组可以并行。每次运行一个线程（任务数量很少，不需要线程池）；
+  确认生效和数据中心的回滚也要占组锁，同组有任务在跑时直接拒绝，不排队；
 - 取消：排队中的直接取消；运行中的设标记，管道在步骤之间 ctx.check_cancel() 时退出，删掉未生效的暂存版本；
 - 警告级：产出留在 staging/，任务进入“等待确认”；确认就是把暂存版本切成当前版本，不重跑；
   取消或超过 24 小时未确认就删掉。等待确认的运行在重启后从暂存版本的 _manifest.json 恢复；
@@ -18,7 +19,8 @@ import time
 import traceback
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,6 +39,7 @@ ACTIVE: tuple[RunStatus, ...] = ("queued", "running", "awaiting_confirm")
 TERMINAL: tuple[RunStatus, ...] = ("succeeded", "failed", "cancelled")
 LOG_KEEP = 2000
 HISTORY_LIMIT = 100
+CONFIRM = "confirm:"  # 组锁持有者的前缀：和任务线程区分开，线程收尾时不会放掉确认占着的锁
 
 
 class TaskError(Exception):
@@ -233,8 +236,11 @@ class TaskManager:
         self._runs: dict[str, _Run] = {}
         self._queues: dict[str, deque[str]] = {}
         self._group_busy: dict[str, str] = {}
+        # 占着组锁的 HTTP 线程操作（确认生效、回滚）：shutdown() 要等它们做完
+        self._holds: set[str] = set()
         self._stores: dict[Path, RoutedStore] = {}
         self._recovered: set[str] = set()
+        self._recover_lock = threading.Lock()
         self.draining = False
 
     # ---------------------------------------------------------------- 工作区与数据集
@@ -263,11 +269,21 @@ class TaskManager:
         return self._source_path_fn(name)
 
     def _ensure_recovered(self, workspace_id: str, store: DatasetStore) -> None:
-        """每个工作区在本进程里第一次用到时：清理上次中断留下的半成品，恢复等待确认的运行。"""
-        with self._lock:
+        """每个工作区在本进程里第一次用到时：清理上次中断留下的半成品，恢复等待确认的运行。
+
+        清理会删掉没写完的暂存目录，所以同时进来的请求要等它做完才能往下走，不能看到标记就先开任务。"""
+        if workspace_id in self._recovered:
+            return
+        with self._recover_lock:
             if workspace_id in self._recovered:
                 return
-            self._recovered.add(workspace_id)
+            try:
+                self._recover(workspace_id, store)
+            finally:
+                # 出错也只做一次：之后可能已经有任务在跑，再清理会删掉它们的暂存目录
+                self._recovered.add(workspace_id)
+
+    def _recover(self, workspace_id: str, store: DatasetStore) -> None:
         try:
             for what in store.sweep(startup=True):
                 log.info("启动清理：%s", what)
@@ -427,6 +443,9 @@ class TaskManager:
         store = self.store()
         self._expire()
         with self._lock:
+            # 上面那次检查之后可能刚开始退出；在锁里再查一次，shutdown() 才不会漏掉这次运行
+            if self.draining:
+                raise TaskConflict("工作台正在退出，不再接受新任务")
             active = self._active_run(task)
             if active:
                 what = "等待确认" if active.info.status == "awaiting_confirm" else "排队或运行"
@@ -448,9 +467,10 @@ class TaskManager:
             run.thread = threading.Thread(
                 target=self._worker, args=(run,), name=f"task-{task}-{info.id}", daemon=True
             )
-        self._emit_run(run)
-        run.thread.start()
-        return info.model_copy(deep=True)
+            # 仍在锁里：shutdown() 看到的运行一定已经启动了线程，可以 join
+            self._emit_run(run)
+            run.thread.start()
+            return info.model_copy(deep=True)
 
     def cancel(self, run_id: str) -> RunInfo:
         self.store()
@@ -461,10 +481,14 @@ class TaskManager:
             st = run.info.status
             if st in TERMINAL:
                 raise TaskConflict("这次运行已经结束")
+            if CONFIRM + run.info.id in self._holds:
+                raise TaskConflict("正在生效，不能取消；生效后要撤回请到数据中心回滚")
             run.cancel.set()
             run.info.cancel_requested = True
             if st == "running":
                 run.info.message = "正在取消，等当前步骤结束…"
+            elif st == "awaiting_confirm":
+                run.info.status = "cancelled"  # 先在锁里改状态，删暂存版本期间就不能再确认或取消
             self._cond.notify_all()
         if st == "awaiting_confirm":
             self._discard_staged(run)
@@ -481,8 +505,16 @@ class TaskManager:
                 raise TaskNotFound(f"没有进行中的运行：{run_id}")
             if run.info.status != "awaiting_confirm":
                 raise TaskConflict("这次运行不在等待确认状态")
+            self._hold(run.info.group, CONFIRM + run.info.id, "确认")
             run.info.status = "running"  # 防止重复确认
             run.info.message = "正在生效…"
+        try:
+            self._confirm(run)
+        finally:
+            self._release(run.info.group, CONFIRM + run.info.id)
+        return self.get(run_id)
+
+    def _confirm(self, run: _Run) -> None:
         try:
             self._publish_staged(run)
         except Exception as e:
@@ -495,19 +527,57 @@ class TaskManager:
         self._log(run, "已确认，暂存版本生效（未重跑）")
         self._after(run)
         self._finish(run, "succeeded", message="已确认生效")
-        return self.get(run_id)
+
+    @contextmanager
+    def hold_group(self, group: str, action: str) -> Iterator[None]:
+        """在任务线程之外改某一组数据（回滚）时占住组锁：同组有任务在跑就拒绝，占着时同组任务排队。"""
+        owner = f"hold-{uuid.uuid4().hex}"
+        with self._lock:
+            self._hold(group, owner, action)
+        try:
+            yield
+        finally:
+            self._release(group, owner)
+
+    def _hold(self, group: str, owner: str, action: str) -> None:
+        """调用时要拿着 self._lock。"""
+        if self.draining:
+            raise TaskConflict(f"工作台正在退出，不能再{action}")
+        busy = self._group_busy.get(group)
+        if busy:
+            # 任务线程先把状态改成已结束或等待确认、随后才放锁，这一小段里它已经不写数据了
+            other = self._runs.get(busy.removeprefix(CONFIRM))
+            if busy in self._holds or (other and other.info.status in ("queued", "running")):
+                what = f"「{other.info.label}」正在运行" if other else "另一项回滚正在进行"
+                raise TaskConflict(f"{what}，等它结束后再{action}")
+        self._group_busy[group] = owner
+        self._holds.add(owner)
+
+    def _release(self, group: str, owner: str) -> None:
+        with self._cond:
+            self._group_busy.pop(group, None)
+            self._holds.discard(owner)
+            self._cond.notify_all()
 
     def shutdown(self, timeout: float = 30.0) -> bool:
-        """停机：不再接新任务，取消排队和运行中的任务，等线程退出（等待确认的保留，下次启动恢复）。"""
-        self.draining = True
+        """停机：不再接新任务，取消排队和运行中的任务，等线程退出（等待确认的保留，下次启动恢复）。
+        正在进行的确认和回滚不打断，等它们做完。"""
         with self._lock:
-            runs = [r for r in self._runs.values() if r.info.status in ("queued", "running")]
+            self.draining = True
+            runs = [
+                r
+                for r in self._runs.values()
+                if r.info.status in ("queued", "running") and CONFIRM + r.info.id not in self._holds
+            ]
             for r in runs:
                 r.cancel.set()
                 r.info.cancel_requested = True
             self._cond.notify_all()
         deadline = time.monotonic() + timeout
-        ok = True
+        with self._cond:
+            while self._holds and time.monotonic() < deadline:
+                self._cond.wait(deadline - time.monotonic())
+            ok = not self._holds
         for r in runs:
             if r.thread:
                 r.thread.join(max(0.0, deadline - time.monotonic()))
@@ -541,15 +611,18 @@ class TaskManager:
                     self._group_busy[group] = run.info.id
                     break
                 self._cond.wait(0.5)
-        if run.cancel.is_set():
-            self._finish(run, "cancelled", message="排队时已取消")
-            return
+        # 拿到组锁之后的任何出口都要放掉它
         try:
+            if run.cancel.is_set():
+                self._finish(run, "cancelled", message="排队时已取消")
+                return
             self._execute(run)
         finally:
             with self._cond:
-                self._group_busy.pop(group, None)
-                self._cond.notify_all()
+                # 排队时就取消的没拿到锁；确认或回滚也可能已经接手。只放自己名下的
+                if self._group_busy.get(group) == run.info.id:
+                    del self._group_busy[group]
+                    self._cond.notify_all()
 
     def _execute(self, run: _Run) -> None:
         with self._lock:
@@ -666,6 +739,8 @@ class TaskManager:
                 and r.info.expires_at
                 and datetime.fromisoformat(r.info.expires_at) < now
             ]
+            for r in expired:
+                r.info.status = "cancelled"  # 和取消一样，先抢占状态再删文件
         for r in expired:
             self._discard_staged(r)
             self._log(r, "超过确认期限，暂存版本已删除", "warn")

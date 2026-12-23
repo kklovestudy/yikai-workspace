@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api } from "../api/client";
 import { useLive } from "../api/events";
 import { useFinMeta } from "../api/fin";
 import { useSystemStatus, useTasks } from "../api/hooks";
+import { requestExit } from "../lib/exit";
 import { navKey } from "../lib/nav";
 import { STATUS_TEXT } from "../lib/tasks";
 import { usePeek } from "../store/peek";
@@ -135,6 +135,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [painted, setPainted] = useState(theme);
   const [confirmExit, setConfirmExit] = useState(false);
   const [exited, setExited] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const [exitError, setExitError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const drawer = usePeek((s) => s.drawer);
@@ -167,12 +169,21 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   const exit = async () => {
-    try {
-      await api.post("/api/system/shutdown");
-    } finally {
-      setConfirmExit(false);
-      setExited(true);
+    setExiting(true);
+    setExitError(null);
+    const error = await requestExit();
+    setExiting(false);
+    if (error) {
+      setExitError(error);
+      return;
     }
+    setConfirmExit(false);
+    setExited(true);
+  };
+  const closeExit = () => {
+    if (exiting) return;
+    setExitError(null);
+    setConfirmExit(false);
   };
 
   if (exited) {
@@ -214,13 +225,14 @@ export function Shell({ children }: { children: ReactNode }) {
       {drawer && <Suspense fallback={null}><Drawer key={painted} code={drawer} /></Suspense>}
       {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}
       {confirmExit && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirmExit(false)}>
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && closeExit()}>
           <div className="modal" role="dialog" aria-label="退出工作台">
             <h2>退出工作台？</h2>
             <p className="muted" style={{ margin: 0 }}>后台服务会停止。复制财务数据库前需要先退出。</p>
+            {exitError && <div className="banner err"><span>{exitError}</span></div>}
             <div className="act">
-              <button onClick={() => setConfirmExit(false)}>取消</button>
-              <button className="pri" onClick={exit}>退出</button>
+              <button onClick={closeExit} disabled={exiting}>取消</button>
+              <button className="pri" onClick={exit} disabled={exiting}>{exiting ? "正在退出…" : "退出"}</button>
             </div>
           </div>
         </div>

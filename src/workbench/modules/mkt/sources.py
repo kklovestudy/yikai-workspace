@@ -94,7 +94,13 @@ def _f(v: Any) -> float | None:
             x = float(s)
         except ValueError:
             return None
-    return None if math.isnan(x) else x
+    return x if math.isfinite(x) else None
+
+
+def _price(v: Any) -> float | None:
+    """价格必须是正数；0、负数当作没有。"""
+    x = _f(v)
+    return x if x is not None and x > 0 else None
 
 
 # ---------------------------------------------------------------- HTTP
@@ -163,7 +169,7 @@ def parse_em_kline(text: str, sec: Sec) -> list[Bar]:
         vol = _f(p[5])
         if vol is not None and sec.market == "A":
             vol *= 100
-        close = _f(p[2])
+        close = _price(p[2])
         if close is None:
             continue
         out.append(Bar(sec.code, p[0], _f(p[1]), _f(p[3]), _f(p[4]), close, vol,
@@ -174,12 +180,15 @@ def parse_em_kline(text: str, sec: Sec) -> list[Bar]:
 def parse_tencent_kline(text: str, sec: Sec) -> list[Bar]:
     doc = json.loads(text)
     node = ((doc.get("data") or {}).get(sec.tencent)) or {}
-    rows = node.get("day") or node.get("qfqday") or []
+    # 只要不复权的 day；只给了前复权 qfqday 就算这个来源失败，不能混进不复权日线
+    if "day" not in node and node.get("qfqday"):
+        raise SourceError("腾讯只返回了前复权日线")
+    rows = node.get("day") or []
     out = []
     for r in rows:
         if not isinstance(r, list) or len(r) < 6:
             continue
-        close = _f(r[2])
+        close = _price(r[2])
         if close is None:
             continue
         vol = _f(r[5])
@@ -193,7 +202,7 @@ def parse_sina_kline(text: str, sec: Sec) -> list[Bar]:
     rows = json.loads(text) if text.strip() not in ("", "null") else []
     out = []
     for r in rows or []:
-        close = _f(r.get("close"))
+        close = _price(r.get("close"))
         if close is None:
             continue
         out.append(Bar(sec.code, r["day"][:10], _f(r.get("open")), _f(r.get("high")), _f(r.get("low")),
@@ -214,7 +223,7 @@ def parse_em_ulist(text: str) -> list[Snap]:
         ts = _f(r.get("f124"))
         d = (dt.datetime.fromtimestamp(int(ts), dt.UTC) + dt.timedelta(hours=8)).date().isoformat() if ts else ""
         mv = _f(r.get("f20"))
-        out.append(Snap(code, d, _f(r.get("f2")), _f(r.get("f18")), _f(r.get("f115")), _f(r.get("f23")),
+        out.append(Snap(code, d, _price(r.get("f2")), _price(r.get("f18")), _f(r.get("f115")), _f(r.get("f23")),
                         mv / 1e8 if mv else None, "eastmoney", True))
     return out
 
@@ -233,13 +242,17 @@ def parse_tencent_quote(text: str) -> list[Snap]:
         is_hk = sym.startswith("hk")
         t = p[30]
         d = t.replace("/", "-")[:10] if is_hk else (f"{t[:4]}-{t[4:6]}-{t[6:8]}" if len(t) >= 8 else "")
+        try:
+            d = dt.date.fromisoformat(d).isoformat()
+        except ValueError:
+            d = ""  # 停牌等情况的脏日期：当作没有，不写进估值表
         # A 股：39 = PE-TTM、46 = PB；港股字段排布不同：39 是静态 PE，57 = PE-TTM、58 = PB
         # （2026-12-21 对东财 f115 / f23 核对过）
         if is_hk:
             pe, pb = (_f(p[57]), _f(p[58])) if len(p) > 58 else (None, None)
         else:
             pe, pb = _f(p[39]), _f(p[46])
-        out.append(Snap(code, d, _f(p[3]), _f(p[4]), pe, pb, _f(p[45]), "tencent", False))
+        out.append(Snap(code, d, _price(p[3]), _price(p[4]), pe, pb, _f(p[45]), "tencent", False))
     return out
 
 
@@ -320,9 +333,13 @@ def hk_share_ratio(text: str) -> float | None:
         m = _HK_OWN.match(part)
         if m:
             total += float(m.group(2)) / float(m.group(1) or 1)
-        elif re.search(r"分派|获发|认股权证", part):
+        elif "认股权证" in part:
             continue
-        elif re.search(r"送|转|拆|合并|红股|供股|配股", part):
+        elif re.search(r"红股|转增|拆|合并|供股|配股", part):
+            return None  # 要先于“分派”判断：“分派红股”改的是自己的股数
+        elif re.search(r"分派|获发", part):
+            continue
+        elif re.search(r"送|转", part):
             return None
     return total
 

@@ -10,11 +10,12 @@ from typing import Any
 
 import pandas as pd
 
-from workbench.modules.mkt import corp
+from workbench.modules.mkt import ah, corp
 from workbench.modules.mkt.currency import hk_pe, price_currency
 from workbench.modules.mkt.pipeline import CORP, DATA_FILE, FX, QUOTE, VALUATION
 
 PAIRS = ("HKD/CNY", "USD/CNY")
+FX_STALE_DAYS = 10  # 汇率比股价日期早这么多天就提示（长假最多八九天）
 
 
 @lru_cache(maxsize=8)
@@ -96,10 +97,18 @@ class MktData:
         p = self.store.current_path(ds) if self.store else None
         return fn(str(p / DATA_FILE)) if p and (p / DATA_FILE).is_file() else {}
 
+    def actions(self, code: str) -> list[dict]:
+        return self._cached(CORP, _actions).get(code, [])
+
     def adjust(self, code: str, since: str, until: str) -> corp.Adjust:
         """since 之后到 until 的除权（目标价折算、个股页共用），见 corp.py。"""
-        return corp.adjust(code, self._cached(CORP, _actions).get(code, []), self._cached(QUOTE, _closes).get(code, []),
+        return corp.adjust(code, self.actions(code), self._cached(QUOTE, _closes).get(code, []),
                            since, until)
+
+    def limits_from(self, code: str) -> str:
+        """第 5 根日线的日期：新股上市头 5 天没有涨跌停，之前的大跌不是除权。老股票第 5 根是几年前，不受影响。"""
+        c = self._cached(QUOTE, _closes).get(code, [])
+        return c[:5][-1][0] if c else ""
 
     def corp_checked(self) -> dict[str, str]:
         """{代码: 除权数据核对到哪天}。"""
@@ -261,17 +270,26 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
     if not h_rate:
         warn.append("没有 HKD/CNY 汇率，A/H 溢价不计算")
 
-    # A/H 溢价：只要两边都有价就算，和 PE 是否算得出无关
+    h_date = last.get("date")
+    if h_rate and px_ccy != "CNY" and rinfo.get("date") and h_date \
+            and (dt.date.fromisoformat(h_date) - dt.date.fromisoformat(rinfo["date"])).days > FX_STALE_DAYS:
+        warn.append(f"汇率停在 {rinfo['date']}，比港股收盘日 {h_date} 早很多，换算结果可能有偏差")
+
+    # 两地除权事件：人民币柜台的事件记在港股主代码下
+    h_code = f"{code[1:]}" if px_ccy == "CNY" and code.startswith("8") else code
     a_last = data.latest_closes().get(a_code)
-    if a_last and h_rate:
-        h_cny = h_px * h_rate
-        unit = "元" if px_ccy == "CNY" else "港元"
-        conv = f"H 股 {h_px:.3f} 元（人民币柜台）" if px_ccy == "CNY" else f"H 股 {h_px:.3f} {unit} × {h_rate:.4f}"
-        out["ah"] = {"a_price": a_last["price"], "a_date": a_last["date"], "h_date": last.get("date"),
-                     "h_price_cny": h_cny, "premium": a_last["price"] / h_cny - 1,
-                     "process": f"A/H 溢价 = A 股 {a_last['price']:.2f} 元 ÷（{conv}）− 1"}
-        if a_last["date"] != last.get("date"):
-            warn.append(f"A 股收盘日 {a_last['date']} 与港股收盘日 {last.get('date')} 不同，溢价按各自最新收盘计算")
+    checked = data.corp_checked()
+    for c, day in ((h_code, h_date), (a_code, (a_last or {}).get("date"))):
+        if day and checked.get(c, "") < day:
+            when = f"只核对到 {checked[c]}" if c in checked else "还没有核对过"
+            warn.append(f"{c} 的除权数据{when}，两地除权错期可能没有扣除")
+    matched = ah.pairs(ah.events(data.actions(a_code), rate, False), ah.events(data.actions(h_code), rate, True))
+
+    # A/H 溢价：只要两边都有价就算，和 PE 是否算得出无关
+    if a_last and h_rate and h_date:
+        _premium(data, out, matched, (a_code, a_last["price"], a_last["date"]), (h_code, h_px, h_date), h_rate, px_ccy)
+        if a_last["date"] != h_date:
+            warn.append(f"A 股收盘日 {a_last['date']} 与港股收盘日 {h_date} 不同，溢价按各自最新收盘计算")
 
     snap = ((fin_meta or {}).get("数据日期") or {}).get("行情快照日")
     years = (fin_meta or {}).get("E1~E3年份") or []
@@ -286,6 +304,19 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
     if a_date != snap:
         warn.append(f"行情快照日 {snap} 没有 A 股收盘（停牌或休市），总股本按此前最近的 {a_date} 收盘倒推，可能有偏差")
     shares = mcap / a_px  # 亿股
+    basis = ""
+    if h_date and snap:
+        first, last_day = sorted((snap, h_date))
+        first = (dt.date.fromisoformat(first) - dt.timedelta(days=ah.PAIR_DAYS)).isoformat()  # 和溢价看同一段
+        blocked = data.adjust(h_code, first, last_day).blocked \
+            or data.adjust(a_code, max(first, data.limits_from(a_code)), last_day).blocked
+        if blocked:
+            out["reason"] = f"{blocked}；总股本和股价可能不是同一口径，PE 不计算"
+            return out
+        factor = ah.share_factor(matched, snap, h_date)
+        if abs(factor - 1) > 1e-9:
+            shares *= factor
+            basis = f"（送转错期，总股本 × {factor:.4f} 与 H 股价同一口径）"
     eps = e1 / shares
     pe = hk_pe(h_px, eps, "CNY", h_rate, rinfo.get("date") if px_ccy != "CNY" else None,
                price_ccy=px_ccy)
@@ -299,13 +330,50 @@ def hk_block(data: MktData, sec: dict, main: dict | None, fin_meta: dict | None,
         eps_hkd=pe["eps_hkd"],
         pe_e1=pe["pe"],
         process=(
-            f"总股本 = 总市值 {mcap:.2f} 亿元 ÷ A 股 {a_date} 收盘 {a_px:.2f} 元 = {shares:.4f} 亿股；"
+            f"总股本 = 总市值 {mcap:.2f} 亿元 ÷ A 股 {a_date} 收盘 {a_px:.2f} 元{basis} = {shares:.4f} 亿股；"
             f"EPS({y1}E) = {e1:.2f} 亿元 ÷ {shares:.4f} 亿股 = {eps:.4f} 元；" + pe["process"]
         ),
     )
     if pe["pe"] is None:
         out["reason"] = pe["reason"]
     return out
+
+
+def _premium(data: MktData, out: dict, matched: list, a: tuple[str, float, str], h: tuple[str, float, str],
+             h_rate: float, px_ccy: str) -> None:
+    """A/H 溢价写进 out["ah"]。两地除权错期时先还原到同一口径；对不上就不算，原因写进 warnings。"""
+    a_code, a_price, a_date = a
+    h_code, h_px, h_date = h
+    warn = out["warnings"]
+    for code, day in ((a_code, a_date), (h_code, h_date)):
+        since = (dt.date.fromisoformat(day) - dt.timedelta(days=ah.PAIR_DAYS)).isoformat()
+        if not code.endswith(".HK"):
+            since = max(since, data.limits_from(code))
+        blocked = data.adjust(code, since, day).blocked
+        rights = [r["ex_date"] for r in data.actions(code) if r.get("kind") == "配股" and since < r["ex_date"] <= day]
+        if blocked or rights:
+            why = blocked or f"{rights[-1]} 配股除权，两地口径不同"
+            warn.append(f"A/H 溢价不计算（{code}）：{why}")
+            return
+    h_cny = h_px * h_rate
+    on_a, on_h = ah.pending(matched, a_date, h_date)
+    a_adj, h_adj = ah.restate(a_price, on_a), ah.restate(h_cny, on_h)
+    if a_adj is None or h_adj is None:
+        warn.append("A/H 溢价不计算：两地除权日不同，但派现金额读不出，还原不了")
+        return
+    unit = "元" if px_ccy == "CNY" else "港元"
+    conv = f"H 股 {h_px:.3f} 元（人民币柜台）" if px_ccy == "CNY" else f"H 股 {h_px:.3f} {unit} × {h_rate:.4f}"
+    if on_a or on_h:
+        side = "A" if on_a else "H"
+        warn.append(f"两地除权日不同：{side} 股还没除权，已按同一笔分红送转还原（{ah.describe(on_a or on_h)}）。"
+                    f"不还原直接相除是 {a_price / h_cny - 1:.1%}")
+        a_text = f"A 股 {a_price:.2f} 元" + (f"还原为 {a_adj:.2f} 元" if on_a else "")
+        h_text = conv + (f"，还原为 {h_adj:.3f} 元" if on_h else "")
+        process = f"A/H 溢价 = {a_text} ÷（{h_text}）− 1"
+    else:
+        process = f"A/H 溢价 = A 股 {a_price:.2f} 元 ÷（{conv}）− 1"
+    out["ah"] = {"a_price": a_price, "a_date": a_date, "h_date": h_date, "h_price_cny": h_cny,
+                 "premium": a_adj / h_adj - 1, "process": process}
 
 
 def status(data: MktData, universe: dict[str, list[str]], groups: dict[str, str] | None = None) -> dict[str, Any]:
@@ -424,5 +492,10 @@ def _share_ratio(data: MktData, a_code: str, s_date: str, last: dict) -> tuple[f
             if isinstance(x, (int, float)) and x > 0]
     if len(nums) < 4:
         return None, ""
+    if v0["date"] < s_date:
+        # 早于快照日的估值：中间除过权的话，它的股本不是快照日的股本
+        between = data.adjust(a_code, v0["date"], s_date)
+        if between.blocked or between.events:
+            return None, ""
     px0, px1, m0, m1 = nums
     return (m1 / px1) / (m0 / px0), f"东财总市值 ÷ 收盘：{v0['date']} 与 {v1['date']} 相比"
