@@ -255,13 +255,11 @@ def test_fast_growers_only_watched(tmp_path):
     data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
     first = pbroe.compute(data, day, cadence.empty_held(), None)["new"]
     e = pbroe.score(data["m"], pbroe.fundamentals(data["f"], day), cfg).set_index("code")
-    ok = e.index[e["eligible"] & (e["roe_start"] >= 0.16)]
+    ok = e.index[e["eligible"]]
     held, other = next(c for c in ok if c in first.index), next(c for c in ok if c not in first.index)
     fast = [held, other]
-    data["m"].loc[data["m"]["code"].isin(fast), "dy_ttm"] = 0.01
-    old = data["f"]["code"].isin(fast) & (data["f"]["period"] <= "2023-09-30") & (data["f"]["period"] > "2022-09-30")
-    data["f"].loc[old, "ni_cum"] *= 0.5  # 三年前的利润减半，三年增速就超过 20%；ROE 门槛放低，只看归类
-    cfg = pbroe.Config(roe_floor=0, roe_mean_min=0, std_penalty=0)
+    old = data["f"]["code"].isin(fast) & (data["f"]["period"] <= "2023-09-30")
+    data["f"].loc[old, "rev_cum"] *= 0.4  # 三年前的营收只有四成，三年增速就超过 20%；利润不动
     r = pbroe.compute(data, day, first, first, cfg)
     t = r["rows"].set_index("code")
     assert not set(fast) & set(r["new"].index)
@@ -278,7 +276,7 @@ def test_fast_growers_only_watched(tmp_path):
 def test_price_gate_either_way(tmp_path):
     """保守 ROE ÷ PB 达到 8%，或现价不高于合理 PB，有一条就算过；两条都不过时原因写全。"""
     data, day = _load(pbroe, tmp_path), D(2026, 12, 21)
-    f, cfg = pbroe.fundamentals(data["f"], day), pbroe.Config()
+    f, cfg = pbroe.fundamentals(data["f"], day), pbroe.Config(reinvest=100)  # 再投资不设上限，样本里才有靠第二条过的
     d = pbroe.score(data["m"], f, cfg).set_index("code")
     good = d[d["ok_quality"] & d["ok_trade"] & ~d["watch"] & d["upside"].notna()]
     assert good["eligible"].equals((good["ep_c"] >= 8) | (good["upside"] >= 1))
@@ -287,7 +285,7 @@ def test_price_gate_either_way(tmp_path):
     why = pbroe.why_drop(out, d, cfg)
     assert "低于 8%，且合理 PB ÷ PB 为" in why
     # 反推的 ROE 不高于模型用的 ROE，和合理 PB 不低于现价是一回事
-    t = pbroe.compute(data, day, cadence.empty_held(), None)["rows"].set_index("code")
+    t = pbroe.compute(data, day, cadence.empty_held(), None, cfg)["rows"].set_index("code")
     t = t[t["反推ROE"].notna()]
     assert len(t) > 20 and ((t["反推ROE"] <= d["roe_model"].reindex(t.index)) == (t["合理比实际"] >= 1)).all()
 
