@@ -77,6 +77,15 @@ def test_no_future_perpetual_balance():
     assert valuation.common_equity(eq, {D(2020, 12, 31): 0.0}) == eq  # 没发过的公司照旧
 
 
+def test_shortened_history_needs_four_quarters():
+    days = [(D(2026, 12, d), 1.0) for d in (4, 11, 18, 21)]
+    assert valuation.summarize(days, "Q", None, None, None)["percentile"] == 1.0
+    cut = valuation.summarize(days, "Q", None, None, None, cut=True)
+    assert cut["percentile"] is None and "四个季度" in cut["note"]
+    year = [(D(2026, m, 28), 1.0) for m in (3, 6, 9, 12)]
+    assert valuation.summarize(year, "Q", None, None, None, cut=True)["percentile"] == 1.0
+
+
 def test_even_sample_median():
     s = [(D(2025, m, 28), float(m)) for m in (1, 2, 3, 4)]
     assert valuation.summarize(s, "Q", None, None, None)["median"] == 2.5

@@ -94,7 +94,9 @@ def summarize(
     current: float | None,
     current_date: dt.date | None,
     years: int | None,
+    cut: bool = False,
 ) -> dict[str, Any]:
+    """cut：有一段历史因为口径不一致没有采用。这时剩下的点可能全挤在几周里，还要跨满四个季度才给分位。"""
     pts = list(series)
     if current is not None and current_date is not None:
         pts = [(d, v) for d, v in pts if d < current_date] + [(current_date, current)]
@@ -115,7 +117,9 @@ def summarize(
         "max": max(vals) if vals else None,
         "median": statistics.median(vals) if vals else None,
     }
-    if len(pts) >= MIN_POINTS[freq] and cur is not None:
+    if cut and len({(d.year, (d.month - 1) // 3) for d, _ in pts}) < 4:
+        out["note"] = "口径不一致的历史没有采用，剩下的不足四个季度，不显示分位"
+    elif len(pts) >= MIN_POINTS[freq] and cur is not None:
         out["percentile"] = percentile(vals, cur)
     else:
         out["note"] = (
@@ -184,17 +188,23 @@ def pb_history(
         return failed(f"查询财务数据库失败：{str(e)[:160]}")
     finally:
         con.close()
+    cut = False
     if len(monthly) >= MIN_POINTS["M"]:
         freq, series = "M", [(d, float(v)) for d, v in monthly]
         src = "pbroe_pb 月末 PB（iFinD 补数 + 行情快照）"
     else:
         freq = "Q"
         caps, dropped = same_basis([(d, float(v), s) for d, v, s in mcap], dual)
-        series = quarterly_pb(caps, common_equity([(p, float(v)) for p, v in equity], {p: float(v) for p, v in other}))
+        reported = [(p, float(v)) for p, v in equity]
+        series = quarterly_pb(caps, common_equity(reported, {p: float(v) for p, v in other}))
         src = "季末总市值 ÷ 当时已披露的归母净资产（按法定披露截止日对齐）"
         if dropped:
             src += "；这家公司在 A 股以外也有股票，以前的总市值口径不同，没有采用"
-    hit = {"ok": True, "code": code, "freq": freq, "source": src, "raw": series}
+        if len(series) < len(quarterly_pb(caps, reported)):
+            src += "；这家公司有永续债等其他权益工具，早期的余额没取过，那一段没有采用"
+            cut = True
+        cut = cut or dropped
+    hit = {"ok": True, "code": code, "freq": freq, "source": src, "raw": series, "cut": cut}
     with _lock:
         _cache[key] = (stamp, hit)
     return _with_current(hit, current, current_date)
@@ -214,7 +224,7 @@ def _with_current(hit: dict, current: float | None, current_date: dt.date | None
         "source": hit["source"],
         "series": [[d.isoformat(), v] for d, v in series],
         "windows": {
-            "5y": summarize(series, freq, current, current_date, 5),
-            "all": summarize(series, freq, current, current_date, None),
+            "5y": summarize(series, freq, current, current_date, 5, hit["cut"]),
+            "all": summarize(series, freq, current, current_date, None, hit["cut"]),
         },
     }
