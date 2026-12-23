@@ -706,3 +706,47 @@ def test_同组任务在跑时不能回滚(mgr, gates, route):
     wait_status(mgr, run.id, "succeeded")
     call()
     assert store.current_version("fin.a") != new
+
+
+# ---------------------------------------------------------------- 提交点：开始换用户的文件之后
+def test_committed_run_is_not_cancelled(ws, bus, tmp_path):
+    """提交之后：取消被拒绝，退出时等它做完，不打断。"""
+    entered, go = threading.Event(), threading.Event()
+
+    def pipeline(ctx):
+        ctx.commit()
+        entered.set()
+        go.wait(10)
+        ctx.check_cancel()
+
+    mgr = make_mgr(ws, bus, {"demo": TaskDef("demo", "演示", "g", pipeline)}, tmp_path / "logs")
+    run = mgr.start("demo")
+    assert entered.wait(10)
+    with pytest.raises(TaskConflict, match="不能取消"):
+        mgr.cancel(run.id)
+    done = []
+    stopper = threading.Thread(target=lambda: done.append(mgr.shutdown(timeout=0.05)))
+    stopper.start()
+    time.sleep(0.3)
+    assert not done, "提交后的任务还没做完，停机不能先返回"
+    go.set()
+    stopper.join(10)
+    assert done == [True] and mgr.get(run.id).status == "succeeded"
+
+
+def test_cancel_before_commit_stops_there(ws, bus, tmp_path):
+    started, go, wrote = threading.Event(), threading.Event(), []
+
+    def pipeline(ctx):
+        started.set()
+        go.wait(10)
+        ctx.commit()
+        wrote.append(1)
+
+    mgr = make_mgr(ws, bus, {"demo": TaskDef("demo", "演示", "g", pipeline)}, tmp_path / "logs")
+    run = mgr.start("demo")
+    assert started.wait(10)
+    mgr.cancel(run.id)
+    go.set()
+    assert mgr.wait_idle()
+    assert mgr.get(run.id).status == "cancelled" and not wrote

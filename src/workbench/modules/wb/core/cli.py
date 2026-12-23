@@ -74,70 +74,69 @@ def _book_notes(done: list[tuple[str, str, dict]]) -> list[tuple[str, str]]:
 def cmd_update(args):
     paths.ensure_dirs()
     p = load_params()
-    con = db.connect()
-    log = [f"# 更新日志 {dt.datetime.now():%Y-%m-%d %H:%M}", ""]
-    universe_changed = False
+    with db.connect() as con:
+        log = [f"# 更新日志 {dt.datetime.now():%Y-%m-%d %H:%M}", ""]
+        universe_changed = False
 
-    # 1) Wind 取数表
-    books = [t for t in paths.TEMPLATES if t.exists()]
-    _p("① 读取 Wind 取数表 …")
-    if not books:
-        _p("   未找到取数表，先生成一份：", wind.TEMPLATE_FILE)
-    done = []
-    for tpl in books:
-        if _locked(tpl):
-            _p(f"   ⚠ {tpl.name} 正在 Excel 中打开，请保存并关闭后再运行。")
-            log.append(f"- ⚠ {tpl.name} 正在 Excel 中打开，本次未读取")
-            continue
-        status, res = import_file(con, tpl, "template")
-        universe_changed |= bool(res.get("_universe_changed"))
-        done.append((tpl.stem, status, res))
-        if res:
-            snap = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{tpl.stem}_{dt.datetime.now():%H%M}.xlsx"
-            shutil.copy2(tpl, snap)   # 留一份当天快照，便于追溯
-    for name, status in _book_notes(done):
-        _p("  ", status if len(done) == 1 else f"{name}：{status}")
-        log.append(f"- **{name}**：{status}")
+        # 1) Wind 取数表
+        books = [t for t in paths.TEMPLATES if t.exists()]
+        _p("① 读取 Wind 取数表 …")
+        if not books:
+            _p("   未找到取数表，先生成一份：", wind.TEMPLATE_FILE)
+        done = []
+        for tpl in books:
+            if _locked(tpl):
+                _p(f"   ⚠ {tpl.name} 正在 Excel 中打开，请保存并关闭后再运行。")
+                log.append(f"- ⚠ {tpl.name} 正在 Excel 中打开，本次未读取")
+                continue
+            status, res = import_file(con, tpl, "template")
+            universe_changed |= bool(res.get("_universe_changed"))
+            done.append((tpl.stem, status, res))
+            if res:
+                snap = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{tpl.stem}_{dt.datetime.now():%H%M}.xlsx"
+                shutil.copy2(tpl, snap)   # 留一份当天快照，便于追溯
+        for name, status in _book_notes(done):
+            _p("  ", status if len(done) == 1 else f"{name}：{status}")
+            log.append(f"- **{name}**：{status}")
 
-    # 2) 收件箱
-    files = [f for f in sorted(paths.INBOX.glob("*.xls*")) if not f.name.startswith("~$")]
-    _p(f"② 收件箱：{len(files)} 个文件")
-    for f in files:
-        if _locked(f):
-            _p(f"   ⚠ {f.name} 正在 Excel 中打开，跳过")
-            continue
-        status, res = import_file(con, f)
-        _p(f"   {f.name}：{status}")
-        log.append(f"- **{f.name}**：{status}")
-        if res or "跳过" in status:
-            dst = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{f.name}"
-            shutil.move(str(f), str(dst))
+        # 2) 收件箱
+        files = [f for f in sorted(paths.INBOX.glob("*.xls*")) if not f.name.startswith("~$")]
+        _p(f"② 收件箱：{len(files)} 个文件")
+        for f in files:
+            if _locked(f):
+                _p(f"   ⚠ {f.name} 正在 Excel 中打开，跳过")
+                continue
+            status, res = import_file(con, f)
+            _p(f"   {f.name}：{status}")
+            log.append(f"- **{f.name}**：{status}")
+            if res or "跳过" in status:
+                dst = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{f.name}"
+                shutil.move(str(f), str(dst))
 
-    # 3) 新股/退市、或有新列 → 重建取数表
-    for tpl in books or [wind.TEMPLATE_FILE]:
-        if _locked(tpl):
-            continue
-        added = wind.missing_columns(tpl, p) if tpl.exists() else []
-        if universe_changed or not tpl.exists() or args.rebuild_template or added:
-            why = "、".join((["证券列表有变化"] if universe_changed else []) + [f"加入{c}" for c in added]) or "按要求"
-            _p(f"③ {why}，重建 {tpl.stem} …")
-            wind.make_template(con, None, p, out=tpl)
-            log.append(f"- 已重建 {tpl.stem}（{why}）")
+        # 3) 新股/退市、或有新列 → 重建取数表
+        for tpl in books or [wind.TEMPLATE_FILE]:
+            if _locked(tpl):
+                continue
+            added = wind.missing_columns(tpl, p) if tpl.exists() else []
+            if universe_changed or not tpl.exists() or args.rebuild_template or added:
+                why = "、".join((["证券列表有变化"] if universe_changed else []) + [f"加入{c}" for c in added]) or "按要求"
+                _p(f"③ {why}，重建 {tpl.stem} …")
+                wind.make_template(con, None, p, out=tpl)
+                log.append(f"- 已重建 {tpl.stem}（{why}）")
 
-    # 4) 工作台
-    _p("④ 生成工作台 …")
-    r = _build(con, p)
-    if r.get("rev"):
-        log.append(f"PB-ROE选股（消费）：最近建档调仓日 {r['rev'][0]}，B组 {r['rev'][1]} 只，C组 {r['rev'][2]} 只")
-    log += _rev_log(r)
-    log += ["", f"工作台：低估命中≥2 项 {r['low']} 只；兑现型（我的规则）{r['real']} 只；兑现型（模板规则）{r['tpl']} 只",
-            f"行情截至 {r['meta']['mkt_date']}；一致预期截至 {r['meta']['cons_date']}"]
-    log += ["", "## 数据新鲜度", _status_md(con)]
-    out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}.md"
-    out.write_text("\n".join(log), encoding="utf-8")
-    con.close()
-    _p(f"完成。工作台：{paths.WORKBENCH}\n更新日志：{out}")
-    _march_reminder()
+        # 4) 工作台
+        _p("④ 生成工作台 …")
+        r = _build(con, p)
+        if r.get("rev"):
+            log.append(f"PB-ROE选股（消费）：最近建档调仓日 {r['rev'][0]}，B组 {r['rev'][1]} 只，C组 {r['rev'][2]} 只")
+        log += _rev_log(r)
+        log += ["", f"工作台：低估命中≥2 项 {r['low']} 只；兑现型（我的规则）{r['real']} 只；兑现型（模板规则）{r['tpl']} 只",
+                f"行情截至 {r['meta']['mkt_date']}；一致预期截至 {r['meta']['cons_date']}"]
+        log += ["", "## 数据新鲜度", _status_md(con)]
+        out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}.md"
+        out.write_text("\n".join(log), encoding="utf-8")
+        _p(f"完成。工作台：{paths.WORKBENCH}\n更新日志：{out}")
+        _march_reminder()
 
 
 def _rev_log(r) -> list[str]:
@@ -186,21 +185,21 @@ def _pq_note(r):
 
 def cmd_build(args):
     p = load_params()
-    con = db.connect()
-    r = _build(con, p)
-    _p(f"工作台已刷新：低估命中≥2 项 {r['low']}；兑现型（我的规则）{r['real']}；（模板规则）{r['tpl']}")
-    extra = _rev_log(r)
-    if extra:
-        out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}_PB-ROE建档.md"
-        out.write_text("\n".join([f"# PB-ROE选股建档 {dt.datetime.now():%Y-%m-%d %H:%M}"] + extra), encoding="utf-8")
-        _p(f"建档记录：{out}")
+    with db.connect() as con:
+        r = _build(con, p)
+        _p(f"工作台已刷新：低估命中≥2 项 {r['low']}；兑现型（我的规则）{r['real']}；（模板规则）{r['tpl']}")
+        extra = _rev_log(r)
+        if extra:
+            out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}_PB-ROE建档.md"
+            out.write_text("\n".join([f"# PB-ROE选股建档 {dt.datetime.now():%Y-%m-%d %H:%M}"] + extra), encoding="utf-8")
+            _p(f"建档记录：{out}")
 
 
 def cmd_template(args):
     p = load_params()
-    con = db.connect()
-    for tpl in [t for t in paths.TEMPLATES if t.exists()] or [wind.TEMPLATE_FILE]:
-        _p("已生成：", wind.make_template(con, None, p, out=tpl))
+    with db.connect() as con:
+        for tpl in [t for t in paths.TEMPLATES if t.exists()] or [wind.TEMPLATE_FILE]:
+            _p("已生成：", wind.make_template(con, None, p, out=tpl))
 
 
 def _status_md(con) -> str:
@@ -229,36 +228,34 @@ def cmd_pbroe_seed(args):
     import time
     from . import pbroe_bootstrap
     p = load_params()
-    con = db.connect()
-    deadline = time.time() + args.max_seconds if getattr(args, "max_seconds", 0) else None
-    _p("PB-ROE选股：用 iFinD 一次性补历史（证券池快照 → 月末PB/总市值 → 季度归母净利/净资产）…")
-    st = pbroe_bootstrap.run(con, p, progress=_p, deadline=deadline)
-    _p(f"完成：{st}" + ("（时间到，未补完，再运行一次会接着补）" if st.get("未完成") else ""))
-    if not st.get("未完成") and not getattr(args, "no_build", False):
-        _p("刷新工作台 …")
-        r = _build(con, p)
-        if r.get("rev"):
-            _p(f"PB-ROE选股：最近建档调仓日 {r['rev'][0]}，B组 {r['rev'][1]} 只，C组 {r['rev'][2]} 只")
-        extra = _rev_log(r)
-        if extra:
-            out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}_PB-ROE建档.md"
-            out.write_text("\n".join([f"# PB-ROE选股建档 {dt.datetime.now():%Y-%m-%d %H:%M}"] + extra), encoding="utf-8")
-            _p(f"建档记录：{out}")
-    con.close()
+    with db.connect() as con:
+        deadline = time.time() + args.max_seconds if getattr(args, "max_seconds", 0) else None
+        _p("PB-ROE选股：用 iFinD 一次性补历史（证券池快照 → 月末PB/总市值 → 季度归母净利/净资产）…")
+        st = pbroe_bootstrap.run(con, p, progress=_p, deadline=deadline)
+        _p(f"完成：{st}" + ("（时间到，未补完，再运行一次会接着补）" if st.get("未完成") else ""))
+        if not st.get("未完成") and not getattr(args, "no_build", False):
+            _p("刷新工作台 …")
+            r = _build(con, p)
+            if r.get("rev"):
+                _p(f"PB-ROE选股：最近建档调仓日 {r['rev'][0]}，B组 {r['rev'][1]} 只，C组 {r['rev'][2]} 只")
+            extra = _rev_log(r)
+            if extra:
+                out = paths.LOGS / f"更新日志_{dt.datetime.now():%Y%m%d_%H%M}_PB-ROE建档.md"
+                out.write_text("\n".join([f"# PB-ROE选股建档 {dt.datetime.now():%Y-%m-%d %H:%M}"] + extra), encoding="utf-8")
+                _p(f"建档记录：{out}")
 
 
 def cmd_chip(args):
     """筹码结构更新（iFinD + 港交所）。可重复运行：只补缺失的报告期 / 股票。"""
     from . import chip
     p = load_params()
-    con = db.connect()
-    _p("筹码结构：港交所南向持股 → 标的池 → 前十大流通股东（iFinD）→ 重算结构 …")
-    st = chip.update(con, p, progress=_p, periods=getattr(args, "quarters", 0) or None)
-    _p(f"完成：{st}")
-    if not getattr(args, "no_build", False):
-        _p("刷新工作台 …")
-        _build(con, p)
-    con.close()
+    with db.connect() as con:
+        _p("筹码结构：港交所南向持股 → 标的池 → 前十大流通股东（iFinD）→ 重算结构 …")
+        st = chip.update(con, p, progress=_p, periods=getattr(args, "quarters", 0) or None)
+        _p(f"完成：{st}")
+        if not getattr(args, "no_build", False):
+            _p("刷新工作台 …")
+            _build(con, p)
 
 
 def cmd_report(args):

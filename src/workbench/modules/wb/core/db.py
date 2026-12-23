@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from contextlib import contextmanager
 
 import duckdb
 
@@ -81,6 +82,33 @@ class Conn:
 
     def __init__(self, c):
         self._c = c
+        self._in_tx = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()  # 关库时 DuckDB 把 .wal 并回数据库文件
+
+    @contextmanager
+    def transaction(self):
+        """里面的写入要么全部生效，要么全部撤销。可以套用，只有最外层提交。"""
+        if self._in_tx:
+            yield self
+            return
+        self._drain()
+        self._c.begin()
+        self._in_tx = True
+        try:
+            yield self
+            self._drain()
+            self._c.commit()
+        except BaseException:
+            self._drain()
+            self._c.rollback()
+            raise
+        finally:
+            self._in_tx = False
 
     def _drain(self):
         try:
@@ -141,13 +169,16 @@ def log(con, kind: str, detail: str, rows: int, status: str = "成功", message:
 
 
 def upsert_df(con, table: str, df, keys: list[str]):
-    """用 DataFrame 覆盖写入（按主键先删后插）。"""
+    """用 DataFrame 覆盖写入（按主键先删后插，插不进去时删掉的也撤销）。"""
     if df is None or len(df) == 0:
         return 0
     con.register("_up", df)
-    cond = " and ".join(f"t.{k} = s.{k}" for k in keys)
-    con.execute(f"delete from {table} t using _up s where {cond}")
-    cols = ",".join(df.columns)
-    con.execute(f"insert into {table} ({cols}) select {cols} from _up")
-    con.unregister("_up")
+    try:
+        cond = " and ".join(f"t.{k} = s.{k}" for k in keys)
+        cols = ",".join(df.columns)
+        with con.transaction():
+            con.execute(f"delete from {table} t using _up s where {cond}")
+            con.execute(f"insert into {table} ({cols}) select {cols} from _up")
+    finally:
+        con.unregister("_up")
     return len(df)

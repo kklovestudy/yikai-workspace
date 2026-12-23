@@ -224,7 +224,7 @@ REGISTRY: dict[str, TaskDef] = {
             then=(pool.after_task,),
             description="先在副本上按新参数算一遍，通过检查后才保存《参数设置.xlsx》并更新网页；上一版参数留在工作区 config/",
             requires=("finance_db",),
-            params={"values": "参数键 → 取值", "biz": "股票 → 商业模式，空的表示去掉"},
+            params={"values": "参数键 → 取值", "biz": "股票 → 商业模式，空的表示去掉", "ignore_checks": "数据检查有疑问也保存"},
         ),
         TaskDef(
             type="quant.compute",

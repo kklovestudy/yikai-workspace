@@ -182,8 +182,9 @@ def save_a_period(con, period, codes, h, miss, a, miss2) -> dict:
              "source", "fetched_at"]]
         for c in ("shares", "pct_total", "mv"):
             h[c] = pd.to_numeric(h[c], errors="coerce")
-        con.execute("delete from chip_holder where period=? and code in (select unnest(?))", [period, h["code"].unique().tolist()])
-        db.upsert_df(con, "chip_holder", h, ["code", "period", "rank"])
+        with con.transaction():
+            con.execute("delete from chip_holder where period=? and code in (select unnest(?))", [period, h["code"].unique().tolist()])
+            db.upsert_df(con, "chip_holder", h, ["code", "period", "rank"])
     con.execute("insert or replace into chip_fetch_log values (?,?,?,?,?,?)",
                 [period, "holder", len(codes), len(codes) - len(miss), ",".join(miss[:2000]), now])
     n_agg = 0
@@ -278,8 +279,9 @@ def build_universe(cl, con, p, hk_rows: pd.DataFrame | None, progress=print) -> 
     old = con.execute("select count(*) from chip_universe where asof_date=(select max(asof_date) from chip_universe)").fetchone()[0]
     if len(u) < old * 0.7:  # 多半是接口只返回了一部分；存下去，少掉的公司会从结果里消失
         raise RuntimeError(f"标的池只有 {len(u)} 只，上次有 {old} 只，没有更新。确认是自己调高了市值下限，再把下限分几次调")
-    con.execute("delete from chip_universe where asof_date=?", [asof])
-    db.upsert_df(con, "chip_universe", u, ["asof_date", "code"])
+    with con.transaction():
+        con.execute("delete from chip_universe where asof_date=?", [asof])
+        db.upsert_df(con, "chip_universe", u, ["asof_date", "code"])
     return u
 
 
@@ -435,8 +437,9 @@ def rebuild_struct(con) -> int:
                     rows.append((r["code"], qe, "非南向", 100 - float(x["pct_issued"]), d, "100%−南向（含大股东、外资、港资）"))
     st = pd.DataFrame(rows, columns=["company", "period", "category", "pct_total", "src_period", "method"])
     st = st.drop_duplicates(["company", "period", "category"], keep="last")
-    con.execute("delete from chip_struct")
-    return db.upsert_df(con, "chip_struct", st, ["company", "period", "category"])
+    with con.transaction():
+        con.execute("delete from chip_struct")
+        return db.upsert_df(con, "chip_struct", st, ["company", "period", "category"])
 
 
 def _qend(d: dt.date):

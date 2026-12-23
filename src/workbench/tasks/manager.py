@@ -40,6 +40,8 @@ TERMINAL: tuple[RunStatus, ...] = ("succeeded", "failed", "cancelled")
 LOG_KEEP = 2000
 HISTORY_LIMIT = 100
 CONFIRM = "confirm:"  # 组锁持有者的前缀：和任务线程区分开，线程收尾时不会放掉确认占着的锁
+COMMIT = "commit:"  # 任务进了提交点（ctx.commit），记在 _holds 里直到线程结束
+COMMIT_TIMEOUT = 150.0  # 退出时最多等提交中的任务这么久：替换文件本身可能等 60 秒
 
 
 class TaskError(Exception):
@@ -153,6 +155,10 @@ class TaskContext:
     def check_cancel(self) -> None:
         if self._run.cancel.is_set():
             raise TaskCancelled()
+
+    def commit(self) -> None:
+        """开始改用户的文件之前调用。此前请求过取消就在这里退出；之后取消会被拒绝，退出时等任务做完。"""
+        self._mgr._commit(self._run)
 
     def sleep(self, seconds: float) -> None:
         """可被取消打断的等待。"""
@@ -483,6 +489,8 @@ class TaskManager:
                 raise TaskConflict("这次运行已经结束")
             if CONFIRM + run.info.id in self._holds:
                 raise TaskConflict("正在生效，不能取消；生效后要撤回请到数据中心回滚")
+            if COMMIT + run.info.id in self._holds:
+                raise TaskConflict("正在替换文件，不能取消")
             run.cancel.set()
             run.info.cancel_requested = True
             if st == "running":
@@ -539,6 +547,12 @@ class TaskManager:
         finally:
             self._release(group, owner)
 
+    def _commit(self, run: _Run) -> None:
+        with self._lock:
+            if run.cancel.is_set():
+                raise TaskCancelled()
+            self._holds.add(COMMIT + run.info.id)
+
     def _hold(self, group: str, owner: str, action: str) -> None:
         """调用时要拿着 self._lock。"""
         if self.draining:
@@ -561,7 +575,7 @@ class TaskManager:
 
     def shutdown(self, timeout: float = 30.0) -> bool:
         """停机：不再接新任务，取消排队和运行中的任务，等线程退出（等待确认的保留，下次启动恢复）。
-        正在进行的确认和回滚不打断，等它们做完。"""
+        正在进行的确认和回滚、过了提交点的任务不打断，等它们做完。"""
         with self._lock:
             self.draining = True
             runs = [
@@ -569,11 +583,13 @@ class TaskManager:
                 for r in self._runs.values()
                 if r.info.status in ("queued", "running") and CONFIRM + r.info.id not in self._holds
             ]
+            committed = [r for r in runs if COMMIT + r.info.id in self._holds]
             for r in runs:
-                r.cancel.set()
-                r.info.cancel_requested = True
+                if r not in committed:
+                    r.cancel.set()
+                    r.info.cancel_requested = True
             self._cond.notify_all()
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + (max(timeout, COMMIT_TIMEOUT) if committed else timeout)
         with self._cond:
             while self._holds and time.monotonic() < deadline:
                 self._cond.wait(deadline - time.monotonic())
@@ -619,10 +635,11 @@ class TaskManager:
             self._execute(run)
         finally:
             with self._cond:
+                self._holds.discard(COMMIT + run.info.id)
                 # 排队时就取消的没拿到锁；确认或回滚也可能已经接手。只放自己名下的
                 if self._group_busy.get(group) == run.info.id:
                     del self._group_busy[group]
-                    self._cond.notify_all()
+                self._cond.notify_all()
 
     def _execute(self, run: _Run) -> None:
         with self._lock:

@@ -849,3 +849,276 @@ def test_pbroe_history_resumes(client, root, ifind):
     assert _sql(root, "select np, eq from pbroe_fin where code='600519.SH' and period='2026-09-30'") == [(40.0, 300.0)]
     snaps = [b for name, b in ifind.calls[n:] if name == "data_pool"]
     assert len(snaps) == 34 - part  # 已经补过的不重取
+
+
+# ---------------------------------------------------------------- 写库要么全做要么不做
+ATOMIC = """
+import datetime as dt, json
+import pandas as pd
+from workbench.modules.wb.core import chip, db, pbroe
+from workbench.modules.wb.core.config import load_params
+
+p, con = load_params(), db.connect()
+out = {}
+def count(q):
+    return con.execute(q).fetchone()[0]
+
+# 导入表里主键重复：插入失败时旧数据要还在
+con.execute("insert into fin_fact values ('X', date '2025-12-31', 'revenue', 1, 'wind', now())")
+row = ["X", dt.date(2025, 12, 31), "revenue", 2.0, "wind", dt.datetime(2026, 1, 1)]
+dup = pd.DataFrame([row, row], columns=["code", "period", "item", "value", "source", "fetched_at"])
+try:
+    db.upsert_df(con, "fin_fact", dup, ["code", "period", "item", "source"])
+except Exception as e:
+    out["error"] = type(e).__name__
+out["upsert"] = con.execute("select value from fin_fact where code='X'").fetchall()
+db.upsert_df(con, "fin_fact", dup.head(1), ["code", "period", "item", "source"])
+out["after"] = con.execute("select value from fin_fact where code='X'").fetchall()
+
+# 先删一片、再 upsert 的几处：后一步失败时，先删掉的也要回来
+def boom(*a, **k):
+    raise RuntimeError("写入失败")
+period = dt.date(2026, 9, 30)
+con.execute("insert into chip_holder (code, period, rank, holder) values ('X', ?, 1, '旧股东')", [period])
+con.execute("insert into chip_struct values ('X', ?, '外资', 1, ?, '旧')", [period, period])
+con.execute("insert into chip_universe (asof_date, code, market) values (?, 'X', 'A')", [period])
+pbroe.sync_live(con, p)
+pb0 = count("select count(*) from pbroe_pb where source='wind_snap'")
+univ0 = count("select count(*) from pbroe_univ where source='security'")
+real, db.upsert_df = db.upsert_df, boom
+holder = pd.DataFrame([{"股票代码": "X", "流通股东排名": 1, "流通股东名称": "新股东", "流通股东类型": "", "流通股东持股数量": 1,
+                        "流通股东持股比例": 1, "流通股东持股市值": 1, "流通股东持股状态": ""}])
+for f in (lambda: chip.save_a_period(con, period, ["X"], holder, [], pd.DataFrame(), []),
+          lambda: chip.rebuild_struct(con), lambda: pbroe.sync_live(con, p)):
+    try:
+        f()
+    except RuntimeError:
+        pass
+# sync_live 第二处：PB 写成功、证券池写失败
+def second(c, table, *a, **k):
+    if table == "pbroe_univ":
+        boom()
+    return real(c, table, *a, **k)
+db.upsert_df = second
+try:
+    pbroe.sync_live(con, p)
+except RuntimeError:
+    pass
+out["holder"] = con.execute("select holder from chip_holder where code='X'").fetchall()
+out["struct"] = count("select count(*) from chip_struct where company='X'")
+out["pb"] = [pb0, count("select count(*) from pbroe_pb where source='wind_snap'")]
+out["univ"] = [univ0, count("select count(*) from pbroe_univ where source='security'")]
+con.close()
+print(json.dumps(out, ensure_ascii=False))
+"""
+
+
+def test_delete_then_insert_is_atomic(root):
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(SRC), "WB_ROOT": str(root)}
+    r = subprocess.run([sys.executable, "-c", ATOMIC], check=False, env=env, capture_output=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    d = json.loads(r.stdout.splitlines()[-1])
+    assert d["error"] == "ConstraintException"
+    assert d["upsert"] == [[1.0]] and d["after"] == [[2.0]]
+    assert d["holder"] == [["旧股东"]] and d["struct"] == 1
+    assert d["pb"][0] == d["pb"][1] > 0 and d["univ"][0] == d["univ"][1] > 0
+
+
+# ---------------------------------------------------------------- 读库失败的结果不缓存
+def test_read_error_is_not_cached(root, tmp_path, monkeypatch):
+    """打开数据库失败一次（文件本身读得到，大小、修改时间不变）：下一次要重新打开。"""
+    db = root / pipeline.DB
+    real, failed = duckdb.connect, []
+
+    def connect(*a, **k):
+        if not failed:
+            failed.append(1)
+            raise duckdb.IOException("正被另一个程序使用")
+        return real(*a, **k)
+
+    monkeypatch.setattr(duckdb, "connect", connect)
+    assert dbguard.check(tmp_path, db)["status"] == "unknown"
+    got = dbguard.check(tmp_path, db)
+    assert got["status"] == "ok", got["message"]
+    assert got["current"]["latest_period"] == "2026-09-30"
+
+
+HOLD = "import duckdb, sys\ncon = duckdb.connect(sys.argv[1])\nprint('ok', flush=True)\nsys.stdin.read()\n"
+
+
+def test_database_held_by_another_program(root, tmp_path):
+    """别的程序占着数据库：说明打不开，不报错退出、不改记录；放开之后照常。"""
+    db = root / pipeline.DB
+    assert dbguard.check(tmp_path, db)["status"] == "ok"
+    rec = dbguard.load_state(tmp_path)["finance_db"]
+    os.utime(db, (time.time() - 60,) * 2)  # 换一个缓存键
+    holder = subprocess.Popen([sys.executable, "-c", HOLD, str(db)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "ok"
+        for got in (dbguard.check(tmp_path, db), dbguard.accept(tmp_path, db)):
+            assert got["status"] == "unknown" and "打不开" in got["message"], got
+        assert dbguard.load_state(tmp_path)["finance_db"] == rec
+    finally:
+        holder.communicate(timeout=30)
+    assert dbguard.check(tmp_path, db)["status"] == "ok"
+
+
+# ---------------------------------------------------------------- 写回时的 .wal、取消和先后顺序
+def _after_core(monkeypatch, code):
+    """真实跑完 core 之后，在同一个子进程里接着执行一段。"""
+    head = "import os, sys\nfrom workbench.modules.wb import run\nrc = run.main(sys.argv[1:])\n"
+    real = pipeline._command
+    monkeypatch.setattr(pipeline, "_command",
+                        lambda r, mode, args=None: [real(r, mode, args)[0], "-c", head + code, *real(r, mode, args)[3:]])
+
+
+MARK = "insert into ingest_log values ('mark', '测试', '', 0, '', '', now())"
+
+
+def test_wal_left_in_the_copy_is_not_lost(client, root, monkeypatch):
+    """core 进程没有正常关库（改动还在 .wal 里）：替换前要并回数据库文件。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    _after_core(monkeypatch, f"""
+import duckdb
+con = duckdb.connect(os.path.join(sys.argv[1], "_系统", "数据", "finance.duckdb"))
+con.execute({MARK!r})
+os._exit(rc)
+""")
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert _sql(root, "select count(*) from ingest_log where batch_id='mark'") == [(1,)]
+    assert not files.wal_of(root / pipeline.DB).exists()
+
+
+def test_other_writer_wal_is_not_discarded(client, root, monkeypatch):
+    """更新期间别的程序写了原库，改动还只在 .wal 里（主文件没变）：停下来，不替换。"""
+    db = root / pipeline.DB
+    _sources(client, finance_db=db)
+    write = f"import duckdb, os, sys\ncon = duckdb.connect(sys.argv[1])\ncon.execute({MARK!r})\nos._exit(0)\n"
+    _after_core(monkeypatch, f"""
+import subprocess
+subprocess.run([sys.executable, "-c", {write!r}, {str(db)!r}], check=True)
+raise SystemExit(rc)
+""")
+    info = _run(client, "fin.update")
+    assert info["status"] == "failed" and "又被改过" in info["error"], info
+    assert _sql(root, "select count(*) from ingest_log where batch_id='mark'") == [(1,)]
+
+
+def test_cancel_is_refused_once_replacing(client, root, monkeypatch):
+    """开始替换之后点取消：拒绝掉，任务照常完成，磁盘和网页一致。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    tasks = client.app.state.tasks
+    real, seen = files.publish, []
+
+    def publish(items, backup, wait=60.0):
+        real(items, backup, wait)
+        rid = tasks.runs()[0].id
+        seen.append(client.post(f"/api/tasks/runs/{rid}/cancel").status_code)
+
+    monkeypatch.setattr(files, "publish", publish)
+    info = _run(client, "fin.update")
+    assert seen == [409]
+    assert info["status"] == "succeeded" and _date(client) == NEW, info
+
+
+def test_workbook_copy_waits_for_the_replacement(client, root, monkeypatch):
+    """替换没有成功时，工作区里的《工作台.xlsx》不能先换成新的。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    out = client.app.state.wb.current_workspace()[0] / pipeline.EXPORTS / pipeline.BOOK
+
+    def fail(*a, **k):
+        raise PermissionError("被占用")
+
+    monkeypatch.setattr(files, "publish", fail)
+    assert _run(client, "fin.update")["status"] == "failed"
+    assert not out.exists()
+    monkeypatch.undo()
+    assert _run(client, "fin.update")["status"] == "succeeded"
+    assert out.read_bytes() == (root / pipeline.BOOK).read_bytes()
+
+
+def test_params_not_saved_when_data_is_doubtful(client, root, monkeypatch):
+    """数据检查有疑问：参数表不动；确认忽略后才写。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    monkeypatch.setattr(pipeline, "quality_warnings", lambda *a: ["个股数量变化很大"])
+    before = _tree(root)
+    info = _run(client, "fin.params", values={"pb_max": 3})
+    assert info["status"] == "failed" and "参数没有保存" in info["error"], info
+    assert _tree(root) == before
+    info = _run(client, "fin.params", values={"pb_max": 3}, ignore_checks=True)
+    assert info["status"] == "succeeded", info
+    assert _params(client)[0]["pb_max"] == 3
+
+
+def test_params_untouched_when_cancelled(client, root, monkeypatch):
+    """写网页数据时点取消：任务报“当前数据不变”，参数表也确实不能变。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    tasks = client.app.state.tasks
+    real = pipeline.ingest
+
+    def ingest(ctx, *a):
+        tasks.cancel(ctx.run_id)
+        real(ctx, *a)
+
+    monkeypatch.setattr(pipeline, "ingest", ingest)
+    before = _tree(root)
+    assert _run(client, "fin.params", values={"pb_max": 3})["status"] == "cancelled"
+    assert _tree(root) == before
+
+
+def test_params_wait_for_excel_to_let_go(client, root, monkeypatch):
+    """Windows 上参数表被别的程序短暂开着时，等一下再换。"""
+    _sources(client, finance_db=root / pipeline.DB)
+    real, tried = os.replace, []
+
+    def replace(src, dst):
+        if str(dst) == str(root / pipeline.PARAMS) and len(tried) < 2:
+            tried.append(1)
+            raise PermissionError("被占用")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    info = _run(client, "fin.params", values={"pb_max": 3})
+    assert info["status"] == "succeeded" and len(tried) == 2, info
+
+
+# ---------------------------------------------------------------- 备份目录
+def test_failed_backup_leaves_no_folder(trio, monkeypatch):
+    db, items = trio
+    before = _live(db)
+    real = files.copy_stable
+
+    def copy(src, dst):
+        if src.name == "b.xlsx":
+            raise OSError("磁盘满了")
+        return real(src, dst)
+
+    monkeypatch.setattr(files, "copy_stable", copy)
+    with pytest.raises(OSError):
+        files.publish(items, files.base_dir(db) / "备份" / "1", wait=0)
+    assert _live(db) == before and not list((files.base_dir(db) / "备份").iterdir())
+
+
+def test_prune_removes_interrupted_backups(trio, monkeypatch):
+    """备份到一半进程被结束：下次清理时删掉，恢复时不理它。"""
+    db, items = trio
+    real = files.copy_stable
+
+    class PowerLoss(BaseException):
+        pass
+
+    def copy(src, dst):
+        if src.name == "b.xlsx":
+            raise PowerLoss
+        return real(src, dst)
+
+    monkeypatch.setattr(files, "copy_stable", copy)
+    monkeypatch.setattr(files.shutil, "rmtree", lambda *a, **k: None)  # 断电时来不及删
+    folder = files.base_dir(db) / "备份" / "1"
+    with pytest.raises(PowerLoss):
+        files.publish(items, folder, wait=0)
+    monkeypatch.undo()
+    assert folder.is_dir() and files.recover(db, lambda t: None) is False
+    files.prune(db)
+    assert not folder.exists()
