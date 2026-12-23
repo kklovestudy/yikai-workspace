@@ -35,7 +35,7 @@ def test_covers_the_tools_user_asked_for():
     assert [c["key"] for c in connect.clients()] == ["codex", "workbuddy", "pi", "claude-code", "claude-desktop", "other"]
 
 
-@pytest.mark.parametrize("path", [r"D:\Claude Workspace\投研 工具\.venv\Scripts\python.exe", "/opt/it's/python"])
+@pytest.mark.parametrize("path", [r"D:\示例 目录\投研 工具\.venv\Scripts\python.exe", "/opt/it's/python"])
 def test_snippets_parse_back_to_the_same_command(monkeypatch, path):
     monkeypatch.setattr(connect, "python_path", lambda: path)
     monkeypatch.delenv("WORKBENCH_HOME")
