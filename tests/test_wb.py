@@ -171,8 +171,15 @@ forecast = {
     "loss": fc(*ytd(2024, -5)), "ly_loss": fc(*ytd(2024, -5, -5, -5, 5), *ytd(2025, 10)), "annual": fc(*ytd(2024, 10, 20, 30, 50)),
     "q4_loss": fc(*ytd(2024, 10, 20, 50, 40), *ytd(2025, 10, 20, 50, 40), *ytd(2026, 10, 20, 50)),  # 四季度常亏，按 0
 }
+def flow(code, *v):  # 年, 季, 经营现金流；净利润每季 25
+    return pd.DataFrame([{"code": code, "year": y, "q": q, "operating_cash_flow": x, "net_profit_parent": 25 * q} for y, q, x in v])
+years3 = [(2023, 4, 100), (2024, 4, 100), (2025, 4, 100)]
+cash = calc.cash_ratio(pd.concat([
+    flow("roll", (2023, 3, 90), *years3, (2026, 3, 15)),  # 15 + 300 - 90 = 225，净利 300
+    flow("annual", (2022, 4, 999), *years3), flow("gap", *years3, (2026, 3, 15)), flow("short", *years3[1:])])).round(4)
+cash = {k: None if pd.isna(v) else v for k, v in cash.items()}
 print(json.dumps({
-    "first": first, "flat": flat, "tpl": bool((m["兑现型_模板规则"] & ~m["L/E3_mid"].between(0.8, 1.3)).sum() == 0), "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
+    "cash": cash, "first": first, "flat": flat, "tpl": bool((m["兑现型_模板规则"] & ~m["L/E3_mid"].between(0.8, 1.3)).sum() == 0), "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
     "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "partial": partial, "live": round(live, 6), "pb": pb, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
@@ -192,6 +199,8 @@ def test_fixed_formulas(root):
     assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, None], "q4_loss": [50, d["forecast"]["q4_loss"][1]]}
     assert d["flat"] == [1] * 5 and d["tpl"]
     assert d["first"] == [1.004, 0.5, 0.415, 0.167, 0.5]  # 跨年时连续；填“否”用固定值
+    # 滚动到最新季报；缺三年前同期的退回三个年报；不足三年没有数
+    assert d["cash"] == {"roll": 0.75, "annual": 1, "gap": 1, "short": None}
     # 稳定高 ROE 用低档，但负债率超过 70%、现金流不到净利 70% 或缺现金流的用中档；一年低于 10% 用中档；亏过或大起大落用高档；年报不足、金融用中档
     assert d["tiers"] == {"A1": "low", "A2": "mid", "A3": "high", "A4": "high", "A5": "mid", "A6": "low",
                           "B1": "mid", "B2": "mid", "B3": "low", "B4": "mid", "601398.SH": "mid"}

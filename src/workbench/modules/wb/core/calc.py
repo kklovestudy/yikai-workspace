@@ -182,6 +182,26 @@ def common_equity(a: pd.DataFrame, n: int) -> pd.DataFrame:
     return a.assign(equity_parent=a["equity_parent"] - other, net_profit_parent=a["net_profit_parent"] - other * OTHER_RATE)
 
 
+def cash_ratio(w: pd.DataFrame) -> pd.Series:
+    """经营现金流 ÷ 归母净利，截至每家最新报告期的滚动三年合计。
+    w：fin_wide 的累计数。例如最新是三季报：今年前三季 + 前三个年报 − 三年前的前三季；缺中间某期的退回最近三个年报。"""
+    items = ["operating_cash_flow", "net_profit_parent"]
+    w = w.dropna(subset=items)
+    year = w[w["q"] == 4].set_index(["code", "year"])[items]
+
+    def at(d: pd.DataFrame, back: int, table: pd.DataFrame = year) -> pd.DataFrame:
+        keys = pd.MultiIndex.from_arrays([d["code"], d["year"] - back, *([d["q"]] if table.index.nlevels == 3 else [])])
+        return table.reindex(keys).set_axis(d["code"])
+
+    last = w.sort_values(["year", "q"]).drop_duplicates("code", keep="last")
+    roll = last.set_index("code")[items] + at(last, 1) + at(last, 2) + at(last, 3) - at(last, 3, w.set_index(["code", "year", "q"])[items])
+    done = last[last["q"] == 4]
+    roll.loc[done["code"]] = at(done, 0) + at(done, 1) + at(done, 2)
+    ann = w[w["q"] == 4].sort_values("year").drop_duplicates("code", keep="last")
+    s = roll.fillna((at(ann, 0) + at(ann, 1) + at(ann, 2)).reindex(roll.index))
+    return s["operating_cash_flow"] / positive(s["net_profit_parent"])
+
+
 def business_type(con, p: Params) -> pd.DataFrame:
     """按近几年年报分杜邦类型和折现率档。
 
@@ -190,10 +210,10 @@ def business_type(con, p: Params) -> pd.DataFrame:
     折现率档：low = 每年 ROE 都高且波动小，负债率不高，利润收得回现金（用报表原数，缺数不算达标）；high = 有过亏损、净资产为负或 ROE 大起大落；其余 mid。
     """
     n = int(p["rate_years"])
-    items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity", "total_liabilities", "operating_cash_flow"]
-    a = fin_wide(con, items)
-    a = a[a["q"] == 4].reindex(columns=["code", "year", *items])
-    a["负债率"], a["报表净利"] = a["total_liabilities"] / positive(a["total_assets"]), a["net_profit_parent"]
+    items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity", "total_liabilities"]
+    w = fin_wide(con, [*items, "operating_cash_flow"])
+    a = w[w["q"] == 4].reindex(columns=["code", "year", *items])
+    a["负债率"] = a["total_liabilities"] / positive(a["total_assets"])
     a = common_equity(a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"]), n)
     prev = a[["code", "year", "total_assets", "equity_parent"]].assign(year=a["year"] + 1)
     a = a.merge(prev, on=["code", "year"], how="left", suffixes=("", "_0"))
@@ -208,8 +228,7 @@ def business_type(con, p: Params) -> pd.DataFrame:
     d = g[["净利率", "资产周转率", "权益乘数", "ROE"]].median()
     d["最差"], d["波动"], d["坏年份"] = g["ROE"].min(), g["ROE"].std() / positive(d["ROE"]), g["坏年份"].any()
     d["负债率"] = a.sort_values("year").drop_duplicates("code", keep="last").set_index("code")["负债率"]
-    last3 = a[a["year"] > a.groupby("code")["year"].transform("max") - 3].groupby("code")[["operating_cash_flow", "报表净利"]].sum(min_count=3)
-    d["现金流比"] = last3["operating_cash_flow"] / positive(last3["报表净利"])
+    d["现金流比"] = cash_ratio(w)
     enough = (g["ROE"].count() >= n - 1) | (d["坏年份"] & (g.size() >= n - 1))
     ind = con.execute("select code, sw_l1 from security").df().set_index("code")["sw_l1"].reindex(d.index)
     fin = ind.isin(p.financial_industries)
