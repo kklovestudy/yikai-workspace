@@ -36,7 +36,8 @@ ROE_MAX = 1.0  # 反推 ROE 最多算到 100%
 
 def start_roe(avg_roe: pd.Series, d: pd.Series) -> pd.Series:
     """平均净资产口径的 ROE 换算成年初口径，直接算不了时才用。平均净资产 ≈ 年初 ×（1 + R(1-d)/2），反解出 R。"""
-    return avg_roe / (1 - avg_roe * (1 - d) / 2)
+    base = 1 - avg_roe * (1 - d) / 2  # 不为正时公式不成立（平均口径 ROE 高到 200% 上下），直接相除会翻号
+    return avg_roe / base.where(base > 0)
 
 
 def implied_roe(pb: pd.Series, d: pd.Series, r: float) -> pd.Series:
@@ -58,7 +59,9 @@ def steady(roe: pd.Series, d: pd.Series, r: float, years: int = 5, g_end: float 
     a = 1 + q * (1 - d)
     g = (a - 1).clip(upper=g_end)
     early = sum(d * roe * a ** (t - 1) / (1 + r) ** t for t in range(1, years + 1))
-    return early + (a / (1 + r)) ** years * roe * (1 - g / q.where(q > 0)) / (r - g)
+    # 终值里为了增长要留下的比例是 g ÷ q；q 为 0 时取它趋近 0 的值 1 - d。要求回报率不高于长期增速时公式不成立
+    kept = (g / q.where(q > 0)).where(q != 0, 1 - d)
+    return early + (a / (1 + r)) ** years * roe * (1 - kept) / (r - g).where(g < r)
 
 
 def fading(roe: pd.Series, d: pd.Series, r: float, years: int = 4, roe_mid: float = 0.15, d_mid: float = 0.5,
@@ -72,7 +75,8 @@ def fading(roe: pd.Series, d: pd.Series, r: float, years: int = 4, roe_mid: floa
 
 
 def flat(roe: pd.Series, d: pd.Series, r: float, drop: pd.Series, cash: float = 0.04) -> pd.Series:
-    return d * roe * r / ((r + drop) * (r - cash * (1 - d)))
+    fall, spread = r + drop, r - cash * (1 - d)
+    return d * roe * r / (fall.where(fall > 0) * spread.where(spread > 0))
 
 
 def fair_pb(kind: pd.Series, roe: pd.Series, d: pd.Series, growth: pd.Series, r: float, drop_max: float,
@@ -103,8 +107,8 @@ def required_roe(pb: pd.Series, kind: pd.Series, d: pd.Series, growth: pd.Series
 
 
 def hold_years(pb: pd.Series, roe: pd.Series, d: pd.Series, r: float) -> pd.Series:
-    """现价要求现在的 ROE 至少再维持几年（整年）。HOLD_MAX 年还撑不起现价的为空。"""
+    """现价要求现在的 ROE 至少再维持几年（整年）。HOLD_MAX 年还撑不起现价的，以及 PB、ROE、要求回报率不为正的为空。"""
     out = pd.Series(np.nan, index=pb.index)
     for n in range(HOLD_MAX + 1):
         out = out.mask(out.isna() & (fading(roe, d, r, years=n) >= pb), n)
-    return out
+    return out.where((pb > 0) & (roe > 0) & (r > 0))
