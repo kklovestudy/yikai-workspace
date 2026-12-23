@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from workbench.calendar import covered, is_trading_day
 from workbench.contracts.board_sample import build_sample
 from workbench.contracts.board_xlsx import load_rows
-from workbench.modules.board.pages import PAGE_IDS, read_page, to_legacy
+from workbench.modules.board.pages import ALL_PAGE_IDS, CHIPS_PAGE, PAGE_IDS, read_page, to_legacy
 from workbench.modules.board.pipeline import build_pages, run_engine
 from workbench.modules.board.signals import js_round, style_tag
 from workbench.server import create_app
@@ -37,7 +37,7 @@ def _canon(x):
 
 def test_pages_round_trip(payload, tmp_path):
     pages = build_pages(payload)
-    assert list(pages) == list(PAGE_IDS)
+    assert list(pages) == list(ALL_PAGE_IDS)
     loaded = {}
     for pid, out in pages.items():
         files = out.write(tmp_path / pid)
@@ -138,15 +138,15 @@ def _run(client, task="board.build", timeout=60):
 def test_build_task_and_api(client, sample):
     assert client.get("/api/board/overview").status_code == 404
     idx = client.get("/api/board").json()
-    assert [p["key"] for p in idx["pages"]] == ["overview", "rotation", "style", "topic"]
+    assert [p["key"] for p in idx["pages"]] == ["overview", "rotation", "style", "topic", "chips"]
     assert idx["findings"] is None and idx["findings_error"] is None
     assert idx["signals"] is None and all(p["version"] is None for p in idx["pages"])
 
     _register(client, sample)
     info = _run(client)
     assert info["status"] == "succeeded", info
-    assert {d["dataset_id"] for d in info["datasets"]} == set(PAGE_IDS)
-    assert "4 个分页已生成" in info["summary"]
+    assert {d["dataset_id"] for d in info["datasets"]} == set(ALL_PAGE_IDS)
+    assert "5 个分页已生成" in info["summary"]
 
     idx = client.get("/api/board").json()
     assert all(p["version"] for p in idx["pages"])
@@ -253,3 +253,32 @@ def test_calendar_expiry_notice():
     assert expiry_notice(dt.date(2027, 11, 30)) == ""
     assert "2028" in expiry_notice(dt.date(2027, 12, 1))
     assert "2028" in expiry_notice(dt.date(2028, 3, 1))
+
+
+def test_build_without_chips_sheet_warns_and_keeps_old_chips_page(client, sample, tmp_path):
+    """取数表缺筹码分表：原有 4 页照算但要确认，不写新的筹码分页，原来的保留。"""
+    _register(client, sample)
+    assert _run(client)["status"] == "succeeded"
+    chips = client.get("/api/board/chips").json()
+    assert {"chips", "overseas", "regime"} <= set(chips["charts"]["meta"])
+
+    def drop(wb):
+        del wb["筹码-月度"]
+
+    _register(client, build_sample(tmp_path / "nochips.xlsx", mutate=drop))
+    info = _run(client)
+    assert info["status"] == "awaiting_confirm", info
+    assert any("筹码-月度" in w for w in info["warnings"])
+    assert any("筹码与周期" in w for w in info["warnings"])
+    assert CHIPS_PAGE not in {d["dataset_id"] for d in info["datasets"]}
+    r = client.post(f"/api/tasks/runs/{info['id']}/confirm", headers=H)
+    assert r.status_code == 200
+    assert client.get("/api/board/chips").json()["version"] == chips["version"]
+
+
+def test_dividend_spread_is_yield_minus_bond(payload, sample):
+    """收益差 = 中证红利股息率 − 10 年国债收益率。"""
+    rows = load_rows(sample)["红利资产择时"]
+    last = max(i for i, r in enumerate(rows) if len(r) > 6 and r[6] is not None)
+    want = rows[last][6] - rows[last][3]
+    assert payload["dividend"]["spread"][last - 5] == pytest.approx(want, abs=1e-3)

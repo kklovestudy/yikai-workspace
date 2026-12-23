@@ -270,16 +270,16 @@ def _dividend(d: dict, asof: str) -> Check:
         b2d, b1d, b1u, b2u = (v[k][i] for k in ("band2d", "band1d", "band1u", "band2u"))
         if None in (b2d, b1d, b1u, b2u) or b2u <= b2d:
             return None
-        if sp[i] < b1d:
-            strong = sp[i] < b2d
-            return "opportunity", "strong" if strong else "weak", f"红利资产偏便宜，低于 −{2 if strong else 1}σ"
-        if sp[i] >= b1u:
-            strong = sp[i] >= b2u
-            return "risk", "strong" if strong else "weak", f"红利资产偏贵，高于 +{2 if strong else 1}σ"
+        if sp[i] > b1u:
+            strong = sp[i] > b2u
+            return "opportunity", "strong" if strong else "weak", f"红利资产偏便宜，高于 +{2 if strong else 1}σ"
+        if sp[i] <= b1d:
+            strong = sp[i] <= b2d
+            return "risk", "strong" if strong else "weak", f"红利资产偏贵，低于 −{2 if strong else 1}σ"
         return None
 
     c = Check(id="dividend", title="红利股债收益差", page="style", panel="n5", source=ORIGINAL,
-              rule="10Y 国债收益率 − 中证红利股息率：低于 −1σ 机会（−2σ 强），高于 +1σ 风险（+2σ 强）")
+              rule="中证红利股息率 − 10Y 国债收益率：高于 +1σ 机会（+2σ 强），低于 −1σ 风险（−2σ 强）")
     return _judge(c, asof, v["dates"], sp, zone, lambda x: f"{_sgn(x)}%")
 
 

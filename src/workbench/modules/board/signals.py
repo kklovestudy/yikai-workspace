@@ -155,18 +155,18 @@ def compute(d: dict) -> dict:
             div["date"] = dv["dates"][i]
             if b2u > b2d:
                 div["pos"] = max(0.0, min(100.0, (sp - b2d) / (b2u - b2d) * 100))
-            if sp < b2d:
-                div.update(band="低于 −2σ（历史极便宜）", key="dip")
-            elif sp < b1d:
-                div.update(band="−2σ ~ −1σ（偏便宜）", key="dip")
-            elif sp < m:
-                div["band"] = "−1σ ~ 均值（中性偏宜）"
-            elif sp < b1u:
-                div["band"] = "均值 ~ +1σ（中性偏贵）"
-            elif sp < b2u:
-                div.update(band="+1σ ~ +2σ（偏贵）", key="hot")
+            if sp > b2u:
+                div.update(band="高于 +2σ（历史极便宜）", key="dip")
+            elif sp > b1u:
+                div.update(band="+1σ ~ +2σ（偏便宜）", key="dip")
+            elif sp > m:
+                div["band"] = "均值 ~ +1σ（中性偏宜）"
+            elif sp > b1d:
+                div["band"] = "−1σ ~ 均值（中性偏贵）"
+            elif sp > b2d:
+                div.update(band="−2σ ~ −1σ（偏贵）", key="hot")
             else:
-                div.update(band="高于 +2σ（历史极贵）", key="hot")
+                div.update(band="低于 −2σ（历史极贵）", key="hot")
 
     # 白酒 PE(TTM) 估值档：18x 底部 / 25x 高估
     liquor_pe = None
