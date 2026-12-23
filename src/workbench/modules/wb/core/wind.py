@@ -1,6 +1,6 @@
 """Wind Excel 插件取数表：生成 + 导入。日常更新的唯一数据入口。
 
-取数表《Wind取数表.xlsx》（工作台根目录）各取数页结构相同：
+取数表《Wind取数表.xlsx》（工作台根目录），也可以拆成“-日常”“-财报”两份，各取数页结构相同：
     第 2 行 C2：日期参数（截止日期 / 交易日期 / 报告期）——改这一个格子即可取任意历史时点
     第 3 行：指标中文名（给人看）
     第 4 行：Wind 字段代码（WSS 公式引用它；若某列刷新报错，用 Wind 函数向导查到正确代码替换这一格即可）
@@ -130,6 +130,14 @@ SHEETS = [
     ("财务-年报", "报告期", "上一年年报（每年 1-4 月年报陆续披露期间，与《财务》页的一季报互补）。"),
 ]
 
+DAILY_PAGES, FIN_PAGES = ("一致预期", "行情"), ("财务", "财务-年报")
+
+
+def _pages(path: Path) -> tuple[str, ...]:
+    """这份取数表有哪几页：拆开的两份各管一半，其他文件名都是完整的一份。"""
+    return {paths.TEMPLATE_DAILY.name: DAILY_PAGES, paths.TEMPLATE_FIN.name: FIN_PAGES}.get(path.name, DAILY_PAGES + FIN_PAGES)
+
+
 # 最新已过法定披露截止日的报告期：10/31 后=三季报，8/31 后=中报，4/30 后=一季报，否则=上年三季报
 LATEST_RPT_FORMULA = ('=IF(TODAY()>=DATE(YEAR(TODAY()),10,31),DATE(YEAR(TODAY()),9,30),'
                       'IF(TODAY()>=DATE(YEAR(TODAY()),8,31),DATE(YEAR(TODAY()),6,30),'
@@ -153,7 +161,10 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
     wb = openpyxl.Workbook()
     keep = wb.active
     latest_rpt = _latest_report_period(asof)
+    pages = _pages(out)
     for title, date_label, note in SHEETS:
+        if title not in pages:
+            continue
         ws = wb.create_sheet(title)
         cols = {"一致预期": _cons_cols(), "行情": _mkt_cols(getattr(params, "wind_override", {})),
                 "财务": _fin_cols(), "财务-年报": _fin_cols() + _hist_cols()}[title]
@@ -204,6 +215,15 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
         ws.freeze_panes = f"C{FIRST_ROW}"
     wb.remove(keep)
 
+    if "行情" in pages:
+        _universe_sheet(wb)
+    _guide_sheet(wb, pages, n)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out)
+    return out
+
+
+def _universe_sheet(wb) -> None:
     cs = wb.create_sheet("全A代码表")
     cs["A1"] = "全A代码表｜Wind 板块成分（全部A股）。刷新后，更新程序会据此识别新股/退市，并自动重建本取数表。"
     cs["A1"].font = Font(bold=True, size=12, color="1F3864")
@@ -221,19 +241,24 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
     cs.column_dimensions["B"].width = 14
     cs.column_dimensions["C"].width = 14
 
+
+def _guide_sheet(wb, pages: tuple[str, ...], n: int) -> None:
+    dates = {DAILY_PAGES: "2. 《一致预期》《行情》的 C2 是日期参数（黄色格），默认取最近工作日。每次更新数据前刷新这一份。",
+             FIN_PAGES: "2. 两页的 C2 是报告期（黄色格），默认取最新报告期。4 月底、8 月底、10 月底财报披露完后刷新；1-4 月年报陆续披露时也可以刷新。平时不用打开。",
+             }.get(pages, "2. 三张表的 C2 是日期参数（黄色格）。日常：《一致预期》《行情》填最近交易日；《财务》填最新报告期。")
     guide = wb.create_sheet("使用说明", 0)
     lines = [
         "Wind 取数表 · 使用说明",
         "",
         "1. 在装有 Wind 终端的电脑上用 Excel 打开本文件（Wind 插件需已登录）。",
-        "2. 三张表的 C2 是日期参数（黄色格）。日常：《一致预期》《行情》填最近交易日；《财务》填最新报告期。",
+        dates,
         "3. 点 Wind 插件的“刷新”（或 Ctrl+Alt+F9 全部重算），等所有单元格出数后，保存并关闭。",
         "4. 在投研工作台“财务筛选”点“更新财务数据”：读取本文件，以快照形式写入数据库并重新计算。",
         "",
         "补历史数据：把 C2 改成历史日期/历史报告期 → 刷新 → 保存 → 点“更新财务数据”，可重复多次，每次都会作为一条新快照入库。",
         "若某一列刷新后全是错误：说明该列第 4 行的 Wind 字段代码不对，用 Wind 函数向导搜索该中文指标名，把正确代码填进第 4 行即可。",
         "代码列表：按数据库里的在市证券生成。《全A代码表》刷新后，更新程序会发现新股/退市并自动重建本表（下次打开即包含新股）。",
-        "《财务-年报》：每年 1-4 月年报陆续披露时与《财务》（一季报）一起刷新；其余时间刷新也无妨（重复数据会自动覆盖）。",
+        *(["《财务-年报》：每年 1-4 月年报陆续披露时与《财务》（一季报）一起刷新；其余时间刷新也无妨（重复数据会自动覆盖）。"] if "财务-年报" in pages else []),
         "",
         f"本表生成时间：{dt.datetime.now():%Y-%m-%d %H:%M}；证券数：{n}",
     ]
@@ -241,9 +266,6 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
         guide.cell(i, 1, t)
     guide["A1"].font = Font(bold=True, size=14, color="1F3864")
     guide.column_dimensions["A"].width = 140
-    out.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(out)
-    return out
 
 
 def _has_col(con, table, col):
@@ -372,7 +394,7 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                     continue
                 recs.append(pd.DataFrame({"code": codes, "period": period, "item": item, "value": _auto_scale_money(v),
                                           "source": "wind", "fetched_at": now}))
-        if not recs and not info:
+        if not recs and not any(x.notna().any() for x in info.values()):
             out[title] = "未刷新（无数值），跳过"
             continue
         df = pd.concat(recs).dropna(subset=["value"]) if recs else pd.DataFrame()

@@ -355,6 +355,99 @@ def test_wrong_amount_unit_is_skipped(client, root, scale, days):
     assert got["market_cap"] == 3 and "amount_6m" not in got
 
 
+# ---------------------------------------------------------------- 取数表拆成日常、财报两份
+def _split(root, folder):
+    """把样本取数表拆成两份：日常是刷新过的行情，财报只有一家公司的一个科目。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    daily, fin = folder / pipeline.WIND_DAILY, folder / pipeline.WIND_FIN
+    shutil.move(root / pipeline.WIND, daily)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "财务"
+    for row in ([], [None, None, dt.datetime(2026, 9, 30)], [], [], ["导入键", None, "fin:other_equity"], ["601398.SH", None, 3000.0]):
+        ws.append(row)
+    wb.save(fin)
+    return daily, fin
+
+
+def _pages(path):
+    book = openpyxl.load_workbook(path, read_only=True)
+    names = book.sheetnames
+    book.close()
+    return names
+
+
+OTHER = "select value from fin_fact where item='other_equity' and period='2026-09-30'"
+CAPS = "select count(*) from mkt_snap where item='market_cap' and trade_date='2026-12-{}'"
+
+
+def test_split_workbooks(client, root, tmp_path):
+    """两份分别登记、一起导入；之后只刷新日常那份，财报数据还在，重建时各补各的列。"""
+    daily, fin = _split(root, tmp_path / "取数表")
+    _sources(client, finance_db=root / pipeline.DB, wind_xlsx=daily, wind_fin_xlsx=fin)
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert NEW in info["summary"] and "相同" not in info["summary"]
+    assert _sql(root, OTHER) == [(3000.0,)] and _sql(root, CAPS.format(21)) == [(3,)]
+    # 财报样本缺列，自动重建；两份都没有混进另一份的页，原来的文件名也没有冒出来
+    assert _pages(fin) == ["使用说明", "财务", "财务-年报"] and "行情" in _pages(daily) and "财务" not in _pages(daily)
+    assert not (root / pipeline.WIND).exists()
+
+    refresh(daily, dt.date(2026, 12, 22), 1.2)  # 财报那份刚重建，还没有数值
+    kept = fin.read_bytes()
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert "2026-12-22" in info["summary"] and "相同" not in info["summary"]
+    assert _sql(root, OTHER) == [(3000.0,)] and _sql(root, CAPS.format(22)) == [(3,)] and fin.read_bytes() == kept
+
+    assert "只重新计算" in _run(client, "fin.update")["summary"]  # 两份都没有新数据
+
+
+def test_split_only_reports(client, root, tmp_path):
+    """只有财报那份也能更新，行情不动；登记在“日常”那一格也认得。"""
+    fin = _split(root, tmp_path / "取数表")[1]
+    before = _sql(root, "select * from mkt_snap order by all")
+    _sources(client, finance_db=root / pipeline.DB, wind_xlsx=fin)
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert _sql(root, OTHER) == [(3000.0,)] and _sql(root, "select * from mkt_snap order by all") == before
+    assert _pages(fin) == ["使用说明", "财务", "财务-年报"]
+
+
+def test_split_daily_not_refreshed(client, root, tmp_path):
+    """日常那份没有出数、财报也没有新数据：停下来，什么都不改。"""
+    daily, fin = _split(root, tmp_path / "取数表")
+    for path in (daily, fin):
+        book = openpyxl.load_workbook(path)
+        for ws in book:
+            for row in ws.iter_rows(min_row=6, min_col=2):
+                for c in row:
+                    c.value = None
+        book.save(path)
+    _sources(client, finance_db=root / pipeline.DB, wind_xlsx=daily, wind_fin_xlsx=fin)
+    before = _tree(root)
+    info = _run(client, "fin.update")
+    assert info["status"] == "failed" and "取数表里还没有数值" in "".join(info["details"])
+    assert _tree(root) == before
+
+
+def test_find_workbooks(client, root, tmp_path):
+    """放在财务工作台文件夹里的不用登记，拆开的优先；两格登记成同一种时说清楚。"""
+    lay = pipeline.layout_of(root / pipeline.DB)
+    old = root / pipeline.WIND
+    assert pipeline._find_wind(lambda _: None, lay) == [old]
+    keep = tmp_path / "单份.xlsx"
+    shutil.copy2(old, keep)
+    daily, fin = _split(root, root)
+    shutil.copy2(keep, old)
+    assert pipeline._find_wind(lambda _: None, lay) == [daily, fin]
+    assert pipeline._find_wind({"wind_xlsx": keep}.get, lay) == [keep, fin]
+    assert pipeline._wind_name(daily, True) == pipeline.WIND_DAILY and pipeline._wind_name(fin, False) == pipeline.WIND_FIN
+    _sources(client, finance_db=root / pipeline.DB, wind_xlsx=daily, wind_fin_xlsx=keep)
+    info = _run(client, "fin.update")
+    assert info["status"] in ("failed", "blocked") and "同一种" in info["error"]
+
+
 def test_rebuild_keeps_amount_days(tmp_path):
     """用户在取数表里改过的天数，重建后保留；没有这一列时用默认值。"""
     import os
@@ -579,6 +672,29 @@ def test_exports(client, root):
         info = _run(client, "fin.export", kind=kind, target=target)
         assert info["status"] == "failed" and why in json.dumps(info, ensure_ascii=False), info
     assert client.get("/api/exports/没有.xlsx").status_code == 404
+    assert _tree(root) == before
+
+
+def test_blank_workbooks(client, root):
+    """重新生成空的取数表：放进工作区，不动手上那份；用的是《指标字典》里改过的字段代码。"""
+    book = openpyxl.load_workbook(root / pipeline.PARAMS)
+    ws = book["指标字典"]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[0].value == "revenue")
+    row[4].value = "my_revenue"
+    book.save(root / pipeline.PARAMS)
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    pages = {}
+    for name in (pipeline.WIND_DAILY, pipeline.WIND_FIN):
+        info = _run(client, "fin.export", kind=name.removesuffix(".xlsx"))
+        assert info["status"] == "succeeded", info
+        pages[name] = openpyxl.load_workbook(io.BytesIO(client.get(f"/api/exports/{name}").content))
+    assert pages[pipeline.WIND_DAILY].sheetnames == ["使用说明", "一致预期", "行情", "全A代码表"]
+    assert pages[pipeline.WIND_FIN].sheetnames == ["使用说明", "财务", "财务-年报"]
+    fin = pages[pipeline.WIND_FIN]["财务"]
+    col = next(c.column for c in fin[5] if c.value == "fin:revenue")
+    assert fin.cell(4, col).value == "my_revenue" and str(fin.cell(6, col).value).startswith("=WSS(")
+    assert {fin.cell(r, 1).value for r in range(6, fin.max_row + 1)} == {"600519.SH", "000333.SZ", "601398.SH"}
     assert _tree(root) == before
 
 

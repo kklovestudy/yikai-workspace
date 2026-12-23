@@ -16,6 +16,7 @@ import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "../components
 import { QuantTab } from "../components/QuantTab";
 import { ExportsTab } from "../components/Exports";
 import { ParamsTab } from "../components/Params";
+import { IndustryTab } from "../components/Industry";
 import { ReportsTab } from "../components/Reports";
 import { HitDots, WithPeek, lowCols } from "../components/StockPeek";
 import { PickBar, usePick } from "../components/Watch";
@@ -34,6 +35,7 @@ const TABS: { key: FinView; label: string }[] = [
 ];
 /** 不依赖结果表的页签 */
 const EXTRA = [
+  { key: "industry", label: "行业", body: <IndustryTab /> },
   { key: "reports", label: "报告", body: <ReportsTab /> },
   { key: "exports", label: "导出", body: <ExportsTab /> },
   { key: "params", label: "参数", body: <ParamsTab /> },

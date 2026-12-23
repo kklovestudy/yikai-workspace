@@ -49,6 +49,15 @@ export function useFinMeta() {
   return useQuery({ queryKey: [...FIN_KEY, "meta"], queryFn: () => api.get<FinMeta>("/api/fin/meta"), retry: false });
 }
 
+export function useIndustry() {
+  return useQuery({
+    queryKey: [...FIN_KEY, "industry"],
+    queryFn: () => api.get<Raw<"IndustryPayload">>("/api/fin/industry"),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function useFinView(view: FinView) {
   return useQuery({
     queryKey: [...FIN_KEY, "view", view],

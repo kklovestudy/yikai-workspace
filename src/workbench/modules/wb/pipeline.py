@@ -16,8 +16,12 @@ import shutil
 import subprocess
 import sys
 import threading
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
 
 from workbench.modules.fin import dbguard
 from workbench.modules.fin.contract import META_FILE, Results, quality_warnings, read_results
@@ -31,6 +35,8 @@ RESULTS = Path("导出") / "工作台结果"
 PARAMS = Path("_系统") / "配置" / "参数设置.xlsx"
 DB = Path("_系统") / "数据" / "finance.duckdb"
 WIND = "Wind取数表.xlsx"
+# 拆成两份时的文件名（和 core/paths.py 一致）
+WIND_DAILY, WIND_FIN = "Wind取数表-日常.xlsx", "Wind取数表-财报.xlsx"
 BOOK = "工作台.xlsx"
 INBOX = "收件箱"
 # 工作区里的参数副本：换电脑时随工作区走，不用再单独复制参数表
@@ -38,11 +44,12 @@ WS_PARAMS = Path("config") / "财务参数.xlsx"
 PARAMS_BEFORE = Path("config") / "财务参数_上一版.xlsx"
 # 报告和导出放在工作区，换电脑时跟着走
 REPORTS, EXPORTS = "reports", "exports"
-EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构")
+EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构",
+                "Wind取数表-日常", "Wind取数表-财报")
 # 补历史一次最多跑这么久：到时间先存下已经补到的，再点一次接着补
 FETCH_SECONDS = 20 * 60
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52, "PB-ROE选股": 55, "投研工作台结果表": 80}  # 日志行的开头 → 进度
-NO_WIND = "没有找到 Wind 取数表，请把《Wind取数表.xlsx》复制到这台电脑，在数据中心登记"
+NO_WIND = "没有找到 Wind 取数表，请把它（一份，或者日常、财报两份）复制到这台电脑，在数据中心登记"
 
 
 @dataclass(frozen=True)
@@ -85,9 +92,23 @@ def _database(ctx) -> Layout:
     return layout_of(db)
 
 
-def _find_wind(source_path, lay: Layout) -> Path | None:
-    p = source_path("wind_xlsx") or (lay.root / WIND if lay.root else None)
-    return p if p and p.is_file() else None
+def _find_wind(source_path, lay: Layout) -> list[Path]:
+    """登记的优先；没登记就到财务工作台文件夹里找，拆开的两份优先于原来的一份。"""
+    here = [lay.root / n for n in (WIND_DAILY, WIND, WIND_FIN)] if lay.root else []
+    main = source_path("wind_xlsx") or next((p for p in here[:2] if p.is_file()), None)
+    fin = source_path("wind_fin_xlsx") or next(iter(here[2:]), None)
+    return list(dict.fromkeys(p for p in (main, fin) if p and p.is_file()))
+
+
+def _wind_name(p: Path, paired: bool) -> str:
+    """按里面有哪些页认出是哪一份，改过文件名也认得。"""
+    book = openpyxl.load_workbook(p, read_only=True)
+    pages = set(book.sheetnames)
+    book.close()
+    fin, daily = bool(pages & {"财务", "财务-年报"}), bool(pages & {"一致预期", "行情"})
+    if fin and not daily:
+        return WIND_FIN
+    return WIND_DAILY if not fin and (paired or "日常" in p.name) else WIND
 
 
 def lack_wind(source_path) -> str | None:
@@ -96,11 +117,22 @@ def lack_wind(source_path) -> str | None:
     return NO_WIND if db and not _find_wind(source_path, layout_of(db)) else None
 
 
-def _wind(ctx, lay: Layout) -> Path:
-    p = _find_wind(ctx.source_path, lay)
-    if not p:
+def _wind(ctx, lay: Layout) -> dict[Path, str]:
+    """要读的取数表 → 在副本文件夹里的名字。"""
+    found = _find_wind(ctx.source_path, lay)
+    if not found:
         raise _blocked(NO_WIND)
-    return p
+    try:
+        names = {p: _wind_name(p, len(found) > 1) for p in found}
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, InvalidFileException) as e:
+        raise _blocked(f"取数表打不开：{e}") from e
+    if len(set(names.values())) < len(names):
+        raise _blocked("登记的两份取数表是同一种，请在数据中心核对：一份日常，一份财报", [str(p) for p in found])
+    for key in ("wind_xlsx", "wind_fin_xlsx"):
+        p = ctx.source_path(key)
+        if p and p not in names:
+            ctx.log(f"登记的 {p.name} 找不到，这次没有读它", "warn")
+    return names
 
 
 def _check_closed(paths: list[Path]) -> None:
@@ -369,14 +401,15 @@ def fin_params(ctx) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _items(lay: Layout, root: Path, wind: Path | None, sent: dict[Path, files.Sig]) -> list[files.Item]:
+def _items(lay: Layout, root: Path, wind: dict[Path, str], sent: dict[Path, files.Sig]) -> list[files.Item]:
     """要替换的文件，数据库排第一：它最可能正被别的程序开着，换不了就什么都还没动。"""
     out = []
     if files.wal_of(lay.db).is_file():
         out.append(files.Item(files.wal_of(lay.db), None))
     out.append(files.Item(lay.db, root / DB))
-    if wind and files.signature(root / WIND) != sent[root / WIND]:  # 证券列表有变化时会重建
-        out.append(files.Item(wind, root / WIND))
+    for p, name in wind.items():
+        if files.signature(root / name) != sent[root / name]:  # 证券列表有变化时会重建
+            out.append(files.Item(p, root / name))
     if not lay.root:
         return out
     if lay.params and files.signature(root / PARAMS) != sent[root / PARAMS]:  # 补了新参数
@@ -419,8 +452,10 @@ def fin_pbroe(ctx) -> None:
 def _write(ctx, mode: str) -> None:
     """改数据库的三个任务共用：副本上取数和计算 → 核对 → 备份 → 替换原文件。"""
     lay = _database(ctx)
-    wind = _wind(ctx, lay) if mode == "update" else None
-    books = [*([wind] if wind else []), *([lay.root / BOOK, lay.root / PARAMS] if lay.root else [])]
+    if mode == "update":
+        _check_closed(_find_wind(ctx.source_path, lay))  # Excel 占着时打不开，先查
+    wind = _wind(ctx, lay) if mode == "update" else {}
+    books = [*wind, *([lay.root / BOOK, lay.root / PARAMS] if lay.root else [])]
     inbox = []
     if lay.root and wind:
         inbox = [p for p in sorted((lay.root / INBOX).glob("*.xls*")) if not p.name.startswith("~$")]
@@ -437,14 +472,14 @@ def _write(ctx, mode: str) -> None:
     try:
         ctx.progress(3, "复制财务数据库")
         live = {lay.db: _copy_db(lay, root)}
-        if wind:
-            live[wind] = files.copy_stable(wind, root / WIND)
+        for p, name in wind.items():
+            live[p] = files.copy_stable(p, root / name)
         _copy_params(ctx, lay, root)
         for p in inbox:
             live[p] = files.copy_stable(p, root / INBOX / p.name)
         if lay.params:
             live[lay.params] = files.signature(lay.params)
-        copies = [*([root / WIND] if wind else []), root / PARAMS, *(root / INBOX / p.name for p in inbox)]
+        copies = [*(root / n for n in wind.values()), root / PARAMS, *(root / INBOX / p.name for p in inbox)]
         sent = {p: files.signature(p) for p in copies}
         if mode == "update":
             ctx.progress(10, "入库和计算，通常一两分钟")
