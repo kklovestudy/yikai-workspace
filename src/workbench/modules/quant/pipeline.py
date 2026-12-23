@@ -155,7 +155,8 @@ def quant_compute(ctx) -> None:
         pd.DataFrame(s.rows, columns=columns).to_parquet(sv.path / DATA_FILE, index=False)
         atomic_write_text(sv.path / INFO_FILE, json.dumps(info, ensure_ascii=False, indent=2))
         ctx.finish(sv, rows=len(s.rows), data_date=info["data_date"], warnings=warns,
-                   summary=f"{info['name']}：入选 {s.selected} 只，候补 {len(s.rows) - s.selected} 只",
+                   summary=f"{info['name']}：入选 {s.selected} 只，候补 {s.count('候补')} 只"
+                           + (f"，观察 {n} 只" if (n := s.count("观察")) else ""),
                    extra={"label": info["name"], "source": {"logical_name": "finance_db"}, "columns": columns})
     ctx.set_summary("；".join([*(f"{s.info['name']} 行情 {s.info['data_date']}（{s.info['kind']}），入选 {s.selected} 只"
                                 for s, _ in done), *failed]))
