@@ -4,7 +4,7 @@
 
 - 比例一律是小数（0.1 表示 10%），总市值单位是亿元人民币；
 - 算不出的数写 null，不写 0；
-- `状态` 以“入选”或“候补”开头，候补后面写原因。入选就是现在的持仓；
+- `状态` 以“入选”“候补”或“观察”开头，后两种写原因。入选就是现在的持仓；观察是不参与选股、只供参考的；
 - 节奏各策略共用：只用当期数据，每月更新一次，每年 4、8、10 月底正式调仓。`kind` 是“调仓”时名单就是新持仓；
   是“月度提示”时持仓不动，`changes` 列出如果现在调仓会换谁。`next_rebalance` 是下一个计划调仓日。
 """
@@ -50,7 +50,10 @@ class Strategy:
 
     @property
     def selected(self) -> int:
-        return sum(str(r["状态"]).startswith("入选") for r in self.rows)
+        return self.count("入选")
+
+    def count(self, head: str) -> int:
+        return sum(str(r["状态"]).startswith(head) for r in self.rows)
 
 
 def _is_num(v: Any) -> bool:
@@ -144,8 +147,8 @@ def _check_rows(d: dict[str, Any]) -> list[str]:
                 bad.append(f"{code} 的“{c['label']}”类型不对：{r[k]}")
         if not r.get("name"):
             bad.append(f"{code} 没有名称")
-        if not str(r.get("状态") or "").startswith(("入选", "候补")):
-            bad.append(f"{code} 的状态“{r.get('状态')}”应以“入选”或“候补”开头")
+        if not str(r.get("状态") or "").startswith(("入选", "候补", "观察")):
+            bad.append(f"{code} 的状态“{r.get('状态')}”应以“入选”“候补”或“观察”开头")
         if _is_num(r.get("weight")):
             weight += r["weight"]
     if weight > 1.0001:

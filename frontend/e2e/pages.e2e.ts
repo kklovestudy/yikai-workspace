@@ -76,6 +76,11 @@ test("量化策略：默认只看入选，切到候补能看到原因，勾选�
   await table.getByLabel("选中 丙电器").check();
   await expect(page.getByText("已选 1 只")).toBeVisible();
   await expect(page.getByText("只用当期数据选股。")).toBeVisible();
+  await page.getByRole("button", { name: "观察 1" }).click();
+  await expect(table.getByText("丁电池")).toBeVisible();
+  await expect(table.getByText("电力设备")).toBeVisible();
+  await expect(table.getByText("要求ROE维持(年)")).toBeVisible();
+  await expect(table.getByText("权重")).toHaveCount(0); // 观察的没有权重，这一列不显示
 });
 
 test("看板图表画出来了", async ({ page }) => {
