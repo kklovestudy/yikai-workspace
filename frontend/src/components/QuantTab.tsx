@@ -1,11 +1,11 @@
 // 财务筛选的“量化策略”页签：名单、漏斗、参数、说明都来自“计算名单”任务写出的数据集，页面不重算。
 // 表格有哪些列由数据集决定，加新策略不用改这里。
 import { useMemo } from "react";
-import { rowsOf } from "../api/fin";
+import { rowsOf, useFinMeta } from "../api/fin";
 import { useKbCoverage } from "../api/kb";
 import { useQuantList, useQuantStrategy, type QuantStrategy } from "../api/quant";
 import { applyFilter, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
-import { byPool, filledCols, paramText, totalWeight } from "../lib/quant";
+import { byPool, filledCols, paramText, staleNote, totalWeight } from "../lib/quant";
 import { FinTable } from "./FinTable";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "./ListView";
 import { PickBar, usePick } from "./Watch";
@@ -45,6 +45,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
   const [st, set] = useViewState("quant");
   const pick = usePick();
   const covQ = useKbCoverage();
+  const stale = staleNote(s.data_date, useFinMeta().data?.meta.数据日期?.行情快照日);
   const cov = covQ.data?.ok ? covQ.data.rows : undefined;
   const all = useMemo(() => withCoverage(rowsOf(s.table), cov), [s, cov]);
   const inds = useMemo(() => industries(all), [all]);
@@ -73,6 +74,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
           <span>上次调仓 {s.previous_rebalance ?? "无"}</span>
           <span>下次调仓 {s.next_rebalance}</span>
           <span>权重合计 {fmt(totalWeight(byPool(all, "")), "pct")}</span>
+          {stale && <span className="pill a">{stale}</span>}
           {s.reminder && <span className="pill a">{s.reminder}</span>}
           {s.warnings.map((w) => <span key={w} className="pill a">{w}</span>)}
         </div>

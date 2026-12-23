@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byPool, filledCols, paramText, totalWeight } from "./quant";
+import { byPool, filledCols, paramText, staleNote, totalWeight } from "./quant";
 
 const rows = [
   { code: "a", 状态: "入选", weight: 0.5 },
@@ -9,6 +9,12 @@ const rows = [
 ];
 
 describe("量化策略", () => {
+  it("财务数据比名单新时提醒重算", () => {
+    expect(staleNote("2026-12-21", "2026-12-22")).toContain("2026-12-22");
+    expect(staleNote("2026-12-22", "2026-12-22")).toBe("");
+    expect(staleNote("2026-12-22", undefined)).toBe("");
+  });
+
   it("默认只看入选，候补、观察和全部可以切换", () => {
     const codes = (p: string) => byPool(rows, p).map((r) => r.code).join("");
     expect([codes(""), codes("cand"), codes("watch"), codes("all")]).toEqual(["ac", "b", "d", "abcd"]);

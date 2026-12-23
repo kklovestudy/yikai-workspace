@@ -24,3 +24,8 @@ export function totalWeight(rows: Row[]): number | null {
   const w = rows.map((r) => r.weight).filter((v): v is number => typeof v === "number");
   return w.length ? w.reduce((a, b) => a + b, 0) : null;
 }
+
+/** 财务数据比名单新时的提醒；没有结果表或一样新时是空串。 */
+export function staleNote(listDate: string, finDate: string | null | undefined): string {
+  return finDate && finDate > listDate ? `财务数据已更新到 ${finDate}，名单还是 ${listDate} 的，点“计算名单”重算` : "";
+}

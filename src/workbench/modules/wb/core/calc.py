@@ -139,15 +139,15 @@ def earnings_volatility(con, p: Params) -> pd.DataFrame:
 def payout_ratio(m: pd.DataFrame, base: int) -> pd.Series:
     """分红率 = 近 12 个月派息总额 ÷ E0，最高按 100%。
 
-    不用年报的现金分红比例：它不含中期分红。派息总额 = 股息率TTM × 收盘价 × 总股本；不用总市值，A+H 公司两地股价不同。
-    取数表刷新过股息率时，空着就是近 12 个月没有派息，按 0；整列都没有时才退回年报口径。
+    不用年报的现金分红比例：它不含中期分红。派息总额 = 股息率TTM × 总市值；Wind 的总市值就是 A 股价 × 总股本，A+H 公司也是。
+    平时约三分之二的公司有股息率，空着就是近 12 个月没有派息，按 0。不到三成有值说明这次没刷新好，退回年报口径。
     """
     profit = m["E0"].where(m["E0"] > 0)
-    if m["dy_ttm"].notna().any() and m["close"].notna().any():
-        r = m["dy_ttm"].fillna(0) / 100 * m["close"] * m["total_shares"] / profit
+    if m["dy_ttm"].notna().mean() >= 0.3:
+        r = m["dy_ttm"].fillna(0) / 100 * m["market_cap"] / profit
     else:
         r = (m[f"payout_ratio_{base}"] / 100).fillna(m[f"dps_pretax_{base}"] * m["total_shares"] / profit)
-    return r.clip(upper=1)
+    return r.clip(0, 1)
 
 
 def first_period(p: Params, mkt_date: dt.date | None, y1: int) -> float:
@@ -157,16 +157,32 @@ def first_period(p: Params, mkt_date: dt.date | None, y1: int) -> float:
     return min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0)
 
 
+OTHER_RATE = 0.04  # 永续债、优先股没有逐只的利率，统一按 4% 估，和量化策略相同
+
+
+def common_equity(a: pd.DataFrame, n: int) -> pd.DataFrame:
+    """年报的归母净资产、净利剔除其他权益工具。没发过的公司是空的，所以按年判断有没有取过数：
+    近 n+1 年里有一年没取过就都不剔除，不然前后几年口径不同，ROE 的波动是假的。"""
+    years = a[a["equity_parent"].notna()].groupby("year").size()
+    used = years[(years.index >= a["year"].max() - n) & (years >= years.max() / 2)].index
+    if a[a["other_equity"].notna()].groupby("year").size().reindex(used).fillna(0).lt(30).any():
+        return a
+    other = a["other_equity"].fillna(0)
+    return a.assign(equity_parent=a["equity_parent"] - other, net_profit_parent=a["net_profit_parent"] - other * OTHER_RATE)
+
+
 def business_type(con, p: Params) -> pd.DataFrame:
     """按近几年年报分杜邦类型和折现率档。
 
     杜邦类型：净利率、资产周转率、权益乘数各取近几年中位数，看在全部非金融公司里哪一项的百分位最高。只作标签。
+    ROE 的净资产减去永续债等其他权益工具，净利减去按 OTHER_RATE 估的利息，和量化策略一致。
     折现率档只看稳定性和盈利能力：low = 每年 ROE 都高且波动小；high = 有过亏损、净资产为负或 ROE 大起大落；其余 mid。
     """
     n = int(p["rate_years"])
-    a = fin_wide(con, ["revenue", "net_profit_parent", "total_assets", "equity_parent"])
-    a = a[a["q"] == 4].reindex(columns=["code", "year", "revenue", "net_profit_parent", "total_assets", "equity_parent"])
-    a = a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"])
+    items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity"]
+    a = fin_wide(con, items)
+    a = a[a["q"] == 4].reindex(columns=["code", "year", *items])
+    a = common_equity(a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"]), n)
     prev = a[["code", "year", "total_assets", "equity_parent"]].assign(year=a["year"] + 1)
     a = a.merge(prev, on=["code", "year"], how="left", suffixes=("", "_0"))
     assets, equity = ((a[c] + a[f"{c}_0"]) / 2 for c in ("total_assets", "equity_parent"))
@@ -202,7 +218,7 @@ def master(con, p: Params) -> dict:
 
     # 最新一期资产负债表（以归母权益有值的最新报告期为准）
     bs_items = ["equity_parent", "cash", "trading_fin_assets", "lt_loan", "bonds_payable", "total_assets",
-                "total_liabilities", "st_loan", "ncl_due_1y"]
+                "total_liabilities", "st_loan", "ncl_due_1y", "other_equity"]
     bs = con.execute(f"""
         with e as (select code, max(period) as period from fin_latest where item='equity_parent' group by code)
         select f.code, e.period as bs_period, f.item, f.value from fin_latest f join e using (code, period)
@@ -255,7 +271,7 @@ def master(con, p: Params) -> dict:
     # ---- 估值类
     fin_ind = p.financial_industries
     is_fin = m["sw_l1"].isin(fin_ind)
-    m["PB"] = np.where(m["equity_parent"] > 0, V / m["equity_parent"], np.nan)
+    m["PB"] = V / positive(m["equity_parent"] - m["other_equity"].fillna(0))  # 永续债、优先股不属于普通股东
     tfa = m["trading_fin_assets"]
     m["交易性金融资产缺失"] = tfa.isna() & m["cash"].notna()
     debt = m[["st_loan", "ncl_due_1y", "lt_loan", "bonds_payable"]].fillna(0).sum(axis=1)
@@ -315,7 +331,7 @@ def forecast_year(w: pd.DataFrame) -> pd.DataFrame:
     """按已披露季报外推全年归母净利，并给出这家公司往年用同样方法的误差。
 
     全年 = 今年累计 + 去年剩余季度利润 × √(今年累计 ÷ 去年同期累计)，同比倍数限在 0~2。开方是因为前几个季度的
-    增速通常不会全部延续。去年同期完成度不在 15%~100% 的（四季度大额减值等），剩余季度利润改用近三年中位数。
+    增速通常不会全部延续。剩余季度往年是亏的，按不赚不亏算：回测里这类公司照搬往年亏损，误差比按 0 大三成以上。去年同期完成度不在 15%~100% 的（四季度大额减值等），剩余季度利润改用近三年中位数。
     去年同期亏损的不外推；今年累计亏损的，按剩余季度不赚不亏算。
     外推误差 = 前三年同一报告期 |外推 ÷ 实际 − 1| 的中位数，至少两年、不低于 5%。
     """
@@ -328,7 +344,7 @@ def forecast_year(w: pd.DataFrame) -> pd.DataFrame:
     rest = pd.concat([x[f"fy{k}"] - x[f"ytd{k}"] for k in (1, 2, 3)], axis=1)
     done = x["ytd1"] / positive(x["fy1"])
     left = rest.iloc[:, 0].where(done.between(0.15, 1), rest.median(axis=1).where(rest.notna().sum(axis=1) >= 2))
-    x["外推"] = x["ytd"] + left * np.sqrt((x["ytd"] / positive(x["ytd1"])).clip(0, 2))
+    x["外推"] = x["ytd"] + left.clip(lower=0) * np.sqrt((x["ytd"] / positive(x["ytd1"])).clip(0, 2))
     x.loc[x["q"] == 4, "外推"] = x["ytd"]
     past = x[(x["q"] < 4) & (x["fy"] > 0)]
     past = past.assign(e=(past["外推"] / past["fy"] - 1).abs())[["code", "year", "q", "e"]].dropna()
@@ -336,14 +352,14 @@ def forecast_year(w: pd.DataFrame) -> pd.DataFrame:
         .groupby(["code", "year", "q"])["e"].agg(["median", "count"]).reset_index()
     x = x.merge(err, on=["code", "year", "q"], how="left")
     x["外推误差"] = x["median"].where(x["count"] >= 2).clip(lower=0.05)
-    x.loc[x["q"] == 4, "外推误差"] = 0.05  # 年报就是实际数，不用外推
+    x.loc[x["q"] == 4, "外推误差"] = np.nan  # 年报就是实际数，不判断超预期
     return x[["code", "year", "q", "外推", "外推误差"]]
 
 
 def quarterly_tracking(con, p: Params, w: pd.DataFrame | None = None) -> pd.DataFrame:
     """最新报告期：单季同比、YTD 对全年一致预期的完成度（与去年同期季节性对比）。"""
     if w is None:
-        w = fin_wide(con, ["revenue", "net_profit_parent", "operating_cash_flow"], since=dt.date.today().year - 6)
+        w = fin_wide(con, ["revenue", "net_profit_parent", "operating_cash_flow"], since=dt.date.today().year - 7)  # 误差看前三年，每年外推又要往前三年
     sq = single_quarter(w)
     latest = w.groupby("code")["period"].max().rename("最新报告期").reset_index()
     cur = w.merge(latest, left_on=["code", "period"], right_on=["code", "最新报告期"])

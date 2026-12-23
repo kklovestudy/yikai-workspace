@@ -465,7 +465,9 @@ def _signals(r, qrow, ann, yrs, p, N):
     s = []
     if qrow is not None and pd.notna(qrow.get("外推/一致预期")):
         x, err = qrow["外推/一致预期"], _err(qrow)
-        if x < 1 - err:
+        if int(qrow["q"]) == 4:
+            s.append(f"年报实际归母净利为现有一致预期的 {fmt(x, 'pct')}。")
+        elif x < 1 - err:
             s.append(f"按季报外推的全年利润只有一致预期的 {fmt(x, 'pct')}：差距超过往年外推误差 {fmt(err, 'pct')}，一致预期<b>可能下修</b>，若市值不变，L/E3 将被动抬升（叙事“变贵”）。")
         elif x > 1 + err:
             s.append(f"外推全年为一致预期的 {fmt(x, 'pct')}：存在<b>上修空间</b>，同市值下 L/E3 下降（叙事“变便宜”）。")
