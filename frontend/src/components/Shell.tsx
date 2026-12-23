@@ -1,40 +1,162 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { api } from "../api/client";
-import { useSystemStatus } from "../api/hooks";
-import { PALETTE_LABEL, resolveTheme, useUi } from "../store/ui";
+import { useLive } from "../api/events";
+import { useFinMeta } from "../api/fin";
+import { useGateway } from "../api/gateway";
+import { useSystemStatus, useTasks } from "../api/hooks";
+import { navKey } from "../lib/nav";
+import { STATUS_TEXT } from "../lib/tasks";
+import { usePeek } from "../store/peek";
+import { resolveTheme, useUi, type Theme } from "../store/ui";
 import { Icons } from "./Icons";
 import { SearchModal } from "./SearchModal";
 
-const NAV = [
-  { to: "/", label: "首页", icon: Icons.home, end: true },
-  { to: "/board", label: "A股看板", icon: Icons.board },
-  { to: "/screen", label: "财务筛选", icon: Icons.screen },
-  { to: "/kb", label: "研究知识库", icon: Icons.kb },
-  { to: "/data", label: "数据中心", icon: Icons.data },
-  { to: "/tasks", label: "任务中心", icon: Icons.tasks },
-];
+// 快览里有走势图，点开才加载图表库
+const Drawer = lazy(() => import("./StockPeek").then((m) => ({ default: m.Drawer })));
 
-function useSystemDark(): boolean {
-  const mq = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => matchMedia(mq).matches);
+const NAV = [
+  [
+    { key: "home", to: "/", label: "首页" },
+    { key: "board", to: "/board", label: "A股看板" },
+    { key: "screen", to: "/screen", label: "财务筛选" },
+    { key: "quant", to: "/screen?tab=quant", label: "量化策略" },
+    { key: "kb", to: "/kb", label: "研究知识库" },
+  ],
+  [
+    { key: "data", to: "/data", label: "数据中心" },
+    { key: "tasks", to: "/tasks", label: "任务中心" },
+  ],
+] as const;
+
+function Nav({ settings, onSettings }: { settings: boolean; onSettings: () => void }) {
+  const loc = useLocation();
+  const cur = navKey(loc.pathname, loc.search);
+  return (
+    <nav className="nav" aria-label="主导航">
+      {NAV.map((group, i) => [
+        i > 0 && <hr key="hr" />,
+        ...group.map((n) => (
+          <Link key={n.key} to={n.to} title={n.label} aria-label={n.label} className={n.key === cur ? "active" : ""} aria-current={n.key === cur ? "page" : undefined}>
+            {Icons[n.key]}<span className="t">{n.label}</span>
+          </Link>
+        )),
+      ])}
+      <button className="end" title="设置" aria-label="设置" aria-expanded={settings} onMouseDown={(e) => e.stopPropagation()} onClick={onSettings}>{Icons.settings}<span className="t">设置</span></button>
+    </nav>
+  );
+}
+
+function Seg<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: readonly (readonly [T, string])[]; onPick: (v: T) => void }) {
+  return (
+    <div role="group" aria-label={label}>
+      <h4>{label}</h4>
+      <div className="seg">
+        {options.map(([v, l]) => <button key={v} className={v === value ? "on" : ""} aria-pressed={v === value} onClick={() => onPick(v)}>{l}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function Settings({ onClose }: { onClose: () => void }) {
+  const ui = useUi();
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const m = matchMedia(mq);
-    const on = () => setDark(m.matches);
+    const down = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [onClose]);
+  return (
+    <div className="flyout" role="dialog" aria-label="设置" ref={box}>
+      <Seg label="配色" value={ui.theme} options={[["dark", "深色"], ["light", "浅色"], ["system", "跟随系统"]]} onPick={ui.setTheme} />
+      <Seg label="表格密度" value={ui.density} options={[["dense", "紧凑"], ["cozy", "舒适"]]} onPick={ui.setDensity} />
+      <button onClick={() => { onClose(); ui.setWizardOpen(true); }}>重新走一遍启动向导</button>
+    </div>
+  );
+}
+
+/** 底部状态栏：连接、正在运行的任务、各类数据的日期、AI 网关、工作区和版本。 */
+function StatusBar() {
+  const { data: status } = useSystemStatus();
+  const { data: tasks } = useTasks();
+  const live = useLive((s) => s.connected);
+  const ai = useGateway().data;
+  const m = useFinMeta().data?.meta;
+  const run = tasks?.runs.find((r) => r.status === "running") ?? tasks?.runs.find((r) => r.status === "awaiting_confirm" || r.status === "queued");
+  const dates: [string, string | null | undefined][] = [
+    ["财务行情快照", m?.数据日期?.行情快照日],
+    ["一致预期", m?.数据日期?.一致预期日期],
+    ["财报", m?.数据日期?.财务最新报告期],
+    ["PB-ROE 调仓", m?.["PB-ROE"]?.最近建档调仓日],
+  ];
+  return (
+    <footer className="status">
+      <span className="live" title={live ? "任务进度和数据变化会实时显示" : "页面和后台断开了，正在重连"}><span className={`dot ${live ? "ok" : "w"}`} />{live ? "已连接" : "正在重连"}</span>
+      {run ? (
+        <Link className="run" to="/tasks">
+          <span>{run.label}：{STATUS_TEXT[run.status][1]}{run.status === "running" ? ` ${Math.round(run.progress)}%` : ""}</span>
+          {run.status === "running" && <span className="bar"><i style={{ width: `${run.progress}%` }} /></span>}
+        </Link>
+      ) : <span>没有正在运行的任务</span>}
+      {m && dates.map(([k, v]) => <span key={k} className="date">{k} <b>{v ?? "-"}</b></span>)}
+      <span className="gap" />
+      {ai && <Link to="/data" title="大模型只走本机网关，在数据中心设置">AI 网关{ai.enabled ? "已启用" : "未启用"}</Link>}
+      <span className="date">工作区 {status?.workspace?.name ?? "未选择"}</span>
+      {status?.dev && <span className="pill a">开发模式</span>}
+      <span title={`127.0.0.1:${status?.port ?? "…"}`}>版本 {status?.version ?? "…"}</span>
+    </footer>
+  );
+}
+
+const LIGHT = "(prefers-color-scheme: light)";
+function useSystemLight(): boolean {
+  const [light, setLight] = useState(() => matchMedia(LIGHT).matches);
+  useEffect(() => {
+    const m = matchMedia(LIGHT);
+    const on = () => setLight(m.matches);
     m.addEventListener("change", on);
     return () => m.removeEventListener("change", on);
   }, []);
-  return dark;
+  return light;
+}
+
+/** 首帧由 index.html 里的脚本设置，之后切换走这里；theme-color 让窗口标题栏跟着变色。 */
+function applyTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111317" : "#f3f5f8");
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { theme, pal, collapsed, toggleTheme, togglePal, toggleCollapsed, setWizardOpen } = useUi();
-  const systemDark = useSystemDark();
-  const resolved = resolveTheme(theme, systemDark);
-  const { data: status } = useSystemStatus();
+  const { theme: pref, density, rail, setTheme, setDensity, toggleRail } = useUi();
+  const theme = resolveTheme(pref, useSystemLight());
+  // 图表按画的时候的配色取色：先换页面配色，再让页面整体重画
+  const [painted, setPainted] = useState(theme);
   const [confirmExit, setConfirmExit] = useState(false);
   const [exited, setExited] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const drawer = usePeek((s) => s.drawer);
+  const main = useRef<HTMLElement>(null);
+  const loc = useLocation();
+
+  useLayoutEffect(() => {
+    applyTheme(theme);
+    setPainted(theme);
+  }, [theme]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.density = density;
+  }, [density]);
+
+  // 换页回到顶部；从核心结论点过来的由看板自己滚到对应的图
+  useLayoutEffect(() => {
+    usePeek.getState().setDrawer(null);
+    if (!(loc.state as { panel?: string } | null)?.panel) main.current?.scrollTo(0, 0);
+  }, [loc.pathname, loc.state]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -46,13 +168,6 @@ export function Shell({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = resolved;
-    root.dataset.pal = pal;
-    document.body.classList.toggle("collapsed", collapsed);
-  }, [resolved, pal, collapsed]);
 
   const exit = async () => {
     try {
@@ -74,48 +189,32 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   }
 
+  const themeTip = theme === "dark" ? "换成浅色" : "换成深色";
+  const railTip = rail ? "展开侧栏" : "收起侧栏";
+  const densityTip = density === "dense" ? "表格换成舒适行高" : "表格换成紧凑行高";
   return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand">
-          个人投研工作台
-          <small>工作区：{status?.workspace?.name ?? "未选择"}</small>
+    <div className={rail ? "app rail" : "app"}>
+      <header className="top">
+        <div>
+          <button className="icon" onClick={toggleRail} title={railTip} aria-label={railTip}>{Icons.side}</button>
+          <div className="brand">{Icons.logo}<span>投研工作台</span></div>
         </div>
-        <nav className="nav">
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end}>
-              {n.icon}
-              {n.label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="foot">
-          <button className="linkbtn" onClick={() => setWizardOpen(true)}>首次启动向导</button>
-          <button className="linkbtn" onClick={() => toggleTheme(systemDark)}>
-            切换{resolved === "dark" ? "浅色" : "深色"}
-          </button>
-          <button className="linkbtn" onClick={togglePal}>
-            色系：{PALETTE_LABEL[pal]} → {PALETTE_LABEL[pal === "green" ? "blue" : "green"]}
-          </button>
-          <span>版本 {status?.version ?? "…"}</span>
+        <button className="sbox" onClick={() => setSearchOpen(true)} title="搜索或执行命令（Ctrl K）" aria-label="全局搜索">
+          {Icons.search}<span>搜索股票、文档、数据集，输入 &gt; 执行命令</span><kbd>Ctrl K</kbd>
+        </button>
+        <div>
+          <button className="icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={themeTip} aria-label={themeTip}>{theme === "dark" ? Icons.sun : Icons.moon}</button>
+          <button className="icon" onClick={() => setDensity(density === "dense" ? "cozy" : "dense")} title={densityTip} aria-label={densityTip}>{density === "dense" ? Icons.rows : Icons.rowsWide}</button>
+          <button className="icon" onClick={() => setConfirmExit(true)} title="退出工作台" aria-label="退出工作台">{Icons.power}</button>
         </div>
-      </aside>
-      <div className="main">
-        <header className="top">
-          <button className="ghost" onClick={toggleCollapsed} aria-label="收起或展开侧边栏" title="收起/展开侧边栏" style={{ padding: "6px 8px" }}>
-            {Icons.sidebar}
-          </button>
-          <button className="sbox" onClick={() => setSearchOpen(true)} title="全局搜索">
-            {Icons.search}搜索股票、数据集、应用<kbd>Ctrl K</kbd>
-          </button>
-          <div className="env">
-            {status?.dev && <span className="pill a" style={{ marginRight: 6 }}>开发模式</span>}
-            127.0.0.1:{status?.port ?? "…"}
-          </div>
-          <button onClick={() => setConfirmExit(true)}>退出工作台</button>
-        </header>
-        <main className="page">{children}</main>
+      </header>
+      <div className="body">
+        <Nav settings={settings} onSettings={() => setSettings(!settings)} />
+        <main className="page" ref={main}><div className="pagein" key={painted}>{children}</div></main>
       </div>
+      <StatusBar />
+      {settings && <Settings onClose={() => setSettings(false)} />}
+      {drawer && <Suspense fallback={null}><Drawer key={painted} code={drawer} /></Suspense>}
       {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}
       {confirmExit && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirmExit(false)}>

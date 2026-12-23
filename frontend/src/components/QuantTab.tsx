@@ -6,8 +6,10 @@ import { useKbCoverage } from "../api/kb";
 import { useQuantList, useQuantStrategy, type QuantStrategy } from "../api/quant";
 import { applyFilter, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
 import { byPool, filledCols, paramText, staleNote, totalWeight } from "../lib/quant";
+import { ColumnPicker, useCols } from "./ColumnPicker";
 import { FinTable } from "./FinTable";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "./ListView";
+import { WithPeek } from "./StockPeek";
 import { PickBar, usePick } from "./Watch";
 
 export function QuantTab() {
@@ -56,6 +58,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
   }, [all, st]);
   const shown = filledCols(s.columns as Col[], byPool(all, st.extra));
   const cols: Col[] = [...shown.slice(0, 1), ...(cov ? [COV_COL] : []), ...shown.slice(1)];
+  const visible = useCols(`quant.${s.id}`, cols);
   const nWatch = byPool(all, "watch").length;
   const label = `财务筛选 · ${s.name}`;
   const n = byPool(all, "").length;
@@ -78,11 +81,9 @@ function Strategy({ s }: { s: QuantStrategy }) {
           {s.reminder && <span className="pill a">{s.reminder}</span>}
           {s.warnings.map((w) => <span key={w} className="pill a">{w}</span>)}
         </div>
-        <ul className="note" style={{ margin: 0, paddingLeft: 18 }}>
-          <li>名单是按规则算出来的，不是买卖建议。</li>
-          {s.notes.map((x) => <li key={x}>{x}</li>)}
-        </ul>
-        <Changes s={s} />
+      </div>
+      <WithPeek rows={rows}>
+      <div className="card">
         <div className="fbar">
           <div className="seg">
             {[["", `入选 ${n}`], ["cand", `候补 ${byPool(all, "cand").length}`], ...(nWatch ? [["watch", `观察 ${nWatch}`]] : []), ["all", "全部"]].map(([v, l]) => (
@@ -102,42 +103,53 @@ function Strategy({ s }: { s: QuantStrategy }) {
             </select>
           )}
           {dirty ? <button className="ghost" onClick={() => set({ ...DEF, extra: st.extra, extra2: st.extra2 })}>重置筛选</button> : null}
-          <span className="sp" />
+          <span className="tools">
           <small>共 {rows.length} 只</small>
-          <button onClick={() => download(`${label}_${s.data_date}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+          <ColumnPicker view={`quant.${s.id}`} cols={cols} />
+          <button title="导出全部列" onClick={() => download(`${label}_${s.data_date}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+          </span>
         </div>
         <PickBar view="quant" pick={pick} />
-        <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(x) => set({ sort: x })} ctxLabel={label} ctxPath="/screen?tab=quant"
+        <FinTable main pick={pick} rows={rows} cols={visible} sort={st.sort} onSort={(x) => set({ sort: x })} ctxLabel={label} ctxPath="/screen?tab=quant"
           render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
       <div className="grid g2">
+        <div className="card"><Changes s={s} /></div>
         <div className="card">
-          <div className="ch"><h3>选股漏斗</h3><small>每一步剩下几只</small></div>
-          <div className="funnel long">
-            {s.funnel.map((f) => (
-              <div key={f.step}><span>{f.step}</span><div className="bar"><i style={{ width: `${Math.max(1, (f.count / first) * 100)}%` }} /></div><b>{f.count}</b></div>
-            ))}
-          </div>
-          <small className="muted">数据来源：{s.sources.join("；")}</small>
-        </div>
-        <div className="card">
-          <div className="ch"><h3>换个参数会怎样</h3><small>按现在的数据重选，一次只改一个参数</small></div>
-          <div className="tw">
-            <table className="ft">
-              <thead><tr><th className="nos">参数</th><th className="nos">原值</th><th className="nos">改为</th><th className="nos">入选</th><th className="nos">和现在相同</th></tr></thead>
-              <tbody>
-                {s.stability.map((x) => (
-                  <tr key={`${x.参数}-${x.改为}`}><td>{x.参数}</td><td>{paramText(x.原值)}</td><td>{paramText(x.改为)}</td><td>{x.入选}</td><td>{x.相同}</td></tr>
-                ))}
-                {!s.stability.length && <tr><td colSpan={5} className="l muted">这个策略没有提供</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <h3>说明</h3>
+          <ul className="note" style={{ margin: 0, paddingLeft: 18 }}>
+            <li>名单是按规则算出来的，不是买卖建议。</li>
+            {s.notes.map((x) => <li key={x}>{x}</li>)}
+          </ul>
         </div>
       </div>
-      <details className="card">
+      </WithPeek>
+      <details className="card fold">
+        <summary><b>选股漏斗</b> <small className="muted">{s.funnel.map((f) => f.count).join("，")}</small></summary>
+        <div className="funnel long">
+          {s.funnel.map((f) => (
+            <div key={f.step}><span>{f.step}</span><div className="bar"><i style={{ width: `${Math.max(1, (f.count / first) * 100)}%` }} /></div><b>{f.count}</b></div>
+          ))}
+        </div>
+        <small className="muted">数据来源：{s.sources.join("；")}</small>
+      </details>
+      <details className="card fold">
+        <summary><b>换个参数会怎样</b> <small className="muted">按现在的数据重选，一次只改一个参数</small></summary>
+        <div className="tw">
+          <table className="ft">
+            <thead><tr><th className="nos">参数</th><th className="nos">原值</th><th className="nos">改为</th><th className="nos">入选</th><th className="nos">和现在相同</th></tr></thead>
+            <tbody>
+              {s.stability.map((x) => (
+                <tr key={`${x.参数}-${x.改为}`}><td>{x.参数}</td><td>{paramText(x.原值)}</td><td>{paramText(x.改为)}</td><td>{x.入选}</td><td>{x.相同}</td></tr>
+              ))}
+              {!s.stability.length && <tr><td colSpan={5} className="l muted">这个策略没有提供</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <details className="card fold">
         <summary><b>全部参数</b> <small className="muted">只读，写在程序里</small></summary>
-        <dl className="kv2" style={{ marginTop: 10, gridTemplateColumns: "minmax(12em, 24em) 1fr" }}>
+        <dl className="kv2" style={{ gridTemplateColumns: "minmax(12em, 24em) 1fr" }}>
           {s.params.map((p) => [<dt key={`${p.key}-l`}>{p.label}</dt>, <dd key={p.key}>{paramText(p.value)}</dd>])}
         </dl>
       </details>
@@ -150,7 +162,7 @@ function Changes({ s }: { s: QuantStrategy }) {
   if (!monthly && !s.previous_rebalance) return <p className="muted">第一次出名单，以这批股票作为起始持仓。</p>;
   return (
     <>
-      <div className="ch" style={{ marginTop: 10 }}>
+      <div className="ch">
         <h3>{monthly ? "如果现在调仓会换谁" : "这次换了谁"}</h3>
         <small>{monthly ? `和 ${s.previous_rebalance} 的持仓比；${s.next_rebalance} 才正式调仓` : `和 ${s.previous_rebalance} 的持仓比`}</small>
       </div>

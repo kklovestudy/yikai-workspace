@@ -15,9 +15,10 @@ import {
   type KbMetaBrief,
   type RatingRow,
 } from "../api/kb";
-import { download, toCsv, type Col } from "../lib/fin";
+import { barWidth, download, toCsv, type Col } from "../lib/fin";
 import { dirClass, dirText, fmtDays, groupByMonth, priceText, ratingClass, sortRatings, targetText, upsideText, type RatingSort } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
+import { usePeek } from "../store/peek";
 import { DocLibrary } from "../components/Docs";
 import { PriceDay } from "../components/DataDates";
 import { sourceName } from "../lib/provenance";
@@ -164,6 +165,7 @@ function divergence(r: RatingRow, pbpct: number | null | undefined): string {
 function FinCells({ r, pbpct }: { r: RatingRow; pbpct: number | null | undefined }) {
   const f = r.fin;
   const dv = divergence(r, pbpct);
+  const w = barWidth("PB分位", pbpct ?? null);
   return (
     <>
       <td className="l">
@@ -176,7 +178,7 @@ function FinCells({ r, pbpct }: { r: RatingRow; pbpct: number | null | undefined
       <td title={f?.beat_ratio != null ? `外推/一致预期 ${Math.round(f.beat_ratio * 100)}% · 报告期 ${f.beat_period ?? ""}` : ""}>
         {f?.beat ? <span className={`pill ${f.beat === "超预期" ? "pos" : f.beat === "不及预期" ? "neg" : "b"}`}>{f.beat}</span> : "-"}
       </td>
-      <td title={f?.pb != null ? `PB ${f.pb.toFixed(2)}` : ""}>{pbpct != null ? `${Math.round(pbpct * 100)}%` : "-"}</td>
+      <td className={w == null ? "" : "db"} style={w == null ? undefined : { "--w": w } as React.CSSProperties} title={f?.pb != null ? `PB ${f.pb.toFixed(2)}` : ""}>{pbpct != null ? `${Math.round(pbpct * 100)}%` : "-"}</td>
     </>
   );
 }
@@ -212,7 +214,7 @@ function Ratings() {
     nav(`/stock/${encodeURIComponent(r.code ?? "")}?tab=res`);
   };
   const th = (key: RatingSort, label: string) => (
-    <th onClick={() => setSort((s) => ({ key, dir: s.key === key ? ((-s.dir) as 1 | -1) : -1 }))}>
+    <th className={sort.key === key ? "sorted" : ""} onClick={() => setSort((s) => ({ key, dir: s.key === key ? ((-s.dir) as 1 | -1) : -1 }))}>
       {label}{sort.key === key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}
     </th>
   );
@@ -235,7 +237,7 @@ function Ratings() {
         {data?.fin_ready ? " 筛选命中、最新季报来自财务筛选结果（A+H 按 A 股）；PB 分位为近 5 年历史分位（财务数据库），没有时用 PB-ROE 当期分位。“背离”= 给 Buy 但季报不及预期，或给 Hold/Sell 但进了低估名单、PB 在 10% 分位以下。" : " 读取财务结果后，这里会带出筛选命中、最新季报和 PB 分位。"}
         {pbq.data && !pbq.data.ok && pbq.data.reason ? ` PB 分位：${pbq.data.reason}。` : ""}
       </p>
-      <div className="tw">
+      <div className="tw tall">
         <table className="ft">
           <thead>
             <tr>
@@ -256,7 +258,8 @@ function Ratings() {
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr key={`${r.vault}/${r.folder}`}>
+              <tr key={`${r.vault}/${r.folder}`} className={r.code ? "go" : ""} title={r.code ? "点一下看快览" : undefined}
+                onClick={(e) => { if (r.code && !(e.target as HTMLElement).closest("a")) usePeek.getState().setDrawer(r.code); }}>
                 <td><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small>{!r.matched && <small title="不在标的主数据里">未关联</small>}</td>
                 <td className="l"><small style={{ margin: 0 }}>{r.vault}</small> · {r.industry}</td>
                 <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
@@ -306,13 +309,29 @@ function Catalysts() {
   const [past, setPast] = useState(false);
   if (error) return <div className="banner err"><span>{(error as Error).message}</span></div>;
   const today = new Date().toISOString().slice(0, 10);
-  const rows = (data?.rows ?? []).filter((r) => (onlyOverdue ? r.overdue : past || r.overdue || !r.due || r.due >= today));
+  const overdue = (data?.rows ?? []).filter((r) => r.overdue);
+  const rows = onlyOverdue ? [] : (data?.rows ?? []).filter((r) => !r.overdue && (past || !r.due || r.due >= today));
   return (
+    <>
+    {overdue.length > 0 && (
+      <div className="card overdue">
+        <div className="ch"><h3>已过期，待核查 {overdue.length} 条</h3><small>核完到 Obsidian 公司主页里更新状态，再重扫</small></div>
+        <div className="items">
+          {overdue.map((r, i) => (
+            <div key={i}>
+              <div className="row"><Link to={`/stock/${encodeURIComponent(r.code)}?tab=res`}><b>{r.company}</b></Link><span className="pill a">{r.date_raw}</span><span style={{ marginLeft: "auto" }}><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></span></div>
+              <span>{r.event}</span>
+              <small>{[r.type, r.status].filter(Boolean).join("，")}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
     <div className="card">
       <div className="fbar">
         <label><input type="checkbox" checked={onlyOverdue} onChange={(e) => setOnlyOverdue(e.target.checked)} /> 只看已过期待核查</label>
         <label><input type="checkbox" checked={past} onChange={(e) => setPast(e.target.checked)} /> 显示已有结果的过去事件</label>
-        <span className="sp note">{rows.length} 条</span>
+        <span className="sp note">{overdue.length + rows.length} 条</span>
       </div>
       <p className="note" style={{ margin: 0 }}>来自各公司一页纸“催化剂与预期跟踪”节的催化剂表。日期是自由文本，按文中最先出现的日期写法定截止月（2026H2、2026 年内都算到 12 月）；过了截止日、验证状态里仍有“待 / 未”字样，或状态自己写了“过期”的，标为待核查。</p>
       {groupByMonth(rows).map(([m, items]) => (
@@ -327,7 +346,7 @@ function Catalysts() {
                   <td className="l wrap">{r.event}</td>
                   <td className="l wrap" style={{ width: "14em" }}>{r.date_raw}</td>
                   <td className="l" style={{ width: "7em" }}>{r.type}</td>
-                  <td className="l wrap">{r.overdue && <span className="pill a">待核查</span>} {r.status}</td>
+                  <td className="l wrap">{r.status}</td>
                   <td className="nos"><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></td>
                 </tr>
               ))}
@@ -337,6 +356,7 @@ function Catalysts() {
         </div>
       ))}
     </div>
+    </>
   );
 }
 

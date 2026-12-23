@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, beatTag, fmt, sortRows, toCsv } from "./fin";
+import { barWidth, applyFilter, beatTag, fmt, sortRows, toCsv } from "./fin";
 
 const rows = [
   { code: "600519.SH", name: "贵州茅台", sw_l1: "食品饮料", market_cap: 18000, PB: 7 },
@@ -53,5 +53,18 @@ describe("导出与标签", () => {
     expect(beatTag(1.1, 0.2)).toBe("符合预期");
     expect(beatTag(0.7, 0.2)).toBe("不及预期");
     expect(beatTag(1.3, null)).toBe("");
+  });
+});
+
+describe("行内数据条", () => {
+  it("刻度固定：分位满格 100%，合理PB÷PB 满格 2 倍，超过按满格", () => {
+    expect(barWidth("PB分位", 0.25)).toBe(0.25);
+    expect(barWidth("合理比实际", 1)).toBe(0.5);
+    expect(barWidth("合理比实际", 3.4)).toBe(1);
+  });
+  it("空值、负数和没有数据条的列不画", () => {
+    expect(barWidth("PB分位", null)).toBeNull();
+    expect(barWidth("净现金/总市值", -0.2)).toBeNull();
+    expect(barWidth("PB", 0.8)).toBeNull();
   });
 });

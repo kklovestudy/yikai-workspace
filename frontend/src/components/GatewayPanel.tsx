@@ -20,7 +20,22 @@ export function GatewayPanel() {
       </small>
       {error && <div className="banner err"><span>{(error as Error).message}</span></div>}
       {!data && !error && <small className="muted">读取中…</small>}
+      {data && <Chain v={data} />}
       {data && <Steps v={data} />}
+    </div>
+  );
+}
+
+/** 请求走哪条路：工作台 → 网关 → 模型。 */
+function Chain({ v }: { v: GatewayView }) {
+  const ids = [...new Set(Object.values(v.models).filter(Boolean))];
+  return (
+    <div className="chain" aria-label="AI 请求的链路">
+      <div><b>工作台</b><small>{v.enabled ? "已允许调用" : "已关闭，不会调用"}</small></div>
+      <i className={v.enabled ? "on" : ""} />
+      <div><b>{v.loopback ? "本机网关" : "远程网关"}</b><small>{v.base_url}</small></div>
+      <i className={v.enabled && ids.length ? "on" : ""} />
+      <div><b>模型</b><small>{ids.length ? ids.join("、") : "还没有绑定"}</small></div>
     </div>
   );
 }

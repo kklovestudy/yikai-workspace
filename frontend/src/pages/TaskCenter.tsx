@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLive } from "../api/events";
 import { useRunLog, useTaskAction, useTasks } from "../api/hooks";
 import type { RunInfo, TaskTypeInfo } from "../api/types";
-import { duration, isActive, shortTime, STATUS_TEXT } from "../lib/tasks";
+import { duration, filterLog, isActive, shortTime, splitChanges, STATUS_TEXT, type LogFilter } from "../lib/tasks";
 import { useNow } from "../lib/useNow";
 
 export function TaskCenter() {
@@ -21,7 +21,6 @@ export function TaskCenter() {
         <div>
           <h1>任务中心</h1>
           <div className="meta" style={{ marginTop: 6 }}>
-            <span>手动触发；定时调度和错过补跑等 M1/M2 有日常定时任务时接入</span>
             <span className="row" style={{ gap: 6 }}>
               <span className={`dot ${connected ? "ok" : "g"}`} />
               {connected ? "实时推送已连接" : "实时推送未连接，正在重连…"}
@@ -41,7 +40,7 @@ export function TaskCenter() {
           <h3>任务</h3>
           <small>同一互斥组内排队，不同组可以同时跑</small>
         </div>
-        <div className="list">
+        <div className="taskgrid">
           {data.types.map((t) => (
             <TaskRow queued={data.runs.some((r) => r.id === t.active_run && r.status === "queued")}
               key={t.type}
@@ -105,7 +104,7 @@ function TaskRow({ t, queued, busy, onRun }: { t: TaskTypeInfo; queued: boolean;
         <small>{t.description}</small>
         {t.disabled_reason && <div className="err-text">{t.disabled_reason}</div>}
       </div>
-      <div className="row">
+      <div className="row" style={{ justifyContent: "flex-end", flex: "none" }}>
         {"warn" in t.params && (
           <button disabled={disabled} title={why ?? t.params.warn} onClick={() => onRun({ warn: true })}>
             运行（模拟警告）
@@ -116,7 +115,7 @@ function TaskRow({ t, queued, busy, onRun }: { t: TaskTypeInfo; queued: boolean;
             忽略检查运行
           </button>
         )}
-        <button className="pri" disabled={disabled} title={why} onClick={() => onRun()}>
+        <button disabled={disabled} title={why} onClick={() => onRun()}>
           运行
         </button>
       </div>
@@ -131,7 +130,7 @@ function ConfirmBanner({ run, busy, onAct }: { run: RunInfo; busy: boolean; onAc
         <b>「{run.label}」校验为警告级，产出已暂存，当前数据没有切换</b>
         <ul className="warnlist">
           {run.warnings.map((w, i) => (
-            <li key={i}>{w}</li>
+            <li key={i}>{splitChanges(w).map((x, j) => (x.hit ? <span key={j} className="chg">{x.text}</span> : x.text))}</li>
           ))}
         </ul>
         <small>
@@ -206,11 +205,16 @@ function RunRows({
 function RunDetail({ r }: { r: RunInfo }) {
   const { data: lines, isLoading } = useRunLog(r.id, true);
   const box = useRef<HTMLDivElement>(null);
+  const [level, setLevel] = useState<LogFilter>("all");
+  const [copied, setCopied] = useState("");
+  const shown = filterLog(lines ?? [], level);
+  const copy = () => navigator.clipboard.writeText(shown.map((l) => `${l.ts ?? ""} ${l.level} ${l.text}`).join("\n"))
+    .then(() => setCopied("已复制"), () => setCopied("没有复制成功，请选中文字后按 Ctrl C"));
   const live = isActive(r);
   useEffect(() => {
     // 运行中自动滚到最新一行
     if (live && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [lines, live]);
+  }, [lines, live, level]);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {r.details.length > 0 && (
@@ -229,14 +233,23 @@ function RunDetail({ r }: { r: RunInfo }) {
           {r.datasets.map((d) => `${d.dataset_id} ${d.version}${d.published ? "（已生效）" : "（暂存）"}`).join("，")}
         </small>
       )}
+      <div className="logtools">
+        <div className="seg">
+          {([["all", "全部"], ["warn", "警告和错误"], ["error", "只看错误"]] as const).map(([k, l]) => (
+            <button key={k} className={level === k ? "on" : ""} onClick={() => setLevel(k)}>{l} {filterLog(lines ?? [], k).length}</button>
+          ))}
+        </div>
+        <button disabled={!shown.length} onClick={copy}>复制日志</button>
+        {copied && <small role="status">{copied}</small>}
+      </div>
       <div className="logbox" ref={box}>
         {isLoading && <span className="muted">读取日志…</span>}
-        {lines?.map((l, i) => (
+        {shown.map((l, i) => (
           <div key={i} className={`lv-${l.level}`}>
             <span className="ts">{l.ts ? l.ts.slice(11, 19) : ""}</span> {l.text}
           </div>
         ))}
-        {!isLoading && lines?.length === 0 && <span className="muted">没有日志</span>}
+        {!isLoading && shown.length === 0 && <span className="muted">{lines?.length ? "没有这个级别的日志" : "没有日志"}</span>}
       </div>
     </div>
   );

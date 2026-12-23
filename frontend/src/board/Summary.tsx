@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import type { Signals } from "../api/board";
 import { f2, f2s } from "./charts";
+import { focusPanel } from "./focus";
 
 function Tag({ k, children }: { k: string; children: ReactNode }) {
   return <span className={`btag ${k}`}>{children}</span>;
@@ -9,7 +10,7 @@ function Tag({ k, children }: { k: string; children: ReactNode }) {
 
 export function Card({ k, v, s, alert, bar, go }: { k: string; v: ReactNode; s: ReactNode; alert?: boolean; bar?: number | null; go?: string }) {
   return (
-    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : undefined} onClick={(e) => { e.preventDefault(); if (go) document.getElementById(go)?.scrollIntoView({ behavior: "smooth" }); }}>
+    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : undefined} onClick={(e) => { e.preventDefault(); if (go) focusPanel(go); }}>
       <div className="k">{k}</div>
       <div className="v">{v}</div>
       {bar != null && !isNaN(bar) && <div className="pbar"><i style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>}

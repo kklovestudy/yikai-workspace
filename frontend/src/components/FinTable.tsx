@@ -1,10 +1,13 @@
-// 财务筛选的名单表：点列头排序（再点反向，第三次回到默认顺序），点股票名进个股页并记住来源列表。
+// 财务筛选的名单表：点列头排序（再点反向，第三次回到默认顺序），点股票名进个股页并记住来源列表；
+// 点一行（或按 ↑↓）在右侧预览这一只。
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Row } from "../api/fin";
-import { fmt, signClass, type Col } from "../lib/fin";
+import { barWidth, fmt, signClass, type Col } from "../lib/fin";
 import type { Pick } from "./Watch";
 import { NO_GROUP } from "../lib/watch";
 import { useListCtx } from "../store/listctx";
+import { LIST_LIMIT, peekCode, stepCode, usePeek } from "../store/peek";
 
 export interface SortState {
   key: string | null;
@@ -27,6 +30,8 @@ interface Props {
   limit?: number;
   /** 给了就在股票名前显示勾选框，已在自选的标出分组 */
   pick?: Pick;
+  /** 主名单：表格填满窗口剩下的高度，并且可以选中一行预览 */
+  main?: boolean;
   render?: (key: string, r: Row) => React.ReactNode | undefined;
 }
 
@@ -38,7 +43,7 @@ function PickBox({ pick, code, name }: { pick: Pick; code: string; name: string 
   );
 }
 
-export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 600, pick, render }: Props) {
+export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = LIST_LIMIT, pick, main, render }: Props) {
   const nav = useNavigate();
   const setCtx = useListCtx((s) => s.setCtx);
   const open = (code: string) => {
@@ -46,14 +51,45 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
     nav(`/stock/${encodeURIComponent(code)}`);
   };
   const shown = rows.slice(0, limit);
+  const body = useRef<HTMLTableSectionElement>(null);
+  // 选中行只改标记，不重画整张表。每次渲染后都要补一次：排序、筛选会换掉行
+  useEffect(() => {
+    if (!main) return;
+    const codes = shown.map((r) => String(r.code));
+    const mark = (selected: string | null, scroll: boolean) => {
+      const cur = peekCode(codes, selected);
+      for (const tr of body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-code]") ?? []) {
+        const on = tr.dataset.code === cur;
+        if (on) tr.setAttribute("aria-selected", "true");
+        else tr.removeAttribute("aria-selected");
+        if (on && scroll) tr.scrollIntoView({ block: "nearest" });
+      }
+    };
+    mark(usePeek.getState().code, false);
+    const off = usePeek.subscribe((s) => mark(s.code, true));
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.ctrlKey || e.altKey || e.metaKey) return;
+      if ((e.target as HTMLElement).closest("input:not([type=checkbox]), select, textarea, [role=dialog]") || document.querySelector(".overlay")) return;
+      const next = stepCode(codes, usePeek.getState().code, e.key === "ArrowDown" ? 1 : -1);
+      if (!next) return;
+      e.preventDefault();
+      usePeek.getState().select(next);
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      off();
+      window.removeEventListener("keydown", key);
+    };
+  });
   return (
     <>
-      <div className="tw">
+      <div className={main ? "tw tall" : "tw"}>
         <table className="ft">
           <thead>
             <tr>
               {cols.map((c) => (
-                <th key={c.key} className={c.fmt === "text" ? "l" : ""} title={c.tip}
+                <th key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${sort.key === c.key ? "sorted" : ""}`} title={c.tip}
+                  aria-sort={sort.key === c.key ? (sort.dir > 0 ? "ascending" : "descending") : undefined}
                   onClick={() => onSort(nextSort(sort, c.key))}>
                   {c.label}
                   {sort.key === c.key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}
@@ -61,9 +97,9 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {shown.map((r, i) => (
-              <tr key={`${r.code}-${i}`}>
+              <tr key={`${r.code}-${i}`} data-code={String(r.code)} onClick={main ? () => usePeek.getState().select(String(r.code)) : undefined}>
                 {cols.map((c) => {
                   const v = r[c.key];
                   const custom = render?.(c.key, r);
@@ -78,8 +114,10 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
                       </td>
                     );
                   }
+                  const w = barWidth(c.key, v);
                   return (
-                    <td key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${signClass(v, c.fmt)} ${c.fmt === "flag" ? "f1" : ""}`}>
+                    <td key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${signClass(v, c.fmt)} ${c.fmt === "flag" ? "f1" : ""} ${w == null ? "" : "db"}`}
+                      style={w == null ? undefined : { "--w": w } as React.CSSProperties}>
                       {fmt(v, c.fmt)}
                     </td>
                   );

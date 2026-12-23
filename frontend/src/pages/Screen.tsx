@@ -8,6 +8,8 @@ import { ApiError } from "../api/client";
 import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, type ViewPayload } from "../api/fin";
 import { useSystemStatus } from "../api/hooks";
 import { Chart } from "../board/Chart";
+import { css, grid, tip } from "../lib/chartStyle";
+import { ColumnPicker, useCols } from "../components/ColumnPicker";
 import { FinTable } from "../components/FinTable";
 import { ImportButton, LastRunNote } from "../components/ImportButton";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "../components/ListView";
@@ -16,6 +18,7 @@ import { ExportsTab } from "../components/Exports";
 import { ParamsTab } from "../components/Params";
 import { IndustryTab } from "../components/Industry";
 import { ReportsTab } from "../components/Reports";
+import { HitDots, WithPeek, lowCols } from "../components/StockPeek";
 import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
 import { useKbCoverage } from "../api/kb";
@@ -43,10 +46,6 @@ const CHIP_COLS: Col[] = [
   { key: "边际资金", label: "边际资金", fmt: "text", tip: "筹码主表：最近一季占比变动最大的一类" },
   { key: "边际方向", label: "方向", fmt: "text" },
 ];
-
-function css(name: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
-}
 
 function paramNote(view: FinView, m: FinMeta["meta"]): string {
   const p = m.参数 ?? {};
@@ -82,17 +81,13 @@ export function Screen() {
   const m = meta.data?.meta;
   const noData = meta.error instanceof ApiError && meta.error.status === 404;
   return (
-    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div className="ph">
         <div>
-          <h1>财务筛选</h1>
+          <h1>{quant ? "量化策略" : "财务筛选"}</h1>
           {m && (
             <div className="meta">
               <span>结果表生成 {m.generated_at?.slice(0, 16).replace("T", " ")}</span>
-              <span>行情快照 {m.数据日期?.行情快照日 ?? "-"}</span>
-              <span>一致预期 {m.数据日期?.一致预期日期 ?? "-"}</span>
-              <span>财务最新报告期 {m.数据日期?.财务最新报告期 ?? "-"}</span>
-              <span>PB-ROE双低 调仓日 {m["PB-ROE"]?.最近建档调仓日 ?? "-"}</span>
               {meta.data?.warnings.length ? <span className="pill a">{meta.data.warnings.length} 条警告</span> : null}
             </div>
           )}
@@ -112,13 +107,13 @@ export function Screen() {
       </div>
       {!quant && <DegradeBanner app={app} />}
       {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import", "fin.chip", "fin.pbroe"]} />}
-      <div className="tabs">
-        {TABS.map((t) => (
-          <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
-        ))}
-        <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
-        {EXTRA.map((t) => <button key={t.key} className={t === extra ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>)}
-      </div>
+      {!quant && (
+        <div className="tabs">
+          {[...TABS, ...EXTRA].map((t) => (
+            <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
+          ))}
+        </div>
+      )}
       {quant ? <QuantTab /> : extra ? extra.body : noData ? (
         <div className="card">
           <h3>还没有财务数据</h3>
@@ -247,7 +242,10 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
   const cols = [...base0.slice(0, 1), ...(cov ? [COV_COL] : []), ...base0.slice(1), ...(st.chips && view !== "quarterly" && view !== "chip" ? CHIP_COLS : [])];
   const label = `财务筛选 · ${TABS.find((t) => t.key === view)?.label}`;
   const dirty = st.q || st.ind || st.mcap || st.dom || st.extra || st.extra2 || st.cov || st.sort.key;
+  const listCols = view === "low" ? lowCols(cols) : cols;
+  const shownCols = useCols(view, listCols);
   return (
+    <WithPeek rows={rows}>
     <div className="card">
       <div className="fbar">
         <input type="search" placeholder="代码 / 简称" value={st.q} aria-label="搜索名单" onChange={(e) => set({ q: e.target.value })} />
@@ -315,16 +313,19 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
           <button className="ghost" onClick={() => set({ extra: "" })}><span className="pill b">分档：{st.extra} ✕</span></button>
         )}
         {dirty ? <button className="ghost" onClick={() => set({ ...DEF, chips: st.chips })}>重置筛选</button> : null}
-        <span className="sp" />
+        <span className="tools">
         <small>共 {rows.length.toLocaleString()} 只</small>
-        <button onClick={() => download(`${label}_${meta.数据日期?.行情快照日 ?? ""}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+        <ColumnPicker view={view} cols={listCols} />
+        <button title="导出全部列" onClick={() => download(`${label}_${meta.数据日期?.行情快照日 ?? ""}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+        </span>
       </div>
       <div className="note">{paramNote(view, meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link></div>
       {view === "narrative" && <NarrChart rows={base} sel={st.extra} onPick={(n) => set({ extra: st.extra === n ? "" : n })} />}
       <PickBar view={view} pick={pick} />
-      <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
-        render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
+      <FinTable main pick={pick} rows={rows} cols={shownCols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
+        render={(k, r) => (k === "低估命中数" && view === "low" ? <HitDots r={r} /> : k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
     </div>
+    </WithPeek>
   );
 }
 
@@ -334,9 +335,9 @@ function NarrChart({ rows, sel, onPick }: { rows: Row[]; sel: string; onPick: (n
     const teal = css("--teal"), line = css("--line"), soft = css("--soft");
     return {
       grid: { left: 40, right: 10, top: 16, bottom: 28 },
-      tooltip: { trigger: "axis" },
+      tooltip: { ...tip(), trigger: "axis" },
       xAxis: { type: "category", data: NARR, axisLabel: { color: soft } },
-      yAxis: { type: "value", axisLabel: { color: soft }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
+      yAxis: { type: "value", axisLabel: { color: soft }, splitLine: grid() },
       series: [{ type: "bar", name: "家数", data: cnt.map((v, i) => ({ value: v, itemStyle: { color: !sel || NARR[i] === sel ? teal : line } })) }],
     };
   }, [rows, sel]);
@@ -381,14 +382,16 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
     { key: "ROE变化", label: "ROE变化", fmt: "pp" }, { key: "ROE分位", label: "ROE分位", fmt: "pct" },
     { key: "报告期", label: "ROE所用报告期", fmt: "date" },
   ];
+  const shownCols = useCols("pbroe", cols);
   const label = `财务筛选 · PB-ROE双低 ${date === "live" ? "实时监测" : date}`;
   const pb = meta["PB-ROE"];
   return (
     <>
+      <WithPeek rows={rows}>
       <div className="card">
         <div className="fbar">
           <label>调仓日{" "}
-            <select value={date} onChange={(e) => set({ extra: e.target.value })}>
+            <select style={{ maxWidth: "none" }} value={date} onChange={(e) => set({ extra: e.target.value })}>
               {hasPending && <option value="pending">待建档（数据未齐）</option>}
               {dates.map((d) => <option key={d} value={d}>{d}{d === latest ? "（最近建档）" : ""}</option>)}
               {hasLive && <option value="live">实时监测</option>}
@@ -400,18 +403,21 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
             ))}
           </div>
           <span className={`pill ${date === "live" || date === "pending" ? "a" : "t"}`}>{date === "live" ? "实时监测（非调仓日，仅供跟踪）" : date === "pending" ? "数据未齐，暂未建档" : "已建档 · 不再改写"}</span>
-          <span className="sp" />
+          <span className="tools">
           <small>共 {rows.length} 只</small>
-          <button onClick={() => download(`${label}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+          <ColumnPicker view="pbroe" cols={cols} />
+          <button title="导出全部列" onClick={() => download(`${label}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
+          </span>
         </div>
         <div className="note">
           {date === latest && pb?.本期变动 ? `本期变动：${pb.本期变动}（相对上期 ${pb.相对上期}）。` : ""}
           {paramNote("pbroe", meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link>
         </div>
         <PickBar view="pbroe" pick={pick} />
-        <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
+        <FinTable main pick={pick} rows={rows} cols={shownCols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
           render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
+      </WithPeek>
       <div className="grid g2">
         <div className="card">
           <div className="ch"><h3>本期漏斗</h3><small>{date === "live" ? "实时监测" : date}</small></div>
@@ -439,13 +445,13 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
 function Scatter({ rows, th, label }: { rows: Row[]; th: number; label: string }) {
   const setCtx = useListCtx((s) => s.setCtx);
   const option = useMemo(() => {
-    const soft = css("--soft"), line = css("--line");
-    const ax = (name: string) => ({ type: "value", name, min: 0, max: 1, axisLabel: { color: soft, formatter: (v: number) => `${Math.round(v * 100)}%` }, splitLine: { lineStyle: { color: line, type: "dashed" } }, nameTextStyle: { color: soft } });
+    const soft = css("--soft");
+    const ax = (name: string) => ({ type: "value", name, min: 0, max: 1, axisLabel: { color: soft, formatter: (v: number) => `${Math.round(v * 100)}%` }, splitLine: grid(), nameTextStyle: { color: soft } });
     const pt = (g: string) => rows.filter((r) => String(r.组别).startsWith(g)).map((r) => [r.PB分位, r.ROE分位, r.name, r.code]);
     return {
       grid: { left: 50, right: 20, top: 30, bottom: 40 },
       legend: { top: 0, right: 0, textStyle: { color: soft } },
-      tooltip: { trigger: "item", formatter: (p: any) => `${p.data[2]}<br>PB分位 ${(p.data[0] * 100).toFixed(0)}% · ROE分位 ${(p.data[1] * 100).toFixed(0)}%` },
+      tooltip: { ...tip(), trigger: "item", formatter: (p: any) => `${p.data[2]}<br>PB分位 ${(p.data[0] * 100).toFixed(0)}% · ROE分位 ${(p.data[1] * 100).toFixed(0)}%` },
       xAxis: ax("PB 分位"),
       yAxis: ax("ROE 分位"),
       series: [

@@ -52,3 +52,16 @@ export function shortTime(iso: string | null): string {
   const m = iso.match(/^\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/);
   return m ? `${m[1]} ${m[2]}` : iso;
 }
+
+/** 把警告里的“旧值 → 新值”和变化百分比拆出来，页面上突出显示。 */
+export function splitChanges(text: string): { text: string; hit: boolean }[] {
+  return text.split(/([^\s：，；]+ ?→ ?[^\s：，；]+|[+-]\d+(?:\.\d+)?%)/).map((t, i) => ({ text: t, hit: i % 2 === 1 })).filter((x) => x.text);
+}
+
+export type LogFilter = "all" | "warn" | "error";
+
+/** 日志按级别过滤：“警告”包含错误。 */
+export function filterLog(lines: LogLine[], f: LogFilter): LogLine[] {
+  if (f === "all") return lines;
+  return lines.filter((l) => l.level === "error" || (f === "warn" && l.level === "warn"));
+}

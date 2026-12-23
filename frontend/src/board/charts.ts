@@ -2,6 +2,7 @@
 // 看板图表的 ECharts 配置：从旧看板 A股看板.html（2026-12-18 版）的 option 构建函数逐个移植，
 // 参考线、阈值、配色角色、双轴与逆向刻度都保持原样（口径以 engine.py 为准，技术设计 6.2）。
 // 与旧版的差别：状态（起点、纵轴口径、归一化基准、前移月数）由调用方按面板传入；配色从工作台主题取。
+import { tip } from "../lib/chartStyle";
 import type { Legacy } from "./legacy";
 
 export interface PanelState {
@@ -109,9 +110,7 @@ export function startValueOf(dates: string[], mode: string): string | null {
 }
 function baseTooltip(fmt: (p: any) => string) {
   return {
-    trigger: "axis", axisPointer: { type: "line", label: { show: false } }, confine: true,
-    backgroundColor: cssVar("--card"), borderColor: cssVar("--line2"), borderWidth: 1,
-    textStyle: { color: cssVar("--ink"), fontSize: 12 }, formatter: fmt,
+    ...tip(), trigger: "axis", axisPointer: { type: "line", label: { show: false } }, formatter: fmt,
   };
 }
 function tipDate(p0: any): string {
@@ -124,13 +123,17 @@ function tipDate(p0: any): string {
   if (!isFinite(n)) return String(av).slice(0, 10);
   return locDate(new Date(n > 1e11 ? n : n * 1000));
 }
+/** 浮卡一行：左边名称，右边数字对齐。 */
+function tipRow(p: any, value: string): string {
+  return `<div class="tip-row"><span>${p.marker} ${esc(p.seriesName)}</span><b>${value}</b></div>`;
+}
 function dateFmt(params: any[], names: string[] | null, unit?: string): string {
   let html = "<b>" + esc(params.length ? tipDate(params[0]) : "") + "</b>";
   params.forEach((p) => {
     if (names && names.indexOf(p.seriesName) < 0) return;
     if (p.value == null || (p.value.length && p.value[1] == null)) return;
     const v = p.value.length ? p.value[1] : p.value;
-    html += "<br/>" + p.marker + " " + esc(p.seriesName) + "：<b>" + f2(v) + "</b>" + (unit || "");
+    html += tipRow(p, f2(v) + (unit || ""));
   });
   return html;
 }
@@ -140,7 +143,7 @@ function dateFmtUnits(params: any[], unitMap: Record<string, string>): string {
     if (!(p.seriesName in unitMap)) return;
     if (p.value == null || (p.value.length && p.value[1] == null)) return;
     const v = p.value.length ? p.value[1] : p.value;
-    html += "<br/>" + p.marker + " " + esc(p.seriesName) + "：<b>" + f2(v) + "</b>" + (unitMap[p.seriesName] || "");
+    html += tipRow(p, f2(v) + (unitMap[p.seriesName] || ""));
   });
   return html;
 }
@@ -164,7 +167,7 @@ function valAxis(name?: string, opt?: any): any {
     type: "value", name: name || "", scale: true,
     nameTextStyle: { color: cssVar("--ink2") },
     axisLabel: { color: cssVar("--ink2"), fontSize: 11, formatter: (v: number) => (Math.abs(v) >= 10000 ? v / 1000 + "k" : v) },
-    splitLine: { lineStyle: { color: cssVar("--grid") } }, axisLine: { show: false }, axisTick: { show: false },
+    splitLine: { lineStyle: { color: cssVar("--grid"), type: "dashed" } }, axisLine: { show: false }, axisTick: { show: false },
   };
   if (opt) Object.assign(a, opt);
   return a;

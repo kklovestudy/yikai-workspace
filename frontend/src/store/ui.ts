@@ -1,54 +1,73 @@
-// 界面偏好（色系、深浅色、侧栏折叠）存浏览器本地；工作相关的状态一律存工作区（技术设计第 9 节）。
+// 界面偏好（深浅色、密度、侧栏、预览、双栏）存浏览器本地；工作相关的状态一律存工作区（技术设计第 9 节）。
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type ThemePref = "system" | "light" | "dark";
-export type Palette = "green" | "blue";
+export type Theme = "dark" | "light";
+export type ThemePref = Theme | "system";
+/** dense 紧凑（行高 28），cozy 舒适（行高 34） */
+export type Density = "dense" | "cozy";
 
-export const PALETTE_LABEL: Record<Palette, string> = { green: "学术墨绿", blue: "机构蓝" };
-
-interface UiState {
+interface Prefs {
   theme: ThemePref;
-  pal: Palette;
-  collapsed: boolean;
+  density: Density;
+  /** 侧栏收成只有图标 */
+  rail: boolean;
+  /** 名单右侧显示选中股票的预览 */
+  peek: boolean;
+  /** 个股页宽屏时左边数据、右边研究 */
+  dual: boolean;
+  /** 各名单里隐藏的列：名单 → 列的 key */
+  hidden: Record<string, string[]>;
+}
+
+interface UiState extends Prefs {
   wizardOpen: boolean;
-  toggleTheme: (systemDark: boolean) => void;
-  togglePal: () => void;
-  toggleCollapsed: () => void;
+  setTheme: (t: ThemePref) => void;
+  setDensity: (d: Density) => void;
+  toggleRail: () => void;
+  togglePeek: () => void;
+  toggleDual: () => void;
+  toggleCol: (view: string, key: string) => void;
+  showAllCols: (view: string) => void;
   setWizardOpen: (open: boolean) => void;
 }
 
-export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
-  if (pref === "system") return systemDark ? "dark" : "light";
-  return pref;
+export const UI_VERSION = 2;
+const DEFAULTS: Prefs = { theme: "dark", density: "dense", rail: false, peek: true, dual: false, hidden: {} };
+
+/** v2 换成深色终端：以前存的色系和深浅色不沿用，统一从默认开始。index.html 首帧按同样的规则取色。 */
+export function migrateUi(state: unknown, version: number): Prefs {
+  return version >= 2 ? { ...DEFAULTS, ...(state as Partial<Prefs> | undefined) } : DEFAULTS;
 }
 
-/** 切换按钮：以当前实际显示的深浅色为准取反，之后固定，不再跟随系统。 */
-export function nextTheme(pref: ThemePref, systemDark: boolean): ThemePref {
-  return resolveTheme(pref, systemDark) === "dark" ? "light" : "dark";
+export function resolveTheme(pref: ThemePref, systemLight: boolean): Theme {
+  return pref === "system" ? (systemLight ? "light" : "dark") : pref;
+}
+
+export function toggleHidden(hidden: Record<string, string[]>, view: string, key: string): Record<string, string[]> {
+  const cur = hidden[view] ?? [];
+  return { ...hidden, [view]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key] };
 }
 
 export const useUi = create<UiState>()(
   persist(
     (set) => ({
-      theme: "system",
-      pal: "green",
-      collapsed: false,
+      ...DEFAULTS,
       wizardOpen: false,
-      toggleTheme: (systemDark) => set((s) => ({ theme: nextTheme(s.theme, systemDark) })),
-      togglePal: () => set((s) => ({ pal: s.pal === "green" ? "blue" : "green" })),
-      toggleCollapsed: () => set((s) => ({ collapsed: !s.collapsed })),
+      setTheme: (theme) => set({ theme }),
+      setDensity: (density) => set({ density }),
+      toggleRail: () => set((s) => ({ rail: !s.rail })),
+      togglePeek: () => set((s) => ({ peek: !s.peek })),
+      toggleDual: () => set((s) => ({ dual: !s.dual })),
+      toggleCol: (view, key) => set((s) => ({ hidden: toggleHidden(s.hidden, view, key) })),
+      showAllCols: (view) => set((s) => ({ hidden: { ...s.hidden, [view]: [] } })),
       setWizardOpen: (open) => set({ wizardOpen: open }),
     }),
     {
       name: "ywb_ui",
-      version: 1,
-      // v0 的“长江红”已换成学术墨绿
-      migrate: (state) => {
-        const s = (state ?? {}) as Partial<UiState> & { pal?: string };
-        return { ...s, pal: s.pal === "blue" ? "blue" : "green" } as UiState;
-      },
-      partialize: (s) => ({ theme: s.theme, pal: s.pal, collapsed: s.collapsed }),
+      version: UI_VERSION,
+      migrate: (state, version) => migrateUi(state, version) as UiState,
+      partialize: ({ theme, density, rail, peek, dual, hidden }) => ({ theme, density, rail, peek, dual, hidden }),
     },
   ),
 );

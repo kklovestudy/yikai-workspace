@@ -1,4 +1,4 @@
-// 个股页“数据日期”条：本页每类数字的日期和来源，日期对不上时单独提示。
+// 个股页“数据日期”条：本页每类数字的日期和来源，平时收成一行；日期对不上的提示不用展开就能看到。
 import type { StockPayload } from "../api/fin";
 import type { Profile } from "../api/kb";
 import { useQuote } from "../api/mkt";
@@ -10,9 +10,12 @@ export function DataDates({ code, d, profile }: { code: string; d?: StockPayload
   const gaps = dateGaps(d, q.data, profile);
   if (!xs.length) return null;
   return (
-    <div className="card" style={{ gap: 6 }}>
+    <details className="card dates">
+      <summary>
+        <b>数据日期</b> {xs[0].item} {xs[0].date ?? "日期未知"}，共 {xs.length} 项
+        {gaps.length > 0 && <span className="gap">日期不一致：{gaps.join("；")}。放在一起比较时请留意。</span>}
+      </summary>
       <div className="datadates">
-        <b>数据日期</b>
         {xs.map((x) => (
           <span key={x.item}>
             <small>{x.item}</small> {x.date ?? "日期未知"}
@@ -20,8 +23,7 @@ export function DataDates({ code, d, profile }: { code: string; d?: StockPayload
           </span>
         ))}
       </div>
-      {gaps.length > 0 && <small style={{ color: "var(--amber)" }}>日期不一致：{gaps.join("；")}。放在一起比较时请留意。</small>}
-    </div>
+    </details>
   );
 }
 

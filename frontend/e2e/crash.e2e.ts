@@ -21,7 +21,7 @@ test("页面出错时显示原因，重试后恢复", async ({ page }) => {
   await expect(crash).toHaveCount(0);
 });
 
-test("页面出错后可以从左侧去别的页面", async ({ page }) => {
+test("页面出错后可以从左侧导航去别的页面", async ({ page }) => {
   await page.route("**/api/fin/low*", (r) => r.fulfill(BAD));
   await page.goto("/#/screen?tab=low");
   await expect(page.locator(".crash")).toBeVisible();

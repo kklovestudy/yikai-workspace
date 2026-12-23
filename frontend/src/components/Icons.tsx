@@ -1,29 +1,21 @@
-// 侧栏图标，取自 Demo v2
-const P = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, "aria-hidden": true } as const;
+// 侧栏、命令栏和按钮的图标：统一 24 格、1.5 描边
+const P = { width: 17, height: 17, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 
 export const Icons = {
-  home: (
-    <svg {...P}><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" /></svg>
-  ),
-  board: (
-    <svg {...P}><path d="M3 20h18M5 16l4-5 4 3 6-8" /></svg>
-  ),
-  screen: (
-    <svg {...P}><path d="M3 5h18l-7 8v6l-4-2v-4z" /></svg>
-  ),
-  kb: (
-    <svg {...P}><path d="M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4zM20 4h-5a2 2 0 0 0-2 2" /><path d="M20 4v14h-7" /></svg>
-  ),
-  data: (
-    <svg {...P}><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>
-  ),
-  tasks: (
-    <svg {...P}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
-  ),
-  sidebar: (
-    <svg width="18" height="18" {...P}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
-  ),
-  search: (
-    <svg width="16" height="16" {...P} strokeWidth={2}><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
-  ),
+  logo: <svg {...P} strokeWidth={2}><path d="M3 20h18M5 16l4-5 4 3 6-8" /></svg>,
+  home: <svg {...P}><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" /></svg>,
+  board: <svg {...P}><path d="M4 4v16h16M8 15l3.5-4.5 3 2.5L19 7" /></svg>,
+  screen: <svg {...P}><path d="M4 5h16l-6.2 7.4V19l-3.6-2v-4.6z" /></svg>,
+  quant: <svg {...P}><path d="M5 20V10M12 20V4M19 20v-7" /></svg>,
+  kb: <svg {...P}><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13" /></svg>,
+  data: <svg {...P}><ellipse cx="12" cy="6" rx="7.5" ry="2.8" /><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" /></svg>,
+  tasks: <svg {...P}><path d="M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M12 6.5h8M12 13.5h8M12 20h8M4.5 20h3" /></svg>,
+  side: <svg {...P}><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M9 5v14" /></svg>,
+  sun: <svg {...P}><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7" /></svg>,
+  moon: <svg {...P}><path d="M20 14A8.5 8.5 0 0 1 10 4a8.5 8.5 0 1 0 10 10z" /></svg>,
+  rows: <svg {...P}><path d="M4 6h16M4 10h16M4 14h16M4 18h16" /></svg>,
+  rowsWide: <svg {...P}><path d="M4 6h16M4 12h16M4 18h16" /></svg>,
+  settings: <svg {...P}><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>,
+  power: <svg {...P}><path d="M12 3v9M6.5 7a8 8 0 1 0 11 0" /></svg>,
+  search: <svg {...P}><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></svg>,
 };
