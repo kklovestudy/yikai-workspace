@@ -35,6 +35,9 @@ def test_reinvest():
     assert v.steady(roe, d, 0.10).tolist() == pytest.approx([2.841, 2.611, 2.312, 2.065], abs=0.001)
     assert v.steady(roe, d, 0.10, reinvest=0.08).is_monotonic_increasing
     assert v.steady(roe, d, 0.10, reinvest=0.10).tolist() == pytest.approx([1.8] * 4)
+    # 长期增速不超过前 5 年：全部分红就是 R ÷ r；分红 80%、只赚 6% 时一直增长 1.2%；分红不到三分之二的仍是 2%
+    top = v.steady(s(0.18, 0.18), s(1, 0.8), 0.10, reinvest=0.06)
+    assert top.tolist() == pytest.approx([1.8, 0.18 * 0.8 / (0.10 - 0.012)])
     low = s(*[0.07] * 4)
     assert v.steady(low, d, 0.10, reinvest=0.08).tolist() == pytest.approx(v.steady(low, d, 0.10).tolist())
     # 逐年算一遍：原有净资产 1 一直赚 18%，每年留下的利润加进去只赚 8%，5 年后留存只够维持 2% 增长
