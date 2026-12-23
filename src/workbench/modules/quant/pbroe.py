@@ -137,6 +137,7 @@ def common_equity(out: pd.DataFrame, other: pd.Series, fin: pd.Index, extra: Pat
     最新一期和最近六个年末都取过才剔除，不然前后几年口径不同，五年 ROE 没法比；中间没取的季度按前后两期估。"""
     p = extra / "其他权益工具_补.csv"
     if p.is_file():
+        # 同一家同一期都有数时以库为准
         other = other.combine_first(source.read_extra(p, ["code", "period", "other_yi"]).set_index(["code", "period"])["other_yi"])
     t = other[other.index.get_level_values("code").isin(fin)].dropna().unstack("code")
     t = t[(t > 0).sum(axis=1) >= OTHER_MIN]
