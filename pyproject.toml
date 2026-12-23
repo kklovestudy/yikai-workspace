@@ -23,6 +23,8 @@ dependencies = [
     # 投研助手：给 Claude 的只读查询接口，读公告 PDF 的文字
     "mcp>=2.4,<3",
     "pypdf>=7.4",
+    # 建桌面图标
+    "pywin32>=312; sys_platform == 'win32'",
 ]
 
 [dependency-groups]

@@ -2,7 +2,8 @@
 
 - start（默认，start.bat / start.sh 调用）：单实例检测 → 选端口 → 在后台拉起 serve
   （Windows 用 pythonw，不留黑框）→ 轮询 /api/health → 打开 Edge 应用窗口。
-  进程退出或 60 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
+  进程退出或 60 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到；
+  从桌面图标打开时没有命令行窗口，改用弹窗显示。
 - serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
 - stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
 - mcp：投研助手的只读查询服务，由 Claude 客户端拉起，不用手动运行；
@@ -26,7 +27,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from workbench import PROGRAM_DIR, app_version
+from workbench import PROGRAM_DIR, app_version, shortcut
 from workbench.env import EnvError, env_dir, load_env, logs_dir
 from workbench.runtime import (
     clear_lock,
@@ -216,6 +217,16 @@ def _tail(path: Path, n: int = 20) -> str:
     return "\n".join(lines[-n:]) or "（启动日志为空）"
 
 
+def _fail(message: str) -> int:
+    """启动失败：有命令行窗口就打印，从桌面图标（pythonw）打开时弹窗，不能双击后什么都没发生。"""
+    print(message)
+    if os.name == "nt" and sys.stdout is None and not _truthy("WORKBENCH_NO_BROWSER"):
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "投研工作台没能启动", 0x10)  # type: ignore[attr-defined]
+    return 1
+
+
 def start(no_browser: bool = False) -> int:
     if no_browser:
         os.environ["WORKBENCH_NO_BROWSER"] = "1"
@@ -228,13 +239,11 @@ def start(no_browser: bool = False) -> int:
     try:
         env = load_env()
     except EnvError as e:
-        print(f"启动失败：{e}")
-        return 1
+        return _fail(f"启动失败：{e}")
     try:
         port = pick_port(env.port)
     except RuntimeError as e:
-        print(f"启动失败：{e}。请关掉占用端口的程序，或在 {env_dir() / 'env.yaml'} 里改 port。")
-        return 1
+        return _fail(f"启动失败：{e}。请关掉占用端口的程序，或在 {env_dir() / 'env.yaml'} 里改 port。")
     if port != env.port:
         print(f"默认端口 {env.port} 被占用，本次改用 {port}（不影响下次）")
 
@@ -259,25 +268,24 @@ def start(no_browser: bool = False) -> int:
             print(f"已启动：http://127.0.0.1:{port}/")
             print("如果没有弹出窗口，把上面的地址复制到浏览器打开。")
             open_window(port)
+            if os.name == "nt" and not _truthy("WORKBENCH_NO_BROWSER"):
+                shortcut.ensure(_background_python())
             return 0
         if proc.poll() is not None:
             break
         time.sleep(0.25)
 
-    print()
-    print("=" * 60)
     code = proc.poll()
     why = f"后台进程已退出，代码 {code}" if code is not None else f"等了 {STARTUP_TIMEOUT:.0f} 秒没有响应"
-    print(f"工作台没能启动（端口 {port}，{why}）。启动日志最后 20 行：")
-    print("-" * 60)
-    print(_tail(startup_log))
-    print("-" * 60)
-    print(f"完整日志：{startup_log}")
-    print(f"应用日志：{logs_dir() / 'app.log'}")
-    print("=" * 60)
-    if proc.poll() is None:
+    if code is None:
         proc.terminate()
-    return 1
+    line = "-" * 60
+    return _fail(
+        f"\n工作台没能启动（端口 {port}，{why}）。启动日志最后 20 行：\n"
+        f"{line}\n{_tail(startup_log)}\n{line}\n"
+        f"完整日志：{startup_log}\n应用日志：{logs_dir() / 'app.log'}\n"
+        "如果刚更新过程序，请双击程序目录里的 start.bat 启动一次。"
+    )
 
 
 # ---------------------------------------------------------------- stop
@@ -314,6 +322,32 @@ def _wait_lock_cleared(pid: int, seconds: float) -> bool:
     return False
 
 
+def _process_handles(pids: list[int]) -> list[int]:
+    """先拿到句柄再发停机请求，免得进程退出后编号被别的程序用掉。只有 Windows 上正在运行的程序会占住目录。"""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    synchronize = 0x00100000
+    return [h for h in (k32.OpenProcess(synchronize, False, pid) for pid in pids if pid) if h]
+
+
+def _wait_exited(handles: list[int], seconds: float) -> None:
+    if not handles:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    deadline = time.monotonic() + seconds
+    for h in handles:
+        k32.WaitForSingleObject(wintypes.HANDLE(h), max(0, int((deadline - time.monotonic()) * 1000)))
+        k32.CloseHandle(wintypes.HANDLE(h))
+
+
 def stop() -> int:
     """先走和“退出工作台”按钮相同的优雅停机；超时才强制结束进程。"""
     lock = read_lock()
@@ -326,9 +360,11 @@ def stop() -> int:
         print("清理了残留的锁文件")
         return 0
     token = lock.get("token")
+    handles = _process_handles([pid, int(lock.get("launcher_pid", 0))])
     # 端口关闭后服务进程还要跑完停机收尾（结束后台线程、取消任务），最后才删 workbench.lock；
     # 等它删掉再返回，否则紧接着的启动或检查会看到还没删的锁。超时就按没能正常退出处理。
     if token and _request_shutdown(port, token) and _wait_down(port, 15) and _wait_lock_cleared(pid, 15):
+        _wait_exited(handles, 10)  # 进程退完才放开程序目录，之后才能更新或改名
         print("工作台已退出")
         return 0
     print("没能正常退出，强制结束进程")
@@ -338,6 +374,7 @@ def stop() -> int:
         print(f"结束进程 {pid} 失败：{e}")
         return 1
     _wait_down(port, 10)
+    _wait_exited(handles, 10)
     clear_lock()
     print("工作台已退出")
     return 0
