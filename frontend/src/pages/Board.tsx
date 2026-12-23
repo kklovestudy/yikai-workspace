@@ -11,6 +11,7 @@ import { toLegacy, type Legacy } from "../board/legacy";
 import { Card, Thermo, SummaryCards } from "../board/Summary";
 import { FindingsPanel } from "../board/Findings";
 import { focusPanel } from "../board/focus";
+import { compareDev } from "../lib/logbias";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
 
@@ -182,13 +183,7 @@ function LogbiasTable({ d }: { d: Legacy }) {
     rows = rows.filter((r: any) => (lb.names[r.ri] || "").toLowerCase().includes(s) || (lb.codes[r.ri] || "").toLowerCase().includes(s));
   }
   if (sd >= 0) {
-    rows.sort((x: any, y: any) => {
-      const a = x.vals[sd], b = y.vals[sd];
-      if (a == null && b == null) return 0;
-      if (a == null) return 1;
-      if (b == null) return -1;
-      return (b - a) * sort.dir;
-    });
+    rows.sort((x: any, y: any) => compareDev(x.vals[sd], y.vals[sd], sort.dir));
   }
   return (
     <>
