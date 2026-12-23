@@ -1,4 +1,4 @@
-"""四种增长模式的合理 PB：逐格核对《PB-ROE 估值框架与四类公司测算》里的表格。"""
+"""三种类型的合理 PB 和高增长公司的反推：逐格核对《PB-ROE 估值框架与四类公司测算》里的表格。"""
 
 from __future__ import annotations
 
@@ -63,9 +63,23 @@ def test_start_roe():
 
 def test_classify():
     growth, d = s(0.05, 0.05, 0.049, 0.049, -0.1, float("nan")), s(0.30, 0.29, 0.50, 0.49, 0.9, 0.5)
-    k = v.classify(growth, d, 0.05, 0.3, 0.5)
-    assert k.tolist()[:5] == [1, 3, 4, 2, 4] and pd.isna(k[5])
+    fast = (0.20, 0.15, 0.30)
+    k = v.classify(growth, d, s(*[0.15] * 6), 0.05, 0.5, fast)
+    assert k.tolist()[:5] == [v.STEADY, v.STEADY, v.HIGH, v.LOW, v.HIGH] and pd.isna(k[5])
+    # 三条都满足才算高增长，差一条就是稳定增长；高增长不给合理 PB
+    g, p, roe = s(0.20, 0.199, 0.20, 0.20), s(0.29, 0.29, 0.30, 0.29), s(0.15, 0.15, 0.15, 0.149)
+    q = v.classify(g, p, roe, 0.05, 0.5, fast)
+    assert q.tolist() == [v.GROWTH] + [v.STEADY] * 3
+    assert v.fair_pb(q, roe, p, g, 0.10, 0.05).isna().tolist() == [True, False, False, False]
     pb = v.fair_pb(k, s(*[0.15] * 6), d, growth, 0.10, 0.05)
     assert pb[0] == pytest.approx(v.steady(s(0.15), s(0.3), 0.10)[0]) and pd.isna(pb[5])
     assert pb[4] == pytest.approx(v.flat(s(0.15), s(0.9), 0.10, s(0.05))[0])  # 降幅按 5% 封顶
     assert v.fair_pb(s(1), s(-0.1), s(0.4), s(0.1), 0.10, 0.05).isna().all()
+
+
+def test_hold_years():
+    """文档表 6：35% 的 ROE 维持 4 年、之后降到 10%，值 2.24 倍。反过来问 2.24 倍要维持几年，应是 4 年。"""
+    roe, d = s(*[0.35] * 5), s(*[0.2] * 5)
+    exact = v.fading(s(0.35), s(0.2), 0.10, years=4)[0]
+    got = v.hold_years(s(exact, exact + 0.01, 0.5, 1e6, float("nan")), roe, d, 0.10)
+    assert got.tolist()[:3] == [4, 5, 0] and got[3:].isna().all()  # 太贵的、没有 PB 的为空

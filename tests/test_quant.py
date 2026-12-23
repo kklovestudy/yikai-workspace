@@ -11,6 +11,7 @@ from quant_market import CODES, write_market
 from quant_sample import sample
 
 from workbench.modules.quant import cadence, fcf, pbroe, source
+from workbench.modules.quant import pbroe_value as value
 from workbench.modules.quant.contract import compare, validate
 from workbench.modules.quant.pipeline import adopt, run_one
 from workbench.modules.quant.views import reminder
@@ -31,7 +32,7 @@ def _issues(data) -> str:
 def test_contract_ok():
     s = validate(sample())
     assert s.issues == []
-    assert s.selected == 2 and len(s.rows) == 3
+    assert s.selected == 2 and len(s.rows) == 4 and s.count("观察") == 1
     assert "多写的列" not in s.rows[0]  # 约定以外的内容不带进来
     assert s.rows[1]["负债率"] is None  # 算不出的数保持空，不变成 0
 
@@ -60,7 +61,7 @@ def _row(**kw) -> dict:
     (_row(code="601398.SH"), "601398.SH 重复"),
     (_row(PB="1.2"), "“PB”类型不对"),
     (_row(PB=float("nan")), "“PB”类型不对"),
-    (_row(状态=""), "应以“入选”或“候补”开头"),
+    (_row(状态=""), "应以“入选”“候补”或“观察”开头"),
     (_row(weight=0.9), "权重合计 140.0%"),
 ])
 def test_contract_blocks(data, text):
@@ -186,13 +187,14 @@ def test_pbroe_rules(tmp_path):
     assert w.groupby(ind).sum().max() <= cfg.max_industry + 1e-9
     assert w[ind.isin(pbroe.FINANCIAL)].sum() <= cfg.max_financial + 1e-9
     n = [x["count"] for x in r["funnel"]]
-    assert n == sorted(n, reverse=True) and n[-1] == len(r["rows"])
+    assert n == sorted(n, reverse=True) and n[-1] == (~r["rows"]["状态"].str.startswith("观察")).sum()
     assert any("没有检查成交额和停牌" in x for x in r["notes"])
 
-    # 四种增长模式：每只都归了类，合理 PB 和排名对得上；两个新列能还原出平均口径的 ROE
+    # 三种类型加高增长：每只都归了类，合理 PB 和排名对得上；两个新列能还原出平均口径的 ROE
     d = pbroe.score(data["m"], o, cfg).set_index("code")
     good = d[d["ok_quality"] & d["ok_trade"]]
-    assert set(good["kind"]) == {1, 2, 3, 4} and good["fair"].ge(0).all()  # 没有增长又不分红时为 0
+    assert set(good["kind"]) <= {*value.TYPES, value.GROWTH} and good["fair"].notna().equals(~good["watch"])
+    assert good["fair"].dropna().ge(0).all()  # 没有增长又不分红时为 0
     pay = (z["ni_cum"].iloc[-1] + z["ni_cum"].iloc[-4] - z["ni_cum"].iloc[-5]) / source.YI
     assert d.at[code, "roe_start"] == pytest.approx(pay * source.YI / z["equity"].iloc[-5]) and d.at[code, "roe_direct"]
     h = f.copy()  # 一年里净资产翻倍（增发）：不直接算，改由平均口径换算
@@ -246,6 +248,31 @@ def test_funnel_counts_missing_growth(tmp_path):
     steps = pbroe.funnel(d2, cfg)
     assert steps[-1]["count"] == d2["eligible"].sum() < steps[-2]["count"] and "算得出" in steps[-1]["step"]
     assert "合理 PB 算不出" in pbroe.why_drop(gone.iloc[0], d2.set_index("code"), cfg)
+
+
+def test_fast_growers_only_watched(tmp_path):
+    """高增长公司不参与选股，单列观察；已经在持仓里的留到下次调仓，并写明会调出。"""
+    data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
+    first = pbroe.compute(data, day, cadence.empty_held(), None)["new"]
+    e = pbroe.score(data["m"], pbroe.fundamentals(data["f"], day), cfg).set_index("code")
+    ok = e.index[e["eligible"] & (e["roe_start"] >= 0.16)]
+    held, other = next(c for c in ok if c in first.index), next(c for c in ok if c not in first.index)
+    fast = [held, other]
+    data["m"].loc[data["m"]["code"].isin(fast), "dy_ttm"] = 0.01
+    old = data["f"]["code"].isin(fast) & (data["f"]["period"] <= "2023-09-30") & (data["f"]["period"] > "2022-09-30")
+    data["f"].loc[old, "ni_cum"] *= 0.5  # 三年前的利润减半，三年增速就超过 20%；ROE 门槛放低，只看归类
+    cfg = pbroe.Config(roe_floor=0, roe_mean_min=0, std_penalty=0)
+    r = pbroe.compute(data, day, first, first, cfg)
+    t = r["rows"].set_index("code")
+    assert not set(fast) & set(r["new"].index)
+    assert t.at[held, "状态"] == "入选" and t.at[other, "状态"].startswith("观察：高增长")
+    assert t.loc[fast, "增长模式"].eq(value.WATCH).all() and t.loc[fast, "合理PB"].isna().all()
+    assert t.at[other, "sw_l1"] and pd.isna(t.at[other, "rank"]) and pd.isna(t.at[other, "weight"])
+    move = next(x for x in r["changes"] if x["code"] == held)
+    assert move["动作"] == "调出" and "高增长" in move["原因"]
+    assert any("到下次调仓才会调出" in x for x in r["notes"])
+    n = {x["step"]: x["count"] for x in r["funnel"]}
+    assert "不是高增长公司（单列观察名单）" in n and r["funnel"][-1]["count"] == t["rank"].notna().sum()
 
 
 def test_pbroe_needs_yield(tmp_path):

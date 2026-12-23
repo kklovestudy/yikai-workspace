@@ -5,7 +5,7 @@ import { rowsOf } from "../api/fin";
 import { useKbCoverage } from "../api/kb";
 import { useQuantList, useQuantStrategy, type QuantStrategy } from "../api/quant";
 import { applyFilter, download, fmt, industries, sortRows, toCsv, type Col } from "../lib/fin";
-import { byPool, paramText, totalWeight } from "../lib/quant";
+import { byPool, filledCols, paramText, totalWeight } from "../lib/quant";
 import { FinTable } from "./FinTable";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "./ListView";
 import { PickBar, usePick } from "./Watch";
@@ -53,7 +53,9 @@ function Strategy({ s }: { s: QuantStrategy }) {
     if (st.cov) r = r.filter((x) => !!x._cov === (st.cov === "yes"));
     return sortRows(r, st.sort.key, st.sort.dir);
   }, [all, st]);
-  const cols: Col[] = [...s.columns.slice(0, 1), ...(cov ? [COV_COL] : []), ...s.columns.slice(1)];
+  const shown = filledCols(s.columns as Col[], byPool(all, st.extra));
+  const cols: Col[] = [...shown.slice(0, 1), ...(cov ? [COV_COL] : []), ...shown.slice(1)];
+  const nWatch = byPool(all, "watch").length;
   const label = `财务筛选 · ${s.name}`;
   const n = byPool(all, "").length;
   const dirty = st.q || st.ind || st.cov || st.sort.key;
@@ -81,7 +83,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
         <Changes s={s} />
         <div className="fbar">
           <div className="seg">
-            {[["", `入选 ${n}`], ["cand", `候补 ${all.length - n}`], ["all", "全部"]].map(([v, l]) => (
+            {[["", `入选 ${n}`], ["cand", `候补 ${byPool(all, "cand").length}`], ...(nWatch ? [["watch", `观察 ${nWatch}`]] : []), ["all", "全部"]].map(([v, l]) => (
               <button key={v} className={st.extra === v ? "on" : ""} onClick={() => set({ extra: v })}>{l}</button>
             ))}
           </div>
