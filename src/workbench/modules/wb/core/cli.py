@@ -27,10 +27,12 @@ def _locked(path: Path) -> bool:
 
 
 def import_file(con, path: Path, kind_hint: str = "") -> tuple[str, dict]:
-    h = wind.file_hash(path)
+    template = kind_hint == "template" or "Wind取数表" in path.name
+    # 取数表的登记带上导入规则的版本：原程序或旧版本导入过的同一份表，新版本认得更多列，要再读一次（重复数据会覆盖）
+    h = wind.file_hash(path) + (f"#{wind.IMPORT_RULES}" if template else "")
     if con.execute("select count(*) from file_log where file_hash=?", [h]).fetchone()[0]:
         return "跳过（内容与上次导入完全相同）", {}
-    if kind_hint == "template" or "Wind取数表" in path.name:
+    if template:
         res = wind.import_workbench_template(con, path, path.name)
         kind = "Wind取数表"
     else:
