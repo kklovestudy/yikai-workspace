@@ -402,6 +402,13 @@ class DatasetStore:
         self._emit("rolled_back", dataset_id, target)
         return target
 
+    def restore(self, dataset_id: str, pointer: dict) -> None:
+        """把 current.json 原样写回：整组回滚中途失败时撤销已经切换的表。"""
+        with self._lock:
+            body = json.dumps(pointer, ensure_ascii=False) + "\n"
+            atomic_write_text(self._dir(dataset_id) / CURRENT, body)
+        self._emit("published", dataset_id, pointer.get("version"))
+
     def _previous_of(self, dataset_id: str, version: str | None) -> str | None:
         if not version:
             return None

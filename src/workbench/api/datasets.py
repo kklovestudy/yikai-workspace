@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from workbench.api import schemas as s
 from workbench.api.deps import TasksDep
 from workbench.datasets import DatasetError, DatasetInfo, DatasetNotFound, DatasetStore
+from workbench.tasks import TaskConflict
 
 router = APIRouter(prefix="/api/datasets")
 
@@ -59,9 +60,11 @@ def list_groups(tasks: TasksDep) -> dict:
 def rollback_group(key: str, tasks: TasksDep) -> dict:
     from workbench.datasets import groups as G
 
+    st = _store(tasks)
     try:
-        return G.rollback_group(_store(tasks), key)
-    except DatasetError as e:
+        with tasks.hold_group(G.find(key).key, "回滚"):
+            return G.rollback_group(st, key)
+    except (DatasetError, TaskConflict) as e:
         raise HTTPException(409, str(e)) from e
 
 
@@ -103,11 +106,14 @@ def get_dataset(dataset_id: str, tasks: TasksDep) -> DatasetInfo:
 
 @router.post("/{dataset_id}/rollback", response_model=DatasetInfo)
 def rollback(dataset_id: str, tasks: TasksDep) -> DatasetInfo:
+    from workbench.datasets.groups import group_of
+
     st = _store(tasks)
     try:
-        st.rollback(dataset_id)
+        with tasks.hold_group(group_of(dataset_id).key, "回滚"):
+            st.rollback(dataset_id)
         return st.info(dataset_id)
     except DatasetNotFound as e:
         raise HTTPException(404, str(e)) from e
-    except DatasetError as e:
+    except (DatasetError, TaskConflict) as e:
         raise HTTPException(409, str(e)) from e
