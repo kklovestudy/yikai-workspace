@@ -783,6 +783,8 @@ export interface components {
             notes?: string[];
             /** 一致预期折扣 */
             "\u4E00\u81F4\u9884\u671F\u6298\u6263"?: number | null;
+            /** 首期折现年数 */
+            "\u9996\u671F\u6298\u73B0\u5E74\u6570"?: number | null;
             "\u6570\u636E\u65E5\u671F": components["schemas"]["FinDates"];
             /** 基准年 */
             "\u57FA\u51C6\u5E74": number;

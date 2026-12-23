@@ -78,7 +78,7 @@ FinMetaBody = TypedDict("FinMetaBody", {
     "workbook": NotRequired[str | None],
     "notes": NotRequired[list[str]],
     "一致预期折扣": NotRequired[float | None],
-    "首期折现年数": NotRequired[float | None]
+    "首期折现年数": NotRequired[float | None],
     "数据日期": FinDates,
     "基准年": int,
     "E1~E3年份": list[int],
