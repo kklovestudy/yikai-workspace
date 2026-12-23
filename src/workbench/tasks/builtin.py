@@ -43,6 +43,7 @@ from workbench.modules.wb.pipeline import (
     fin_pbroe,
     fin_report,
     fin_update,
+    lack_wind,
 )
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
@@ -144,6 +145,7 @@ REGISTRY: dict[str, TaskDef] = {
             label="更新财务数据",
             group="fin",
             run=fin_update,
+            precheck=lack_wind,
             after=history.capture,
             then=(pool.after_task,),
             description="把刷新并保存好的 Wind 取数表写进财务数据库，重新计算财务筛选、兑现率、PB-ROE 和筹码，"

@@ -260,6 +260,19 @@ def test_disclosure_alignment():
     assert pb[D(2026, 9, 30)] == pytest.approx(130 / 70)
 
 
+def test_pb_same_basis():
+    old, new = D(2026, 9, 30), D(2026, 12, 4)
+    same = [(old, 100.0, "ifind"), (new, 101.0, "ifind"), (new, 100.0, "wind")]
+    assert valuation.same_basis(same) == ([(old, 100.0), (new, 100.0)], False)
+    ah = [(old, 65.0, "ifind"), (new, 65.0, "ifind"), (new, 100.0, "wind")]
+    assert valuation.same_basis(ah) == ([(new, 100.0)], True)
+    # 永续债：没取过的报告期用最近一次的，最早那次之前用最早的
+    eq = [(D(2019, 12, 31), 100.0), (D(2020, 12, 31), 100.0), (D(2021, 3, 31), 100.0), (D(2021, 12, 31), 100.0)]
+    got = valuation.common_equity(eq, {D(2020, 12, 31): 30.0, D(2021, 12, 31): 0.0})
+    assert [v for _, v in got] == [70, 70, 70, 100]
+    assert valuation.common_equity(eq, {}) == eq
+
+
 def test_percentile_window_and_min_points():
     s = [(D(2010 + i // 12, i % 12 + 1, 28), float(i)) for i in range(120)]
     w = valuation.summarize(s, "M", 0.0, D(2020, 1, 15), 5)

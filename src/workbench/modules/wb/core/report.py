@@ -209,6 +209,8 @@ def stock_report(con, p, target: str):
     hc = float(p["e_haircut"])
     V, E0, E1, E2, E3 = r["market_cap"], r["E0"], r["E1"] * hc, r["E2"] * hc, r["E3"] * hc
 
+    W = V - r["未派年报股息"]
+
     w = calc.fin_wide(con, since=int(p["backfill_from"]))
     w = w[w["code"] == code].sort_values("period")
     sq = calc.single_quarter(w).sort_values("period")
@@ -231,7 +233,7 @@ def stock_report(con, p, target: str):
     disc = r["兑现率_中位数"]
     if pd.notna(disc) and r["兑现率_样本年数"] >= int(p["my_min_years"]):
         d = float(np.clip(disc, 0.5, 1.2))
-        L, md = dcf.solve_L([V], [E1 * d], [E2 * d], [E3 * d], rate, g, N, t1)
+        L, md = dcf.solve_L([W], [E1 * d], [E2 * d], [E3 * d], rate, g, N, t1)
         alt_rows.append([f"兑现折扣口径（E×{d:.2f}）", L[0], L[0] / (E3 * d) if E3 * d > 0 else None,
                          f"E1/E2/E3 = {fmt(E1 * d)} / {fmt(E2 * d)} / {fmt(E3 * d)}"])
     # 季报校正口径
@@ -239,7 +241,7 @@ def stock_report(con, p, target: str):
     if qrow is not None and int(qrow["year"]) == y1 and int(qrow["q"]) < 4 and pd.notna(qrow["季节性外推全年"]) \
             and E1 and E1 > 0:
         k = float(qrow["季节性外推全年"]) / E1
-        L, md = dcf.solve_L([V], [E1 * k], [E2 * k], [E3 * k], rate, g, N, t1)
+        L, md = dcf.solve_L([W], [E1 * k], [E2 * k], [E3 * k], rate, g, N, t1)
         alt_rows.append([f"季报校正口径（E×{k:.2f}）", L[0], L[0] / (E3 * k) if E3 * k > 0 else None,
                          f"按季报外推 {y1} 年 {fmt(E1 * k)} 亿，E2/E3 同比例调整"])
         corr_note = (f"{qrow['period']:%Y-%m-%d} 累计归母 {fmt(qrow['YTD归母净利'])} 亿，完成一致预期 {fmt(qrow['完成度'], 'pct')}"
@@ -273,7 +275,7 @@ def stock_report(con, p, target: str):
 
     s1 = f"""<h2 id="s1">一、叙事先行：反算股价隐含的终局利润</h2>
 <p>以 {meta['mkt_date']} 总市值 <b>{fmt(V)} 亿元</b>、{base} 年归母净利 E0={fmt(E0)} 亿、一致预期 E1/E2/E3={fmt(E1)}/{fmt(E2)}/{fmt(E3)} 亿
-（Wind 90 天领先预测，截至 {meta['cons_date']}{'，统一×' + str(hc) if hc != 1 else ''}）为输入，按统一 DCF（E1 折现 {t1:.2f} 年，本公司适用折现率 {rate:.0%}）：
+（Wind 90 天领先预测，截至 {meta['cons_date']}{'，统一×' + str(hc) if hc != 1 else ''}）为输入{f"（市值先扣还没派的 {base} 年股息 {fmt(V - W)} 亿）" if V > W else ""}，按统一 DCF（E1 折现 {t1:.2f} 年，本公司适用折现率 {rate:.0%}）：
 {y3} 年后 {N} 年等比过渡到终局 L，此后永续（g={g:.0%}）。</p>
 {table(["折现率", "隐含终局利润 L（亿）", "L/E3", "L/E0", "过渡期年化增速", "求解"], sens, [None, "yi", "x", "x", "pct", None])}
 <div class="cap">表 1-1　DCF 敏感性。分歧度（E3 标准差/均值）= {fmt(r['分歧度'], 'pct')}；动态 PE = {fmt(r['动态PE'], 'n2')}。</div>
@@ -465,7 +467,9 @@ def _signals(r, qrow, ann, yrs, p, N):
     s = []
     if qrow is not None and pd.notna(qrow.get("外推/一致预期")):
         x, err = qrow["外推/一致预期"], _err(qrow)
-        if x < 1 - err:
+        if int(qrow["q"]) == 4:
+            s.append(f"年报实际归母净利为现有一致预期的 {fmt(x, 'pct')}。")
+        elif x < 1 - err:
             s.append(f"按季报外推的全年利润只有一致预期的 {fmt(x, 'pct')}：差距超过往年外推误差 {fmt(err, 'pct')}，一致预期<b>可能下修</b>，若市值不变，L/E3 将被动抬升（叙事“变贵”）。")
         elif x > 1 + err:
             s.append(f"外推全年为一致预期的 {fmt(x, 'pct')}：存在<b>上修空间</b>，同市值下 L/E3 下降（叙事“变便宜”）。")
@@ -489,7 +493,7 @@ def _method(p, t1):
     lo, mid, hi = (f"{x:.0%}" for x in p.rates.values())
     return f"""<h2 id="m">附录：方法与口径</h2>
 <p><b>DCF 反算终局（邹佩轩）</b>：市值 = Σ E1..E3 折现 + {p['N']} 年过渡（E3 → L，等比；E3≤0 或市值低于前三年现值时线性）+ L/(r−g) 永续；
-E1 按行情日到当年年底的实际时间折现（本次 {t1:.2f} 年），g={p['g']}。折现率按盈利稳定性分 {lo}/{mid}/{hi} 三档，银行、非银金融和年报不足的用 {mid}。</p>
+E1 按行情日到派息时（年底后 {p['pay_lag']} 年）的实际时间折现（本次 {t1:.2f} 年），g={p['g']}。折现率按盈利稳定性分 {lo}/{mid}/{hi} 三档，银行、非银金融和年报不足的用 {mid}。</p>
 <p><b>叙事分档</b>（按公司适用折现率的 L/E3）：衰退 &lt;{p['nt_0']}｜下滑 &lt;{p['nt_1']}｜平台 &lt;{p['nt_2']}｜温和成长 &lt;{p['nt_3']}｜长坡厚雪 &lt;{p['nt_4']}｜极限 ≥{p['nt_4']}。</p>
 <p><b>兑现率</b> = 全年实际归母净利 ÷ 当年 3 月末一致预期；<b>业绩波动率</b> = 归母净利对数增速标准差。
 <b>季报校正口径</b> = 用“今年累计 + 去年剩余季度利润 × √今年累计同比倍数”外推当年利润，E2/E3 同比例调整后重新反算。</p>"""
@@ -602,6 +606,16 @@ def _narrative_change(con, p, d, snaps, meta):
         qualify row_number() over (partition by code order by (source <> 'wind'), fetched_at desc) = 1"""  # 同一天可能有几个来源
         , [dd]).df().set_index("code")["value"]
     v0, v1 = mk(s0), mk(s1)
+    ann = con.execute("""select code, year(period) as y, item, value from fin_latest where month(period)=12
+        and item in ('net_profit_parent', 'payout_ratio', 'dps_pretax')""").df()
+
+    def unpaid(day, b):  # 和主表同样处理：除息前的市值先扣上年股息
+        cols = ["net_profit_parent", "payout_ratio", "dps_pretax"]
+        t = ann[ann["y"] == b].pivot_table(index="code", columns="item", values="value").reindex(columns=cols)
+        t = t.add_suffix(f"_{b}").join(d.set_index("code")["total_shares"], how="right")
+        return calc.unpaid_dividend(t, p, day, b)
+
+    u0, u1 = unpaid(s0, b0), unpaid(s1, b1)
     N, g = int(p["N"]), float(p["g"])
     t0, t1 = calc.first_period(p, s0, b0 + 1), calc.first_period(p, s1, b1 + 1)
     rows = []
@@ -616,13 +630,13 @@ def _narrative_change(con, p, d, snaps, meta):
         if not all(np.isfinite(e0 + e1)) or not V0 or not V1 or e0[2] <= 0 or e1[2] <= 0:
             continue
         r = x["折现率"]
-        L0, m0 = dcf.solve_L([V0], [e0[0]], [e0[1]], [e0[2]], r, g, N, t0)
-        L1, m1 = dcf.solve_L([V1], [e1[0]], [e1[1]], [e1[2]], r, g, N, t1)
+        L0, m0 = dcf.solve_L([V0 - u0[c]], [e0[0]], [e0[1]], [e0[2]], r, g, N, t0)
+        L1, m1 = dcf.solve_L([V1 - u1[c]], [e1[0]], [e1[1]], [e1[2]], r, g, N, t1)
         if m0[0] != "geo" or m1[0] != "geo":
             continue
         lam0, lam1 = L0[0] / e0[2], L1[0] / e1[2]
-        val = lambda et, lam: dcf.value_check(None, *et[0], lam * et[0][2], "geo", r, g, N, et[1])
-        a0, a1 = (e0, t0), (e1, t1)  # 预期和折现时间一起变：基准年切换时两者同时跳
+        val = lambda et, lam: dcf.value_check(None, *et[0], lam * et[0][2], "geo", r, g, N, et[1]) + et[2]
+        a0, a1 = (e0, t0, u0[c]), (e1, t1, u1[c])  # 预期和折现时间一起变：基准年切换时两者同时跳
         tot = math.log(V1 / V0)
         e_eff = 0.5 * ((math.log(val(a1, lam0)) - math.log(val(a0, lam0))) + (math.log(val(a1, lam1)) - math.log(val(a0, lam1))))
         rows.append([x["组"], x["name"], V0, V1, V1 / V0 - 1, e0[2], e1[2], lam0, lam1, tot * 100, e_eff * 100, (tot - e_eff) * 100])

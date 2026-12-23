@@ -40,6 +40,12 @@ export function duration(r: RunInfo, now: number = Date.now()): string {
   return m < 60 ? `${m} 分 ${s % 60} 秒` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
 }
 
+/** 按钮上的状态：排队和运行分开写，运行时带已用时间，看得出没有卡住。 */
+export function busyText(r: RunInfo, now?: number): string {
+  if (r.status === "queued") return "排队中";
+  return [`处理中 ${Math.round(r.progress)}%`, duration(r, now)].filter(Boolean).join(" · ");
+}
+
 /** 2026-12-20T09:01:02.123+08:00 → 12-20 09:01:02（本地时间，接口给的就是本机时区）。 */
 export function shortTime(iso: string | null): string {
   if (!iso) return "";
