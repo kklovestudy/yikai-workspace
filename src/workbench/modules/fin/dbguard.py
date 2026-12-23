@@ -1,11 +1,12 @@
 """防旧财务库覆盖新库（PRD 9，技术设计 4.3）。
 
-工作区 config/state.yaml 的 finance_db 记下上次看到的库：库内最新报告期、文件大小、快速指纹
-（首尾各 1 MB 的 SHA-256）、电脑名和时间。每次检查时：
+工作区 config/state.yaml 的 finance_db 记下上次看到的库：库内最新的报告期、行情日、一致预期日期，
+文件大小、快速指纹（首尾各 1 MB 的 SHA-256）、电脑名和时间。每次检查时：
 
-- 以**库内最新报告期**为主判断：比记录的早 → 提醒“手上的库比上次看到的旧”，记录不动；
-- 报告期相同再比大小和指纹，只用来判断是不是同一份文件（不同就更新记录，不报警）；
-- 报告期更新或第一次看到 → 更新记录。
+- 三个日期里任何一个比记录的早 → 提醒“手上的库比上次看到的旧”，记录不动。只看报告期不够：
+  11 月到次年 3 月报告期一直停在三季报，这几个月的旧库看不出来；
+- 都不早再比指纹，只用来判断是不是同一份文件（不同就更新记录，不报警）；
+- 任一日期更新或第一次看到 → 更新记录。旧版本留下的记录没有后两个日期，不比，补记上。
 不看修改时间判断新旧（跨机复制经常改掉它），修改时间只用作本进程里的缓存键，避免每次重算指纹。
 用户确认“以手上这份为准”后（accept），把记录改成当前这份。
 """
@@ -25,6 +26,7 @@ from workbench.utils.fileio import atomic_write_text
 
 STATE_FILE = Path("config") / "state.yaml"
 CHUNK = 1024 * 1024
+DATES = {"latest_period": "报告期", "latest_mkt": "行情日", "latest_cons": "一致预期日期"}
 _cache: dict[tuple[str, int, int], dict] = {}
 _lock = threading.Lock()
 
@@ -41,24 +43,36 @@ def fingerprint(path: Path) -> str:
     return h.hexdigest()[:32]
 
 
-def latest_period(path: Path) -> tuple[str | None, str | None]:
-    """库内最新报告期（fin_latest.period 的最大值）；打不开时返回 (None, 原因)。"""
+def _iso(v: Any) -> str | None:
+    return v.isoformat() if hasattr(v, "isoformat") else (str(v)[:10] if v else None)
+
+
+def latest_dates(path: Path) -> tuple[dict[str, str | None], str | None]:
+    """库内三个最新日期；打不开或读不出报告期时返回 (全空, 原因)。没有行情或预期表的，那一项为空。"""
+    out: dict[str, str | None] = dict.fromkeys(DATES)
     try:
         import duckdb
     except ImportError:
-        return None, "工作台没有安装 duckdb"
+        return out, "工作台没有安装 duckdb"
     try:
         con = duckdb.connect(str(path), read_only=True)
     except Exception as e:  # noqa: BLE001
-        return None, f"财务数据库暂时打不开（{str(e)[:80]}）"
+        return out, f"财务数据库暂时打不开（{str(e)[:80]}）"
     try:
         row = con.execute("select max(period) from fin_latest").fetchone()
-        v: Any = row[0] if row else None
+        out["latest_period"] = _iso(row[0] if row else None)
+        for key, sql in (("latest_mkt", "select max(trade_date) from mkt_snap"),
+                         ("latest_cons", "select max(asof_date) from cons_snap")):
+            try:
+                row = con.execute(sql).fetchone()
+            except duckdb.CatalogException:
+                continue
+            out[key] = _iso(row[0] if row else None)
     except Exception as e:  # noqa: BLE001
-        return None, f"读不出库内最新报告期（{str(e)[:80]}）"
+        return dict.fromkeys(DATES), f"读不出库内最新报告期（{str(e)[:80]}）"
     finally:
         con.close()
-    return (v.isoformat() if hasattr(v, "isoformat") else (str(v)[:10] if v else None)), None
+    return out, None
 
 
 def observe(path: Path) -> dict[str, Any]:
@@ -67,8 +81,8 @@ def observe(path: Path) -> dict[str, Any]:
     with _lock:
         if key in _cache:
             return dict(_cache[key])
-    period, err = latest_period(path)
-    cur = {"latest_period": period, "size": st.st_size, "fingerprint": fingerprint(path), "error": err}
+    dates, err = latest_dates(path)
+    cur = {**dates, "size": st.st_size, "fingerprint": fingerprint(path), "error": err}
     with _lock:
         _cache[key] = cur
     return dict(cur)
@@ -91,8 +105,13 @@ def _save(ws: Path, record: dict) -> None:
 
 
 def _record(cur: dict) -> dict:
-    return {"latest_period": cur["latest_period"], "size": cur["size"], "fingerprint": cur["fingerprint"],
+    return {**{k: cur[k] for k in DATES}, "size": cur["size"], "fingerprint": cur["fingerprint"],
             "host": socket.gethostname(), "seen_at": dt.datetime.now().isoformat(timespec="seconds")}
+
+
+def older_date(cur: dict, rec: dict | None) -> str | None:
+    """手上的库哪个日期比记录的早（DATES 的键），都不早返回 None。"""
+    return next((k for k in DATES if rec and rec.get(k) and (cur.get(k) or "") < rec[k]), None)
 
 
 def check(ws: Path, db: Path | None) -> dict[str, Any]:
@@ -107,13 +126,14 @@ def check(ws: Path, db: Path | None) -> dict[str, Any]:
     if not cur["latest_period"]:
         out.update(status="unknown", message=cur["error"] or "读不出库内最新报告期，无法判断新旧")
         return out
-    if rec and rec.get("latest_period") and cur["latest_period"] < rec["latest_period"]:
+    k = older_date(cur, rec)
+    if rec and k:
         out.update(status="older", message=(
-            f"手上的财务数据库比上次看到的旧：库内最新报告期 {cur['latest_period']}，"
+            f"手上的财务数据库比上次看到的旧：库内最新{DATES[k]} {cur[k] or '没有'}，"
             f"上次在 {rec.get('host') or '另一台电脑'}（{(rec.get('seen_at') or '')[:16].replace('T', ' ')}）"
-            f"看到的是 {rec['latest_period']}。可能复制时用旧库覆盖了新库"))
+            f"看到的是 {rec[k]}。可能复制时用旧库覆盖了新库"))
         return out
-    same = rec and rec.get("latest_period") == cur["latest_period"] and rec.get("fingerprint") == cur["fingerprint"]
+    same = rec and all(rec.get(k) == cur[k] for k in (*DATES, "fingerprint"))
     if not same:
         _save(ws, _record(cur))
         out["recorded"] = _record(cur)

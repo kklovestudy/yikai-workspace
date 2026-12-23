@@ -42,10 +42,12 @@ def home_brief(tasks: TasksDep, state: StateDep) -> dict:
     g = _guard(state)
     out["finance_db"] = g
     if g.get("status") == "older":
+        cur, rec = g["current"], g["recorded"]
+        k = dbguard.older_date(cur, rec) or "latest_period"
         out["freshness"].insert(0, {"key": "finance_db", "label": "财务数据库", "level": "warn", "link": "/data",
                                     "status": "stale", "note": g["message"],
-                                    "latest": (g.get("current") or {}).get("latest_period"),
-                                    "expected": (g.get("recorded") or {}).get("latest_period")})
+                                    "latest": cur.get(k),
+                                    "expected": rec.get(k)})
     return out
 
 

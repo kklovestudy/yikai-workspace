@@ -83,15 +83,39 @@ def test_rating_signal():
 
 
 # ---------------------------------------------------------------- 防旧财务库
-def _db(path: Path, period: str) -> Path:
+def _db(path: Path, period: str, mkt: str | None = None, cons: str | None = None) -> Path:
     import duckdb
 
     path.unlink(missing_ok=True)
     con = duckdb.connect(str(path))
     con.execute("create table fin_latest(code varchar, period date, item varchar, value double)")
     con.execute("insert into fin_latest values ('600001.SH', ?, 'equity_parent', 1)", [period])
+    for table, col, day in (("mkt_snap", "trade_date", mkt), ("cons_snap", "asof_date", cons)):
+        if day:
+            con.execute(f"create table {table}(code varchar, {col} date)")
+            con.execute(f"insert into {table} values ('600001.SH', ?)", [day])
     con.close()
     return path
+
+
+def test_dbguard_same_period(tmp_path: Path):
+    """11 月到次年 3 月报告期不变，靠行情日和一致预期日期认出旧库。"""
+    from workbench.modules.fin import dbguard
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    q3 = "2026-09-30"
+    new = _db(tmp_path / "new.duckdb", q3, "2027-03-31", "2027-03-31")
+    # 旧版本留下的记录只有报告期：不误报，并补记另外两个日期
+    dbguard._save(ws, {k: v for k, v in dbguard._record(dbguard.observe(new)).items() if k not in ("latest_mkt", "latest_cons")})
+    assert dbguard.check(ws, new)["status"] == "ok"
+    assert dbguard.load_state(ws)["finance_db"]["latest_mkt"] == "2027-03-31"
+    r = dbguard.check(ws, _db(tmp_path / "old.duckdb", q3, "2026-11-20", "2026-11-20"))
+    assert r["status"] == "older" and "行情日 2026-11-20" in r["message"] and "2027-03-31" in r["message"]
+    r = dbguard.check(ws, _db(tmp_path / "cons.duckdb", q3, "2027-04-01", "2026-12-22"))
+    assert r["status"] == "older" and "一致预期日期 2026-12-22" in r["message"]
+    assert dbguard.load_state(ws)["finance_db"]["latest_mkt"] == "2027-03-31"  # 提醒时记录不动
+    assert dbguard.check(ws, _db(tmp_path / "next.duckdb", q3, "2027-04-02", "2027-04-02"))["status"] == "ok"
 
 
 def test_dbguard(tmp_path: Path):
