@@ -59,15 +59,21 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
+  # 全量测试也在 Windows 上跑：占用检测（句柄共享方式）、目录改名、路径分隔符都和 Linux 不同。
+  # 和 windows-smoke 分开，两边同时跑
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run pytest -q
+
   # 在 Windows 上走一遍 start.bat：uv sync → pythonw 后台启动 → /api/health → 退出
   windows-smoke:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      # 全量测试也在 Windows 上跑：占用检测（句柄共享方式）、目录改名、路径分隔符都和 Linux 不同
-      - name: Tests on Windows
-        run: uv run pytest -q
       - uses: actions/setup-node@v7
         with:
           node-version: 22
