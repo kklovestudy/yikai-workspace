@@ -267,7 +267,6 @@ def main(argv=None):
     ch.add_argument("--quarters", type=int, default=0)
     ch.add_argument("--no-build", action="store_true")
     ch.set_defaults(fn=cmd_chip)
-    sub.add_parser("menu", help="交互菜单（启动工作台.bat 调用）").set_defaults(fn=lambda a: __import__("wb.menu").menu.run())
     r = sub.add_parser("report", help="个股/产业链 HTML 报告")
     r.add_argument("target", help="股票代码或简称；产业链模式下为逗号分隔的代码/简称，或申万一级行业名")
     r.add_argument("--chain", action="store_true")
@@ -279,9 +278,8 @@ def main(argv=None):
     e.add_argument("--start", default="2018-01-01")
     e.set_defaults(fn=cmd_export)
     a = ap.parse_args(argv)
-    if not getattr(a, "fn", None):      # 不带参数运行 = 打开菜单
-        from . import menu
-        return menu.run()
+    if not getattr(a, "fn", None):
+        ap.error("要写明做什么")
     a.fn(a)
 
 

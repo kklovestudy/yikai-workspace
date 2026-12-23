@@ -28,7 +28,8 @@ PROGRAM = SYS / "程序"
 CONFIG = SYS / "配置"
 PARAM_FILE = CONFIG / "参数设置.xlsx"
 DATA = SYS / "数据"
-DB_FILE = DATA / "finance.duckdb"
+# 只读的功能（报告）直接读用户的数据库，不复制；写数据库的仍然只在副本上做
+DB_FILE = Path(os.environ.get("WB_DB") or DATA / "finance.duckdb")
 ARCHIVE = SYS / "已入库"           # 导入成功后自动移入，文件名加日期前缀
 LOGS = SYS / "更新日志"
 

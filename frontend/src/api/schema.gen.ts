@@ -48,6 +48,15 @@ export interface components {
             /** Missing */
             missing: string[];
         };
+        /** BizItem */
+        BizItem: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Model */
+            model: string;
+        };
         /** BoardIndex */
         BoardIndex: {
             /** Pages */
@@ -716,6 +725,20 @@ export interface components {
             /** Mtime */
             mtime?: string | null;
         };
+        /** ExportItem */
+        ExportItem: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Modified */
+            modified: string;
+        };
+        /** ExportList */
+        ExportList: {
+            /** Files */
+            files: components["schemas"]["ExportItem"][];
+        };
         /** FetchState */
         FetchState: {
             /** Version */
@@ -828,6 +851,17 @@ export interface components {
             "\u53C2\u6570"?: {
                 [key: string]: unknown;
             };
+        };
+        /** FinParams */
+        FinParams: {
+            /** Path */
+            path: string;
+            /** Models */
+            models: string[];
+            /** Items */
+            items: components["schemas"]["ParamItem"][];
+            /** Biz */
+            biz: components["schemas"]["BizItem"][];
         };
         /** FindingName */
         FindingName: {
@@ -1483,6 +1517,26 @@ export interface components {
             /** Quality */
             quality?: string | null;
         };
+        /** ParamItem */
+        ParamItem: {
+            /** Group */
+            group: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "number" | "bool" | "text";
+            /** Value */
+            value: string | number;
+            /** Default */
+            default: string | number;
+        };
         /** PbPercentile */
         PbPercentile: {
             /** Pct */
@@ -2008,6 +2062,27 @@ export interface components {
             /** A Code */
             a_code: string;
             fin: components["schemas"]["FinCross"] | null;
+        };
+        /** ReportItem */
+        ReportItem: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "stock" | "chain";
+            /** Title */
+            title: string;
+            /** Code */
+            code: string | null;
+            /** Modified */
+            modified: string;
+        };
+        /** ReportList */
+        ReportList: {
+            /** Reports */
+            reports: components["schemas"]["ReportItem"][];
         };
         /** ResearchHit */
         ResearchHit: {

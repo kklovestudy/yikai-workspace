@@ -4,15 +4,20 @@
 - GET /api/fin/{view}：low / real / narrative / quarterly / pbroe / chip，紧凑格式 columns + rows；
 - GET /api/stocks/{code}：个股一页通（主表、筛选命中、季报跟踪、兑现率、财务序列、PB-ROE、筹码）；
 - GET /api/stocks/{code}/valuation：PB 历史分位（只读 finance.duckdb，查完即关）；
+- GET /api/reports、/api/reports/{name}：已生成的个股和产业链报告（生成走任务 fin.report）；
+- GET /api/exports、/api/exports/{name}：已导出的 Excel（导出走任务 fin.export）；
+- GET /api/fin/params：现在的参数和商业模式（修改走任务 fin.params）；
 - GET /api/search?q=：股票（代码、简称、拼音首字母）、应用、数据集、研究知识库里的公司。
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
 
 from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
@@ -24,6 +29,9 @@ from workbench.modules.kb.pipeline import DATASETS as KB_DATASETS
 from workbench.modules.kb.views import KbData
 from workbench.modules.kb.views import search as kb_search
 from workbench.modules.mkt.pipeline import DATASETS as MKT_DATASETS
+from workbench.modules.wb import params as wb_params
+from workbench.modules.wb.core.param_defs import BIZ_MODELS, PARAM_DEFAULTS
+from workbench.modules.wb.pipeline import EXPORTS, REPORTS, WS_PARAMS, layout_of
 
 router = APIRouter(prefix="/api")
 
@@ -59,6 +67,22 @@ def fin_meta(tasks: TasksDep) -> dict:
     }
 
 
+@router.get("/fin/params", responses=s.doc(s.FinParams))
+def fin_params(state: StateDep) -> dict:
+    ws = state.current_workspace()
+    if not ws:
+        raise HTTPException(404, "还没有选择工作区")
+    db = state.source_path("finance_db")
+    path = (layout_of(db).params if db else None) or ws[0] / WS_PARAMS
+    try:
+        values, biz = wb_params.read(path)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+        raise HTTPException(409, f"{path.name} 读不出来：{e}") from e
+    return {"path": str(path), "models": BIZ_MODELS, "biz": biz,
+            "items": [{"group": g, "key": k, "name": cn, "note": note, "kind": wb_params.kind_of(k),
+                       "value": values[k], "default": v} for g, k, v, cn, note in PARAM_DEFAULTS]}
+
+
 @router.get("/fin/{view}", responses=s.doc(s.ViewPayload))
 def fin_view(view: str, tasks: TasksDep) -> dict:
     if view not in VIEWS:
@@ -67,6 +91,56 @@ def fin_view(view: str, tasks: TasksDep) -> dict:
         return view_payload(_data(tasks), view)
     except NoData as e:
         raise HTTPException(404, str(e)) from e
+
+
+def _outputs(state, folder: str, pattern: str) -> list[Path]:
+    ws = state.current_workspace()
+    return [p for p in (ws[0] / folder).glob(pattern) if p.is_file() and not p.name.startswith((".", "~"))] if ws else []
+
+
+def _reports(state) -> list[Path]:
+    return _outputs(state, REPORTS, "*.html")
+
+
+def _modified(p: Path) -> str:
+    return dt.datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")
+
+
+@router.get("/exports", responses=s.doc(s.ExportList))
+def export_list(state: StateDep) -> dict:
+    out = [{"name": p.name, "size": p.stat().st_size, "modified": _modified(p)} for p in _outputs(state, EXPORTS, "*.xlsx")]
+    return {"files": sorted(out, key=lambda x: x["modified"], reverse=True)}
+
+
+@router.get("/exports/{name}")
+def export_file(name: str, state: StateDep) -> FileResponse:
+    p = next((p for p in _outputs(state, EXPORTS, "*.xlsx") if p.name == name), None)
+    if not p:
+        raise HTTPException(404, "没有这个文件")
+    return FileResponse(p, filename=p.name)
+
+
+@router.get("/reports", responses=s.doc(s.ReportList))
+def report_list(state: StateDep) -> dict:
+    out = []
+    for p in _reports(state):
+        chain = p.stem.startswith("产业链_")
+        parts = p.stem.split("_")
+        out.append({"name": p.name, "kind": "chain" if chain else "stock",
+                    "title": "_".join(parts[1:-1]) if chain else f"{parts[0]} {parts[1]}" if len(parts) > 2 else p.stem,
+                    "code": None if chain or len(parts) < 3 else parts[1],
+                    "modified": _modified(p)})
+    return {"reports": sorted(out, key=lambda x: x["modified"], reverse=True)}
+
+
+@router.get("/reports/{name}")
+def report_page(name: str, state: StateDep) -> HTMLResponse:
+    p = next((p for p in _reports(state) if p.name == name), None)  # 只认目录里列出的文件，不拼路径
+    if not p:
+        raise HTTPException(404, "没有这份报告")
+    # 报告是静态页：不许运行脚本，也不许访问网络
+    return HTMLResponse(p.read_text(encoding="utf-8"),
+                        headers={"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"})
 
 
 @router.get("/stocks/{code}", responses=s.doc(s.StockPayload))

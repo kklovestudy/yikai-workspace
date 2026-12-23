@@ -35,7 +35,15 @@ from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.modules.quant.pipeline import quant_compute, save_holdings
-from workbench.modules.wb.pipeline import fin_build, fin_update
+from workbench.modules.wb.pipeline import (
+    fin_build,
+    fin_chip,
+    fin_export,
+    fin_params,
+    fin_pbroe,
+    fin_report,
+    fin_update,
+)
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -163,6 +171,58 @@ REGISTRY: dict[str, TaskDef] = {
             description="读 wb 导出的 Parquet 结果表（个股主表、季报跟踪、兑现率、PB-ROE、财务序列、筹码），"
             "按列名校验后写入财务筛选和个股一页通用的数据集，并更新标的主数据",
             requires=("wb_results",),
+        ),
+        TaskDef(
+            type="fin.report",
+            label="生成财务报告",
+            group="fin",
+            run=fin_report,
+            description="按财务数据库现有数据生成个股或产业链的叙事报告，存进工作区 reports/，在财务筛选的“报告”页签看；"
+            "数据库只读",
+            requires=("finance_db",),
+            params={"kind": "stock 个股，chain 产业链", "target": "股票代码或简称；产业链填申万一级行业或公司分组", "title": "产业链报告标题（可不填）"},
+        ),
+        TaskDef(
+            type="fin.chip",
+            label="更新筹码数据",
+            group="fin",
+            run=fin_chip,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="从 iFinD 和港交所取前十大流通股东、陆股通和南向持股，写进财务数据库并重新计算；写入前自动备份。"
+            "港交所只保留近 12 个月，每个季度至少更新一次",
+            requires=("finance_db",),
+        ),
+        TaskDef(
+            type="fin.pbroe",
+            label="补 PB-ROE 历史数据",
+            group="fin",
+            run=fin_pbroe,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="从 iFinD 补月末 PB、总市值和各季净利、净资产，只补缺的；改了 PB-ROE 的行业范围后用。"
+            "一次最多 20 分钟，没补完再点一次会接着补",
+            requires=("finance_db",),
+        ),
+        TaskDef(
+            type="fin.export",
+            label="导出财务数据",
+            group="fin",
+            run=fin_export,
+            description="把财务数据库里的数据导成 Excel，存进工作区 exports/，在财务筛选的“导出”页签下载；数据库只读",
+            requires=("finance_db",),
+            params={"kind": "个股、财务截面、一致预期、行情、全部指标、筹码结构", "target": "个股和一致预期填股票，财务截面填报告期，行情填日期"},
+        ),
+        TaskDef(
+            type="fin.params",
+            label="修改财务参数",
+            group="fin",
+            run=fin_params,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="先在副本上按新参数算一遍，通过检查后才保存《参数设置.xlsx》并更新网页；上一版参数留在工作区 config/",
+            requires=("finance_db",),
+            params={"values": "参数键 → 取值", "biz": "股票 → 商业模式，空的表示去掉"},
         ),
         TaskDef(
             type="quant.compute",

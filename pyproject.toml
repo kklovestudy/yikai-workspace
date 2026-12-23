@@ -71,5 +71,5 @@ warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 # 没有类型信息的库按 Any 处理；pandas-stubs 对按行取值的误报太多，不用
-module = ["pandas.*", "duckdb.*", "pypinyin.*", "pyarrow.*"]
+module = ["pandas.*", "duckdb.*", "pypinyin.*", "pyarrow.*", "openpyxl.*"]
 ignore_missing_imports = true

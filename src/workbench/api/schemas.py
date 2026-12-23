@@ -46,6 +46,51 @@ class ViewPayload(Frame):
     funnel: NotRequired[Frame]
 
 
+class ReportItem(Base):
+    name: str
+    kind: Literal["stock", "chain"]
+    title: str
+    code: str | None
+    modified: str
+
+
+class ReportList(Base):
+    reports: list[ReportItem]
+
+
+class ExportItem(Base):
+    name: str
+    size: int
+    modified: str
+
+
+class ExportList(Base):
+    files: list[ExportItem]
+
+
+class ParamItem(Base):
+    group: str
+    key: str
+    name: str
+    note: str
+    kind: Literal["number", "bool", "text"]
+    value: str | float
+    default: str | float
+
+
+class BizItem(Base):
+    code: str
+    name: str
+    model: str
+
+
+class FinParams(Base):
+    path: str
+    models: list[str]
+    items: list[ParamItem]
+    biz: list[BizItem]
+
+
 class FinDates(Base):
     行情快照日: NotRequired[str | None]
     一致预期日期: NotRequired[str | None]

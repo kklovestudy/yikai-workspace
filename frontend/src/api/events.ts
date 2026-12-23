@@ -54,6 +54,10 @@ export function useEventStream() {
         if (run.task === "docs.import" && run.status !== "queued" && run.status !== "running") {
           void qc.invalidateQueries({ queryKey: DOCS_KEY });
         }
+        // 这几个任务写的是文件，不一定有新的数据集版本
+        if (["fin.report", "fin.export", "fin.params"].includes(run.task) && !["queued", "running"].includes(run.status)) {
+          void qc.invalidateQueries({ queryKey: FIN_KEY });
+        }
       }
     });
     es.addEventListener("log", (e) => {

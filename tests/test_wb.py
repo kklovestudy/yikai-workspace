@@ -2,6 +2,7 @@
 
 import datetime as dt
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -9,8 +10,11 @@ import subprocess
 import sys
 import time
 
+import duckdb
+import openpyxl
 import pytest
 from fastapi.testclient import TestClient
+from ifind_fake import Fake
 from wb_sample import SRC, make_root, refresh
 
 from workbench.modules.fin import dbguard
@@ -328,7 +332,7 @@ def test_rebuild_keeps_amount_days(tmp_path):
 
 # ---------------------------------------------------------------- 失败时原文件不动
 def _fake(monkeypatch, code):
-    monkeypatch.setattr(pipeline, "_command", lambda root, mode: [sys.executable, "-c", code, str(root), mode])
+    monkeypatch.setattr(pipeline, "_command", lambda root, mode, args=None: [sys.executable, "-c", code, str(root), mode])
 
 
 @pytest.mark.parametrize("code", [
@@ -484,3 +488,200 @@ def test_prune_keeps_two(trio):
     (base / "0-我自己放的").mkdir()
     files.prune(db)
     assert sorted(p.name for p in base.iterdir()) == ["0-我自己放的", "2", "3"]
+
+
+# ---------------------------------------------------------------- 报告
+def test_reports(client, root):
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    for params, title in (
+        ({"kind": "stock", "target": "000333.SZ"}, "000333.SZ"),
+        ({"kind": "chain", "target": "整机:000333.SZ;其他:600519.SH", "title": "../样例"}, "样例"),
+    ):
+        info = _run(client, "fin.report", **params)
+        assert info["status"] == "succeeded", info
+        assert title in info["summary"]
+    rows = client.get("/api/reports").json()["reports"]
+    assert {(r["kind"], r["code"]) for r in rows} == {("stock", "000333.SZ"), ("chain", None)}
+    for r in rows:
+        page = client.get(f"/api/reports/{r['name']}")
+        assert page.status_code == 200 and "叙事" in page.text
+        assert page.headers["content-security-policy"].startswith("sandbox; default-src 'none'")
+    assert client.get("/api/reports/..%2Fworkspace.yaml").status_code == 404
+    info = _run(client, "fin.report", kind="stock", target="没有这家公司")
+    assert info["status"] == "failed" and "找不到证券" in json.dumps(info, ensure_ascii=False)
+    assert _run(client, "fin.report", kind="stock", target="")["status"] == "failed"
+    assert _tree(root) == before  # 只读：原文件夹一个字节都不动
+
+
+# ---------------------------------------------------------------- 导出和改参数
+def test_exports(client, root):
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    for kind, target in (("个股", "样本乙"), ("财务截面", ""), ("一致预期", ""), ("行情", "2026-12-04"), ("全部指标", "")):
+        info = _run(client, "fin.export", kind=kind, target=target)
+        assert info["status"] == "succeeded", (kind, info)
+    files_ = {f["name"].split("_")[0]: f["name"] for f in client.get("/api/exports").json()["files"]}
+    assert set(files_) == {"000333.SZ", "财务截面", "一致预期", "行情", "全部指标"}
+    got = client.get(f"/api/exports/{files_['行情']}")
+    rows = list(openpyxl.load_workbook(io.BytesIO(got.content)).active.iter_rows(values_only=True))
+    caps = {r[0]: r[rows[0].index("总市值(亿元)")] for r in rows[1:]}
+    assert caps["000333.SZ"] == 5000  # 两个来源里取 Wind，不是平均
+    for kind, target, why in (("个股", "", "请填写股票"), ("行情", "12月4日", "日期请写成"), ("行情", "2020-01-01", "没有"), ("别的", "", "不认识")):
+        info = _run(client, "fin.export", kind=kind, target=target)
+        assert info["status"] == "failed" and why in json.dumps(info, ensure_ascii=False), info
+    assert client.get("/api/exports/没有.xlsx").status_code == 404
+    assert _tree(root) == before
+
+
+def _params(client):
+    d = client.get("/api/fin/params").json()
+    return {i["key"]: i["value"] for i in d["items"]}, {b["code"]: b["model"] for b in d["biz"]}
+
+
+def test_edit_params(client, root):
+    f = root / pipeline.PARAMS
+    _sources(client, finance_db=root / pipeline.DB)
+    ws = client.app.state.wb.current_workspace()[0]
+    old, before = f.read_bytes(), _tree(root)
+    values, biz = _params(client)
+    assert values["pb_max"] == 1 and biz["600519.SH"] == "品牌消费"
+
+    for bad, why in (({"pb_max": "abc"}, "要填数字"), ({"r_low": 0.2}, "从小到大"), ({"N": 2.5}, "正整数"), ({"xx": 1}, "没有这个参数"), ({}, "没有要改的内容")):
+        info = _run(client, "fin.params", values=bad)
+        assert info["status"] == "failed" and why in json.dumps(info, ensure_ascii=False), info
+    assert "找不到证券" in json.dumps(_run(client, "fin.params", biz={"没有这家": "金融"}), ensure_ascii=False)
+    assert _tree(root) == before
+
+    info = _run(client, "fin.params", values={"pb_max": "3", "rate_auto": "否"}, biz={"样本乙": "品牌消费", "600519.SH": ""})
+    assert info["status"] in ("succeeded", "awaiting_confirm"), info
+    values, biz = _params(client)
+    assert values["pb_max"] == 3 and values["rate_auto"] == "否" and values["r_mid"] == 0.1
+    assert biz["000333.SZ"] == "品牌消费" and "600519.SH" not in biz and biz["300750.SZ"] == "新能源与高端制造"
+    after = _tree(root)
+    assert {k for k in after if after[k] != before.get(k)} == {pipeline.PARAMS.as_posix()}  # 只动了参数表
+    assert (ws / pipeline.PARAMS_BEFORE).read_bytes() == old
+    assert (ws / pipeline.WS_PARAMS).read_bytes() == f.read_bytes()
+    assert client.get("/api/fin/meta").json()["meta"]["参数"]["pb_max"] == 3
+    assert [x["name"] for x in client.get("/api/exports").json()["files"]] == ["工作台.xlsx"]
+    book = openpyxl.load_workbook(f)
+    assert book["参数"]["C2"].font.b and book["商业模式"].data_validations.dataValidation
+
+
+def test_params_kept_when_calc_fails(client, root, monkeypatch):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    real = pipeline._command
+    monkeypatch.setattr(pipeline, "_command", lambda r, mode, args=None: real(r, mode, args) if mode == "params" else [sys.executable, "-c", "raise SystemExit(1)"])
+    assert _run(client, "fin.params", values={"pb_max": 3})["status"] == "failed"
+    assert _tree(root) == before
+
+
+def test_params_without_folder(client, sample, tmp_path):
+    """数据库单独放时，参数存在工作区。"""
+    db = tmp_path / "单独" / "finance.duckdb"
+    db.parent.mkdir()
+    shutil.copyfile(sample / pipeline.DB, db)
+    _sources(client, finance_db=db)
+    assert _run(client, "fin.params", values={"pb_max": 2})["status"] in ("succeeded", "awaiting_confirm")
+    assert _params(client)[0]["pb_max"] == 2
+    assert [p.name for p in db.parent.iterdir()] == [db.name]
+
+
+# ---------------------------------------------------------------- 联网取数：筹码、PB-ROE 历史
+FETCH = """
+import os, sys
+os.environ["WB_ROOT"] = sys.argv[1]
+from workbench.modules.wb.core import chip
+chip.HKEX_URL = os.environ["HK_URL"]
+chip.time.sleep = lambda s: None
+from workbench.modules.wb import run
+raise SystemExit(run.main(sys.argv[1:]))
+"""
+
+
+@pytest.fixture
+def ifind(monkeypatch):
+    fake = Fake()
+    for k in ("IFIND_API_REFRESH_TOKEN", "ifind_api_access_token", "IFIND_API_ACCESS_TOKEN", "IFIND_TOKEN_FILE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ifind_api_refresh_token", "fake-token")
+    monkeypatch.setenv("IFIND_DATA_API_BASE_URL", fake.url)
+    monkeypatch.setenv("HK_URL", fake.url + "/hk")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    real = pipeline._command
+    monkeypatch.setattr(pipeline, "_command", lambda r, mode, args=None: [real(r, mode, args)[0], "-c", FETCH, *real(r, mode, args)[3:]])
+    yield fake
+    fake.close()
+
+
+def _set_param(root, key, value):
+    book = openpyxl.load_workbook(root / pipeline.PARAMS)
+    next(r for r in book["参数"].iter_rows(min_row=2) if r[1].value == key)[2].value = value
+    book.save(root / pipeline.PARAMS)
+
+
+def _sql(root, q):
+    with duckdb.connect(str(root / pipeline.DB), read_only=True) as con:
+        return con.execute(q).fetchall()
+
+
+def test_chip_update(client, root, ifind):
+    _set_param(root, "chip_quarters", 4)
+    _sources(client, finance_db=root / pipeline.DB)
+    wind = (root / pipeline.WIND).read_bytes()
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and info["summary"] == "已更新", json.dumps(info, ensure_ascii=False)
+    got = dict(_sql(root, "select category, pct_total from chip_struct where company='000333.SZ' and period='2026-09-30'"))
+    assert got["保险"] == 5 and got["外资"] == pytest.approx(3 * 0.8) and got["南向"] == pytest.approx(10)
+    v = client.get("/api/fin/chip").json()
+    rows = [dict(zip(v["columns"], r, strict=True)) for r in v["rows"]]
+    assert {r["code"]: r["类型"] for r in rows} == {"600519.SH": "A股", "000333.SZ": "A+H", "601398.SH": "A股", "0700.HK": "港股"}
+    assert (root / pipeline.WIND).read_bytes() == wind
+    assert list((files.base_dir(root / pipeline.DB) / "备份").glob("*/*finance.duckdb"))
+    n = len(ifind.calls)
+    assert _run(client, "fin.chip")["status"] == "succeeded"
+    assert len(ifind.calls) - n < n  # 第二次只刷新标的池，前十大不重取
+    assert "fake-token" not in json.dumps(ifind.calls, ensure_ascii=False)
+
+
+def test_chip_partly_missing(client, root, ifind):
+    """港交所打不开：A 股这边照样更新，结果写明缺了哪些。"""
+    _set_param(root, "chip_quarters", 4)
+    _sources(client, finance_db=root / pipeline.DB)
+    ifind.hk_down = True
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and "没有取到" in info["summary"], info
+    assert _sql(root, "select count(*) from chip_holder")[0][0] > 0
+
+
+@pytest.mark.parametrize("task", ["fin.chip", "fin.pbroe"])
+def test_fetch_failure_changes_nothing(client, root, ifind, task, monkeypatch):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    ifind.fail_after = 0
+    info = _run(client, task)
+    assert info["status"] == "failed" and "额度用完" in json.dumps(info, ensure_ascii=False), info
+    monkeypatch.delenv("ifind_api_refresh_token")
+    info = _run(client, task)
+    assert info["status"] == "failed" and "没有找到 iFinD 令牌" in json.dumps(info, ensure_ascii=False), info
+    assert _tree(root) == before
+
+
+def test_pbroe_history_resumes(client, root, ifind):
+    _sources(client, finance_db=root / pipeline.DB)
+    ifind.fail_after = 20
+    info = _run(client, "fin.pbroe")
+    assert info["status"] == "succeeded" and "额度用完" in info["summary"], info
+    part = _sql(root, "select count(distinct snap_date) from pbroe_univ where source='ifind'")[0][0]
+    assert 0 < part < 20
+    ifind.fail_after = None
+    n = len(ifind.calls)
+    info = _run(client, "fin.pbroe")
+    assert info["status"] == "succeeded" and info["summary"] == "已更新", json.dumps(info, ensure_ascii=False)
+    assert _sql(root, "select count(distinct snap_date) from pbroe_univ where source='ifind'")[0][0] > part
+    # 只取行业范围内的；银行不在里面
+    assert _sql(root, "select distinct code from pbroe_fin where source='ifind' order by 1") == [("000333.SZ",), ("600519.SH",)]
+    assert _sql(root, "select np, eq from pbroe_fin where code='600519.SH' and period='2026-09-30'") == [(40.0, 300.0)]
+    snaps = [b for name, b in ifind.calls[n:] if name == "data_pool"]
+    assert len(snaps) == 34 - part  # 已经补过的不重取
