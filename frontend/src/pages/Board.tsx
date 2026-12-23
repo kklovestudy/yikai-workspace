@@ -1,13 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// A股看板：4 个分页（总览与大势、行业轮动、风格与大类、行业专题），图表口径与旧看板 A股看板.html 一致。
+// A股看板：5 个分页（总览与大势、行业轮动、筹码与周期、风格与大类、行业专题），图表口径与 A股看板.html 一致。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useBoardIndex, useBoardPage, type BoardPage, type PageKey, type Panel, type Signals } from "../api/board";
 import { ApiError } from "../api/client";
 import { useSystemStatus, useTaskAction, useTasks } from "../api/hooks";
 import { Chart, type ChartHandle } from "../board/Chart";
 import { buildOption, esc, f2, f2s, hogLead, lastNotNull, setSkin, type PanelState } from "../board/charts";
 import { toLegacy, type Legacy } from "../board/legacy";
+import { buildChipOption } from "../board/chips";
+import { ChipCards, CustomPanel, FactorsNote, MainlineNote } from "../board/ChipsPanels";
 import { Card, Thermo, SummaryCards } from "../board/Summary";
 import { FindingsPanel } from "../board/Findings";
 import { focusPanel } from "../board/focus";
@@ -18,11 +20,12 @@ import { DegradeBanner } from "../components/Status";
 const TABS: { key: PageKey; label: string }[] = [
   { key: "overview", label: "总览与大势" },
   { key: "rotation", label: "行业轮动" },
+  { key: "chips", label: "筹码与周期" },
   { key: "style", label: "风格与大类" },
   { key: "topic", label: "行业专题" },
 ];
 const START_LABEL: Record<string, string> = { all: "全部", "10y": "10年", "5y": "5年", "3y": "3年", "1y": "1年", "6m": "近半年", "3m": "近3月", "1m": "近1月", "1w": "近1周" };
-const HEIGHT: Record<string, number> = { normal: 340, tall: 440, xltall: 520, sector: 380 };
+const HEIGHT: Record<string, number> = { normal: 340, tall: 440, xltall: 520, sector: 380, huge: 680 };
 
 // ---------------------------------------------------------------- 生成按钮与状态条
 function useBuild() {
@@ -39,7 +42,7 @@ function BuildButton({ label = "生成看板" }: { label?: string }) {
   const reason = t?.disabled_reason ?? (run ? "上一次生成还没结束" : null);
   return (
     <span className="row">
-      <button className="pri" disabled={!t || !!reason || action.isPending} title={reason ?? "读取看板取数表，按 engine.py 口径重算 4 个分页"}
+      <button className="pri" disabled={!t || !!reason || action.isPending} title={reason ?? "读取看板取数表，按 engine.py 口径重算各分页"}
         onClick={() => action.mutate({ kind: "run", task: "board.build" })}>
         {busy ? `生成中 ${Math.round(run!.progress)}%` : label}
       </button>
@@ -120,7 +123,8 @@ function dynamicDesc(id: string, d: Legacy, st: PanelState, sig?: Signals): stri
 function ChartPanel({ p, d, sig, asof, themeKey }: { p: Panel; d: Legacy; sig?: Signals; asof: string; themeKey: string }) {
   const [st, setSt] = useState<PanelState>({ start: p.default_start ?? "all", ymode: p.ymodes?.[0]?.[0], normBase: null, lead: null });
   const ref = useRef<ChartHandle>(null);
-  const option = useMemo(() => buildOption(p.id, d, st), [p.id, d, st, themeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const build = /^[kf]\d/.test(p.id) ? buildChipOption : buildOption;
+  const option = useMemo(() => build(p.id, d, st), [build, p.id, d, st, themeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const dyn = dynamicDesc(p.id, d, st, sig);
   // n1 归一化：缩放后以新视窗起点重定基，只换序列数据，不动缩放位置
   const onZoom = p.id === "n1" && st.ymode !== "raw"
@@ -136,10 +140,18 @@ function ChartPanel({ p, d, sig, asof, themeKey }: { p: Panel; d: Legacy; sig?: 
       <h2>{p.title}</h2>
       {dyn ? <Html html={dyn} /> : p.desc && <div className="desc">{p.desc}</div>}
       {dyn && p.desc && <div className="desc sub">{p.desc}</div>}
+      {p.id === "k2" && d.chips && <FactorsNote k={d.chips} />}
+      {p.id === "f1" && d.regime && <MainlineNote r={d.regime} />}
       {p.note && <details className="doc"><summary>口径与读图</summary><div>{p.note}</div></details>}
       <div className="controls">
-        {p.ymodes && (
-          <div className="seg"><label>{p.id === "n1" ? "口径" : p.id === "n4" ? "右轴" : "纵轴"}</label>
+        {p.id === "m1" && d.chips && (
+          <div className="seg"><label>八段底色</label>
+            <button className={st.band ? "" : "on"} onClick={() => setSt({ ...st, band: false })}>关</button>
+            <button className={st.band ? "on" : ""} onClick={() => setSt({ ...st, band: true })}>开</button>
+          </div>
+        )}
+        {p.ymodes && (p.id !== "n0" || d.chips) && (
+          <div className="seg"><label>{p.ylabel ?? (p.id === "n1" ? "口径" : p.id === "n4" ? "右轴" : "纵轴")}</label>
             {p.ymodes.map(([v, lb]) => <button key={v} className={st.ymode === v ? "on" : ""} onClick={() => setSt({ ...st, ymode: v, normBase: null })}>{lb}</button>)}
           </div>
         )}
@@ -273,10 +285,30 @@ function LiquorCards({ sig }: { sig?: Signals }) {
 }
 
 // ---------------------------------------------------------------- 分页
-function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; themeKey: string }) {
-  const d = useMemo(() => toLegacy(page), [page]);
+/** 筹码分页的面板里带 tab="style" 的放到“风格与大类”页：判定在最前，两个锚和拥挤度跟在赔率图后面。 */
+function arrange(page: BoardPage, chips?: BoardPage): Panel[] {
+  const own = page.charts.panels;
+  if (page.key === "chips") return own.filter((p) => !p.tab);
+  if (page.key !== "style" || !chips?.charts.meta.regime) return own;
+  const extra = chips.charts.panels.filter((p) => p.tab === "style");
+  const cut = extra.findIndex((p) => p.id === "f2");
+  const at = own.findIndex((p) => p.id === "so2");
+  if (cut < 0 || at < 0) return [...extra, ...own];
+  return [...extra.slice(0, cut), ...own.slice(0, at + 1), ...extra.slice(cut), ...own.slice(at + 1)];
+}
+
+function PageBody({ page, chips, overview, sig, themeKey }: { page: BoardPage; chips?: BoardPage; overview?: BoardPage; sig?: Signals; themeKey: string }) {
+  // 筹码分页的数据并进同一个对象：总览要用它画八段底色和摘要卡，风格页要用它画风格判定
+  const d = useMemo(() => {
+    const base = toLegacy(page);
+    // 八段复盘和资金性质两张图要用总览页的万得全A日线
+    if (overview) base.anchor = toLegacy(overview).anchor;
+    return chips ? { ...base, chips: chips.charts.meta.chips, overseas: chips.charts.meta.overseas, regime: chips.charts.meta.regime } : base;
+  }, [page, chips, overview]);
   const asof = page.data_date ?? "";
-  const panels = page.charts.panels;
+  const panels = useMemo(() => arrange(page, chips), [page, chips]);
+  const navigate = useNavigate();
+  const goTo = (tab: PageKey) => (id: string) => navigate(`/board/${tab}`, { state: { panel: id } });
   const out: ReactNode[] = [];
   let halves: ReactNode[] = [];
   const flush = () => {
@@ -285,7 +317,14 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
   };
   for (const p of panels) {
     let node: ReactNode;
-    if (p.kind === "summary") node = sig ? <div id="summary" key={p.id}><Thermo c={sig} /><SummaryCards c={sig} /></div> : null;
+    if (p.kind === "summary") node = sig ? <div id="summary" key={p.id}><Thermo c={sig} /><SummaryCards c={sig} /><ChipCards d={d} goChips={goTo("chips")} goStyle={goTo("style")} /></div> : null;
+    else if (p.kind === "custom") node = (
+      <ErrorBoundary key={`${p.id}-${page.version}`} label={`“${p.title}”`} resetKey={d}>
+        <section className="bpanel" id={p.id}><h2>{p.title}</h2>{p.desc && <div className="desc">{p.desc}</div>}
+          {p.note && <details className="doc"><summary>口径与读图</summary><div>{p.note}</div></details>}
+          <CustomPanel id={p.id} d={d} /></section>
+      </ErrorBoundary>
+    );
     else if (p.kind === "head") node = (
       <div className="bhead" id={p.id} key={p.id}><h2>{p.title}</h2>{p.desc && <p>{p.desc}</p>}
         {p.note && <details className="doc"><summary>口径与读图</summary><div>{p.note}</div></details>}</div>
@@ -325,6 +364,14 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
   );
 }
 
+/** 筹码分页没跟上其他分页时说清楚，不让旧数据看起来像新的。 */
+function ChipsStale({ pages }: { pages?: { key: PageKey; data_date?: string | null }[] }) {
+  const main = pages?.find((p) => p.key === "overview")?.data_date;
+  const mine = pages?.find((p) => p.key === "chips")?.data_date;
+  if (!main || !mine || main === mine) return null;
+  return <div className="banner">筹码与周期、风格判定的数据还停在 {mine}（其他分页是 {main}）。上次生成时这部分没有算出来，原因见任务日志。</div>;
+}
+
 export function Board() {
   const { page = "overview" } = useParams();
   const key = page as PageKey;
@@ -333,6 +380,11 @@ export function Board() {
   const idx = useBoardIndex();
   const valid = TABS.some((t) => t.key === key);
   const q = useBoardPage(key, valid);
+  const needChips = valid && (key === "overview" || key === "style");
+  const chipsQ = useBoardPage("chips", needChips);
+  const chips = needChips ? chipsQ.data : undefined;
+  const overviewQ = useBoardPage("overview", valid && key === "chips");
+  const overview = key === "chips" ? overviewQ.data : undefined;
   // 换配色时外壳先改 data-theme 再整页重挂，这里直接读实际生效的那套
   const dark = document.documentElement.dataset.theme !== "light";
   setSkin(dark);
@@ -359,9 +411,12 @@ export function Board() {
       <div className="btabs">
         {TABS.map((t) => <Link key={t.key} to={`/board/${t.key}`} className={t.key === key ? "on" : ""}>{t.label}</Link>)}
       </div>
-      {idx.data && <FindingsPanel f={idx.data.findings} error={idx.data.findings_error} page={key === "overview" ? undefined : key} />}
+      {idx.data && key !== "chips" && <FindingsPanel f={idx.data.findings} error={idx.data.findings_error} page={key === "overview" ? undefined : key} />}
       {q.isLoading && <div className="muted">加载中…</div>}
-      {notBuilt && (
+      {notBuilt && key === "chips" && idx.data?.pages.some((p) => p.key === "overview" && p.version) && (
+        <div className="banner">这次的看板没有生成“筹码与周期”：取数表缺对应分表，或计算没有通过。重新生成后到任务日志看原因。</div>
+      )}
+      {notBuilt && !(key === "chips" && idx.data?.pages.some((p) => p.key === "overview" && p.version)) && (
         <div className="card">
           <div className="ch"><h3>还没有生成看板</h3></div>
           <p className="muted" style={{ margin: 0 }}>
@@ -373,7 +428,8 @@ export function Board() {
         </div>
       )}
       {q.error && !notBuilt && <div className="banner err">{(q.error as Error).message}</div>}
-      {q.data && <PageBody page={q.data} sig={idx.data?.signals ?? undefined} themeKey={String(dark)} />}
+      {q.data && (key === "chips" || needChips) && <ChipsStale pages={idx.data?.pages} />}
+      {q.data && <PageBody page={q.data} chips={chips} overview={overview} sig={idx.data?.signals ?? undefined} themeKey={String(dark)} />}
     </>
   );
 }
