@@ -1,6 +1,7 @@
 """财务数据更新（modules/wb）：在副本上算、备份后替换、失败和断电后恢复、只有数据库也能生成。"""
 
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -200,6 +201,26 @@ def test_build_from_database_only(client, root, tmp_path):
     assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
 
 
+def test_reads_again_after_old_program(client, root):
+    """原程序导入过的取数表，工作台还要再读一次；自己读过的不重复读。"""
+    import duckdb
+
+    path = root / pipeline.WIND
+    refresh(path, dt.date(2026, 12, 22), 1.1)
+    con = duckdb.connect(str(root / pipeline.DB))
+    con.execute("insert into file_log values (?,?,?,?,now()::timestamp)", [hashlib.sha256(path.read_bytes()).hexdigest(), path.name, "Wind取数表", "旧"])
+    con.close()
+    _sources(client, finance_db=root / pipeline.DB)
+    for _ in range(2):
+        info = _run(client, "fin.update")
+        assert info["status"] == "succeeded", (info["error"], info["details"])
+    con = duckdb.connect(str(root / pipeline.DB), read_only=True)
+    days = con.execute("select count(*) from mkt_snap where trade_date='2026-12-22'").fetchone()[0]
+    logs = con.execute("select count(*) from file_log where kind='Wind取数表' and result<>'旧'").fetchone()[0]
+    con.close()
+    assert days > 0 and logs == 1
+
+
 def test_new_columns(client, root):
     """旧取数表没有新列照常导入并自动补列；成交额合计按第 2 行的天数换算成日均。"""
     import duckdb
@@ -215,6 +236,16 @@ def test_new_columns(client, root):
 
     wb = openpyxl.load_workbook(path)
     assert "fin:operating_profit" in [c.value for c in wb["财务"][5]]
+    for page in ("财务", "财务-年报"):  # 其他权益工具：合计、优先股、永续债，报告期跟 C2 走
+        ws = wb[page]
+        cells = [c for c in ws[5] if str(c.value).startswith("fin:other_equity")]
+        assert [ws.cell(4, c.column).value for c in cells] == [
+            "bs_other_equity_instruments", "bs_other_equity_instruments_PRE", "bs_perpetual_debt"]
+        assert all('"rptDate="&TEXT($C$2,"yyyymmdd")' in ws.cell(6, c.column).value for c in cells)
+    ws = wb["财务-年报"]  # 历史年末：报告期在各列第 2 行
+    cells = [c for c in ws[5] if str(c.value).startswith("hist:other_equity")]
+    assert [ws.cell(2, c.column).value.date() for c in cells] == [dt.date(y, 12, 31) for y in range(2020, 2026)]
+    assert all(f'"rptDate="&TEXT({c.column_letter}$2,"yyyymmdd")' in ws.cell(6, c.column).value for c in cells)
     ws = wb["行情"]
     cell = next(c for c in ws[5] if c.value == "mkt:amount_nd")
     assert ws.cell(2, cell.column).value == 120
@@ -224,11 +255,28 @@ def test_new_columns(client, root):
     wb.save(path)
 
     refresh(path, dt.date(2026, 12, 22), 1.1)
+    wb = openpyxl.load_workbook(path)
+    ws = wb.create_sheet("财务")
+    for row in ([], [None, None, dt.datetime(2026, 9, 30)], [], [], ["导入键", None, "fin:other_equity", "fin:other_equity_perp"],
+                ["601398.SH", None, 3000.0, 2500.0], ["600519.SH", None, None, None]):
+        ws.append(row)
+    ws = wb.create_sheet("财务-年报")
+    day = [dt.datetime(y, 12, 31) for y in (2025, 2020, 2025)]
+    for row in ([], [None, None, day[0], day[1], day[2], "未填"], [], [],
+                ["导入键", None, "fin:other_equity", *(f"hist:other_equity:{y}" for y in (2020, 2025, 2021))],
+                ["601398.SH", None, 2900.0, 2000.0, 9.0, 9.0]):
+        ws.append(row)
+    wb.save(path)
     info = _run(client, "fin.update")
     assert info["status"] == "succeeded", (info["error"], info["details"])
     con = duckdb.connect(str(root / pipeline.DB), read_only=True)
     got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m' and trade_date='2026-12-22'").fetchone()
+    other = con.execute("select code, item, value from fin_fact where item like 'other_equity%' and period='2026-09-30' order by item").fetchall()
+    hist = con.execute("select period, value from fin_fact where item='other_equity' and period<'2026-01-01' order by period").fetchall()
     con.close()
+    # 历史列按自己的报告期入库；和 C2 同期的以原列为准；日期填错的不导入
+    assert hist == [(dt.date(2020, 12, 31), 2000.0), (dt.date(2025, 12, 31), 2900.0)]
+    assert other == [("601398.SH", "other_equity", 3000.0), ("601398.SH", "other_equity_perp", 2500.0)]  # 没有的留空，不当 0
     assert got == (3, 6.0)  # 360 万万元 ÷ 60 天 = 6 亿元
 
 
