@@ -488,6 +488,10 @@ export interface components {
         DbRecorded: {
             /** Latest Period */
             latest_period: string | null;
+            /** Latest Mkt */
+            latest_mkt?: string | null;
+            /** Latest Cons */
+            latest_cons?: string | null;
             /** Size */
             size: number;
             /** Fingerprint */
@@ -501,6 +505,10 @@ export interface components {
         DbSeen: {
             /** Latest Period */
             latest_period: string | null;
+            /** Latest Mkt */
+            latest_mkt: string | null;
+            /** Latest Cons */
+            latest_cons: string | null;
             /** Size */
             size: number;
             /** Fingerprint */
