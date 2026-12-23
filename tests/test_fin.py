@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from fin_sample import write_duckdb, write_results
 
-from workbench.modules.fin import valuation
+from workbench.modules.fin import valuation, views
 from workbench.modules.fin.contract import read_results
 from workbench.modules.fin.master import build_master, search
 from workbench.server import create_app
@@ -171,6 +171,10 @@ def test_import_task_and_views(client, tmp_path):
     assert [r["code"] for r in nar][:2] == ["601398.SH", "600519.SH"]  # 总市值↓
 
     q = _rows(client.get("/api/fin/quarterly").json())
+    assert views.beat_tag({"外推/一致预期": 1.1}) == "超预期"  # 旧方式导入的没有误差列，按 5%
+    assert views.beat_tag({"外推/一致预期": 1.1, "外推误差": 0.2}) == "符合预期"
+    assert views.beat_tag({"外推/一致预期": 0.7, "外推误差": 0.2}) == "不及预期"
+    assert views.beat_tag({"外推/一致预期": 1.3, "外推误差": None}) == ""  # 历史不足两年
     assert [r["code"] for r in q] == ["601398.SH", "600519.SH", "600000.SH", "000333.SZ"]
     assert q[0]["name"] == "工商银行"
 

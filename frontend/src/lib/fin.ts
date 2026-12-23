@@ -109,8 +109,8 @@ export function download(name: string, text: string, type = "text/csv;charset=ut
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** 季报跟踪的超预期判断（外推/一致预期 >1.05 / <0.95） */
-export function beatTag(v: Cell): string {
-  if (!isNum(v)) return "";
-  return v > 1.05 ? "超预期" : v < 0.95 ? "不及预期" : "符合预期";
+/** 季报跟踪的超预期判断，与后端 beat_tag 一致：差距超过往年外推误差才算；误差为空（历史不足）不判断，没有这一列按 5% */
+export function beatTag(v: Cell, err: Cell | undefined = 0.05): string {
+  if (!isNum(v) || !isNum(err)) return "";
+  return v > 1 + err ? "超预期" : v < 1 - err ? "不及预期" : "符合预期";
 }

@@ -50,5 +50,8 @@ describe("导出与标签", () => {
     expect(beatTag(0.9)).toBe("不及预期");
     expect(beatTag(1)).toBe("符合预期");
     expect(beatTag(null)).toBe("");
+    expect(beatTag(1.1, 0.2)).toBe("符合预期");
+    expect(beatTag(0.7, 0.2)).toBe("不及预期");
+    expect(beatTag(1.3, null)).toBe("");
   });
 });
