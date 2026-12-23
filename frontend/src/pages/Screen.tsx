@@ -3,7 +3,7 @@
 // “量化策略”页签读的是各策略自己写出的名单，不依赖 wb 结果表，见 components/QuantTab.tsx；
 // 名单范围和默认顺序与《工作台.xlsx》对应页签一致，阈值说明从 meta.json 读。
 import { useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, type ViewPayload } from "../api/fin";
 import { useSystemStatus } from "../api/hooks";
@@ -12,6 +12,8 @@ import { FinTable } from "../components/FinTable";
 import { ImportButton, LastRunNote } from "../components/ImportButton";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "../components/ListView";
 import { QuantTab } from "../components/QuantTab";
+import { ExportsTab } from "../components/Exports";
+import { ParamsTab } from "../components/Params";
 import { ReportsTab } from "../components/Reports";
 import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
@@ -26,6 +28,12 @@ const TABS: { key: FinView; label: string }[] = [
   { key: "quarterly", label: "季报跟踪" },
   { key: "pbroe", label: "PB-ROE双低" },
   { key: "chip", label: "筹码结构" },
+];
+/** 不依赖结果表的页签 */
+const EXTRA = [
+  { key: "reports", label: "报告", body: <ReportsTab /> },
+  { key: "exports", label: "导出", body: <ExportsTab /> },
+  { key: "params", label: "参数", body: <ParamsTab /> },
 ];
 const NARR = ["衰退叙事", "下滑叙事", "平台叙事", "温和成长", "长坡厚雪", "极限叙事", "困境反转", "亏损/特殊"];
 const CHIP_COLS: Col[] = [
@@ -65,7 +73,7 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
 export function Screen() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get("tab") || "low";
-  const quant = tab === "quant", reports = tab === "reports";
+  const quant = tab === "quant", extra = EXTRA.find((t) => t.key === tab);
   const { data: s } = useSystemStatus();
   const app = s?.apps.find((a) => a.id === "screen");
   const meta = useFinMeta();
@@ -103,9 +111,9 @@ export function Screen() {
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
         ))}
         <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
-        <button className={reports ? "on" : ""} onClick={() => setSp({ tab: "reports" })}>报告</button>
+        {EXTRA.map((t) => <button key={t.key} className={t === extra ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>)}
       </div>
-      {quant ? <QuantTab /> : reports ? <ReportsTab /> : noData ? (
+      {quant ? <QuantTab /> : extra ? extra.body : noData ? (
         <div className="card">
           <h3>还没有财务数据</h3>
           <p className="muted" style={{ margin: 0 }}>
@@ -305,7 +313,7 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
         <small>共 {rows.length.toLocaleString()} 只</small>
         <button onClick={() => download(`${label}_${meta.数据日期?.行情快照日 ?? ""}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
       </div>
-      <div className="note">{paramNote(view, meta)} <span className="pill">参数只读 · 来自 wb 元信息</span></div>
+      <div className="note">{paramNote(view, meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link></div>
       {view === "narrative" && <NarrChart rows={base} sel={st.extra} onPick={(n) => set({ extra: st.extra === n ? "" : n })} />}
       <PickBar view={view} pick={pick} />
       <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
@@ -392,7 +400,7 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
         </div>
         <div className="note">
           {date === latest && pb?.本期变动 ? `本期变动：${pb.本期变动}（相对上期 ${pb.相对上期}）。` : ""}
-          {paramNote("pbroe", meta)} <span className="pill">参数只读 · 来自 wb 元信息</span>
+          {paramNote("pbroe", meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link>
         </div>
         <PickBar view="pbroe" pick={pick} />
         <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"

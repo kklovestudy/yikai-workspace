@@ -35,7 +35,7 @@ from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.modules.quant.pipeline import quant_compute, save_holdings
-from workbench.modules.wb.pipeline import fin_build, fin_report, fin_update
+from workbench.modules.wb.pipeline import fin_build, fin_export, fin_params, fin_report, fin_update
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -173,6 +173,26 @@ REGISTRY: dict[str, TaskDef] = {
             "数据库只读",
             requires=("finance_db",),
             params={"kind": "stock 个股，chain 产业链", "target": "股票代码或简称；产业链填申万一级行业或公司分组", "title": "产业链报告标题（可不填）"},
+        ),
+        TaskDef(
+            type="fin.export",
+            label="导出财务数据",
+            group="fin",
+            run=fin_export,
+            description="把财务数据库里的数据导成 Excel，存进工作区 exports/，在财务筛选的“导出”页签下载；数据库只读",
+            requires=("finance_db",),
+            params={"kind": "个股、财务截面、一致预期、行情、全部指标、筹码结构", "target": "个股和一致预期填股票，财务截面填报告期，行情填日期"},
+        ),
+        TaskDef(
+            type="fin.params",
+            label="修改财务参数",
+            group="fin",
+            run=fin_params,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="先在副本上按新参数算一遍，通过检查后才保存《参数设置.xlsx》并更新网页；上一版参数留在工作区 config/",
+            requires=("finance_db",),
+            params={"values": "参数键 → 取值", "biz": "股票 → 商业模式，空的表示去掉"},
         ),
         TaskDef(
             type="quant.compute",

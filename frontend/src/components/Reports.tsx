@@ -46,7 +46,7 @@ export function ReportsTab() {
         {q.error ? <div className="banner err">{(q.error as Error).message}</div>
           : !q.data ? <span className="muted">读取中…</span>
             : !q.data.reports.length ? <span className="muted">还没有报告</span> : (
-              <table className="ft">
+              <table className="ft lt">
                 <thead><tr><th>报告</th><th>类型</th><th>生成时间</th></tr></thead>
                 <tbody>
                   {q.data.reports.map((r) => (

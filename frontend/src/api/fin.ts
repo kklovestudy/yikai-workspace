@@ -28,9 +28,21 @@ export function rowsOf(f: Frame | null | undefined): Row[] {
 
 export type ReportItem = Raw<"ReportItem">;
 export const REPORTS_KEY = [...FIN_KEY, "reports"];
+export const EXPORTS_KEY = [...FIN_KEY, "exports"];
 
 export function useReports() {
   return useQuery({ queryKey: REPORTS_KEY, queryFn: () => api.get<Raw<"ReportList">>("/api/reports") });
+}
+
+export function useExports() {
+  return useQuery({ queryKey: EXPORTS_KEY, queryFn: () => api.get<Raw<"ExportList">>("/api/exports") });
+}
+
+export type FinParams = Raw<"FinParams">;
+export type ParamItem = Raw<"ParamItem">;
+
+export function useFinParams() {
+  return useQuery({ queryKey: [...FIN_KEY, "params"], queryFn: () => api.get<FinParams>("/api/fin/params"), retry: false });
 }
 
 export function useFinMeta() {

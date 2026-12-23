@@ -1,6 +1,7 @@
 """财务数据更新（modules/wb）：在副本上算、备份后替换、失败和断电后恢复、只有数据库也能生成。"""
 
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 from wb_sample import SRC, make_root, refresh
@@ -487,3 +489,77 @@ def test_reports(client, root):
     assert info["status"] == "failed" and "找不到证券" in json.dumps(info, ensure_ascii=False)
     assert _run(client, "fin.report", kind="stock", target="")["status"] == "failed"
     assert _tree(root) == before  # 只读：原文件夹一个字节都不动
+
+
+# ---------------------------------------------------------------- 导出和改参数
+def test_exports(client, root):
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    for kind, target in (("个股", "样本乙"), ("财务截面", ""), ("一致预期", ""), ("行情", "2026-12-04"), ("全部指标", "")):
+        info = _run(client, "fin.export", kind=kind, target=target)
+        assert info["status"] == "succeeded", (kind, info)
+    files_ = {f["name"].split("_")[0]: f["name"] for f in client.get("/api/exports").json()["files"]}
+    assert set(files_) == {"000333.SZ", "财务截面", "一致预期", "行情", "全部指标"}
+    got = client.get(f"/api/exports/{files_['行情']}")
+    rows = list(openpyxl.load_workbook(io.BytesIO(got.content)).active.iter_rows(values_only=True))
+    caps = {r[0]: r[rows[0].index("总市值(亿元)")] for r in rows[1:]}
+    assert caps["000333.SZ"] == 5000  # 两个来源里取 Wind，不是平均
+    for kind, target, why in (("个股", "", "请填写股票"), ("行情", "12月4日", "日期请写成"), ("行情", "2020-01-01", "没有"), ("别的", "", "不认识")):
+        info = _run(client, "fin.export", kind=kind, target=target)
+        assert info["status"] == "failed" and why in json.dumps(info, ensure_ascii=False), info
+    assert client.get("/api/exports/没有.xlsx").status_code == 404
+    assert _tree(root) == before
+
+
+def _params(client):
+    d = client.get("/api/fin/params").json()
+    return {i["key"]: i["value"] for i in d["items"]}, {b["code"]: b["model"] for b in d["biz"]}
+
+
+def test_edit_params(client, root):
+    f = root / pipeline.PARAMS
+    _sources(client, finance_db=root / pipeline.DB)
+    ws = client.app.state.wb.current_workspace()[0]
+    old, before = f.read_bytes(), _tree(root)
+    values, biz = _params(client)
+    assert values["pb_max"] == 1 and biz["600519.SH"] == "品牌消费"
+
+    for bad, why in (({"pb_max": "abc"}, "要填数字"), ({"r_low": 0.2}, "从小到大"), ({"N": 2.5}, "正整数"), ({"xx": 1}, "没有这个参数"), ({}, "没有要改的内容")):
+        info = _run(client, "fin.params", values=bad)
+        assert info["status"] == "failed" and why in json.dumps(info, ensure_ascii=False), info
+    assert "找不到证券" in json.dumps(_run(client, "fin.params", biz={"没有这家": "金融"}), ensure_ascii=False)
+    assert _tree(root) == before
+
+    info = _run(client, "fin.params", values={"pb_max": "3", "rate_auto": "否"}, biz={"样本乙": "品牌消费", "600519.SH": ""})
+    assert info["status"] in ("succeeded", "awaiting_confirm"), info
+    values, biz = _params(client)
+    assert values["pb_max"] == 3 and values["rate_auto"] == "否" and values["r_mid"] == 0.1
+    assert biz["000333.SZ"] == "品牌消费" and "600519.SH" not in biz and biz["300750.SZ"] == "新能源与高端制造"
+    after = _tree(root)
+    assert {k for k in after if after[k] != before.get(k)} == {pipeline.PARAMS.as_posix()}  # 只动了参数表
+    assert (ws / pipeline.PARAMS_BEFORE).read_bytes() == old
+    assert (ws / pipeline.WS_PARAMS).read_bytes() == f.read_bytes()
+    assert client.get("/api/fin/meta").json()["meta"]["参数"]["pb_max"] == 3
+    assert [x["name"] for x in client.get("/api/exports").json()["files"]] == ["工作台.xlsx"]
+    book = openpyxl.load_workbook(f)
+    assert book["参数"]["C2"].font.b and book["商业模式"].data_validations.dataValidation
+
+
+def test_params_kept_when_calc_fails(client, root, monkeypatch):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    real = pipeline._command
+    monkeypatch.setattr(pipeline, "_command", lambda r, mode, args=None: real(r, mode, args) if mode == "params" else [sys.executable, "-c", "raise SystemExit(1)"])
+    assert _run(client, "fin.params", values={"pb_max": 3})["status"] == "failed"
+    assert _tree(root) == before
+
+
+def test_params_without_folder(client, sample, tmp_path):
+    """数据库单独放时，参数存在工作区。"""
+    db = tmp_path / "单独" / "finance.duckdb"
+    db.parent.mkdir()
+    shutil.copyfile(sample / pipeline.DB, db)
+    _sources(client, finance_db=db)
+    assert _run(client, "fin.params", values={"pb_max": 2})["status"] in ("succeeded", "awaiting_confirm")
+    assert _params(client)[0]["pb_max"] == 2
+    assert [p.name for p in db.parent.iterdir()] == [db.name]

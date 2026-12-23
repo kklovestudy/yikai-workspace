@@ -63,3 +63,6 @@
 .fin .pickbar .names button { padding: 2px 6px; font-size: 12px; }
 .fin table.ft input.pick { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; }
 .fin table.ft input.pick:disabled { cursor: default; }
+
+/* 文字为主的表：全部靠左 */
+.fin table.ft.lt th, .fin table.ft.lt td { text-align: left; }

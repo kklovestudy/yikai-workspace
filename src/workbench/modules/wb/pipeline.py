@@ -22,7 +22,7 @@ from pathlib import Path
 from workbench.modules.fin import dbguard
 from workbench.modules.fin.contract import META_FILE, Results, quality_warnings, read_results
 from workbench.modules.fin.pipeline import ingest, prev_state
-from workbench.modules.wb import files
+from workbench.modules.wb import files, params
 from workbench.sources.excel import check_excel_busy
 from workbench.utils.fileio import atomic_write_text
 
@@ -35,8 +35,10 @@ BOOK = "工作台.xlsx"
 INBOX = "收件箱"
 # 工作区里的参数副本：换电脑时随工作区走，不用再单独复制参数表
 WS_PARAMS = Path("config") / "财务参数.xlsx"
-# 报告放在工作区，换电脑时跟着走
-REPORTS = "reports"
+PARAMS_BEFORE = Path("config") / "财务参数_上一版.xlsx"
+# 报告和导出放在工作区，换电脑时跟着走
+REPORTS, EXPORTS = "reports", "exports"
+EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构")
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52}
 
 
@@ -239,40 +241,116 @@ def fin_build(ctx) -> None:
         if any("新一期调仓已建档" in t for t in lines):
             ctx.log("新一期 PB-ROE 调仓只算进了网页，没有写回数据库；点“更新财务数据”才会正式存档", "warn")
         res = _results(ctx, root, None)
+        _keep_book(ctx, root)
         source = {**_source(lay, root / DB, res), "fingerprint": fp}
         ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def fin_report(ctx) -> None:
-    """生成个股或产业链报告。只读数据库，结果写进工作区 reports/，同一天重复生成会覆盖。"""
+def _produce(ctx, mode: str, args: dict, made: str, dest: str, what: str) -> None:
+    """只读数据库生成一个文件，放进工作区。"""
     from workbench.workspace import runtime_dir
 
-    args = {k: str(ctx.params.get(k) or "").strip() for k in ("kind", "target", "title")}
-    if args["kind"] not in ("stock", "chain") or not args["target"]:
-        raise _blocked("请填写股票，或行业、公司分组")
     lay = _database(ctx)
-    base = runtime_dir(ctx.workspace_id) / "cache" / "fin-report"
+    base = runtime_dir(ctx.workspace_id) / "cache" / f"fin-{mode}"
     shutil.rmtree(base, ignore_errors=True)  # 同组任务不会同时跑
     root = base / ctx.run_id
     try:
         _copy_params(ctx, lay, root)
-        ctx.progress(15, "计算并生成报告")
+        ctx.progress(15, what)
         ctx.check_cancel()
-        _run_core(ctx, root, "report", args, lay.db)
-        out = next(iter((root / "报告").glob("*.html")), None)
+        _run_core(ctx, root, mode, args, lay.db)
+        out = next((p for p in (root / made).iterdir() if p.is_file()), None)
         if not out:
-            raise _blocked("没有生成报告，看日志")
-        dst = ctx.workspace / REPORTS / out.name
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(f".{dst.name}.tmp")
-        shutil.copyfile(out, tmp)
-        os.replace(tmp, dst)
+            raise _blocked("没有生成文件，看日志")
+        _deliver(out, ctx.workspace / dest / out.name)
         ctx.set_summary(out.stem)
         ctx.progress(100, "完成")
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+
+def _deliver(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _keep_book(ctx, root: Path) -> None:
+    """这次算出的《工作台.xlsx》在工作区留一份，内容和网页一致。"""
+    try:
+        _deliver(root / BOOK, ctx.workspace / EXPORTS / BOOK)
+    except OSError as e:
+        ctx.log(f"{EXPORTS}/{BOOK} 没有更新，可能正在 Excel 里打开：{e}", "warn")
+
+
+def fin_report(ctx) -> None:
+    """生成个股或产业链报告，存进工作区 reports/，同一天重复生成会覆盖。"""
+    args = {k: str(ctx.params.get(k) or "").strip() for k in ("kind", "target", "title")}
+    if args["kind"] not in ("stock", "chain") or not args["target"]:
+        raise _blocked("请填写股票，或行业、公司分组")
+    _produce(ctx, "report", args, "报告", REPORTS, "计算并生成报告")
+
+
+def fin_export(ctx) -> None:
+    """把数据库里的数据导成 Excel，存进工作区 exports/。"""
+    args = {k: str(ctx.params.get(k) or "").strip() for k in ("kind", "target")}
+    if args["kind"] not in EXPORT_KINDS:
+        raise _blocked(f"不认识的导出类型：{args['kind']}")
+    if args["kind"] == "个股" and not args["target"]:
+        raise _blocked("请填写股票")
+    _produce(ctx, "export", args, "导出", EXPORTS, "读取数据库并写 Excel")
+
+
+def fin_params(ctx) -> None:
+    """改参数并重新计算。先改副本，算完、检查通过后才替换《参数设置.xlsx》，上一版留在工作区。"""
+    from workbench.workspace import runtime_dir
+
+    lay = _database(ctx)
+    keep = ctx.workspace / WS_PARAMS
+    live = lay.params or keep
+    try:
+        values, biz = params.check(live, ctx.params.get("values") or {}, ctx.params.get("biz") or {})
+    except params.ParamError as e:
+        raise _blocked("参数没有保存", e.args[0]) from e
+    _check_closed([live, keep])
+    base = runtime_dir(ctx.workspace_id) / "cache" / "fin-build"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True, exist_ok=True)
+    short = files.need_space(base, int(lay.db.stat().st_size * 1.3) + 200_000_000)
+    if short:
+        raise _blocked(short)
+    root = base / ctx.run_id
+    try:
+        ctx.progress(3, "复制财务数据库")
+        _copy_db(lay, root)
+        _copy_params(ctx, lay, root)
+        before = files.signature(live)
+        _run_core(ctx, root, "params", {"values": values, "biz": biz})
+        fp = dbguard.fingerprint(root / DB)
+        ctx.progress(10, "按新参数计算")
+        _run_core(ctx, root, "build")
+        res = _results(ctx, root, None)
+        ctx.check_cancel()
+        _check_closed([live, keep])
+        if files.signature(live) != before:
+            raise _blocked(f"计算期间 {live.name} 又被改过，没有覆盖它，请重新保存")
+        if live.is_file():
+            _deliver(live, ctx.workspace / PARAMS_BEFORE)
+        _deliver(root / PARAMS, live)
+        if live != keep:
+            _deliver(root / PARAMS, keep)
+        ctx.log(f"参数已保存；上一版在工作区 {PARAMS_BEFORE.as_posix()}")
+        _keep_book(ctx, root)
+        source = {**_source(lay, root / DB, res), "fingerprint": fp}
+        ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def _items(lay: Layout, root: Path, wind: Path, sent: dict[Path, files.Sig]) -> list[files.Item]:
@@ -346,6 +424,7 @@ def fin_update(ctx) -> None:
             )
         for d in doubts:
             ctx.log(f"已按要求忽略：{d}", "warn")
+        _keep_book(ctx, root)
         ingest(ctx, res, _source(lay, root / DB, res), [])
 
         ctx.check_cancel()
