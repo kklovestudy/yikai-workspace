@@ -5,8 +5,8 @@
 | 视图 | 名单范围 | 默认排序 |
 | --- | --- | --- |
 | low 低估 | 纳入筛选（剔除 ST） | 低估命中数↓，净现金/总市值↓ |
-| real 兑现型 | 纳入筛选 | 兑现型_我的规则↓，满足条件数↓，|L/E3_mid−1|↑；另附近 7 年兑现率 |
-| narrative 叙事反算 | mode_mid 非空（含 ST） | 总市值↓ |
+| real 兑现型 | 纳入筛选 | 兑现型_我的规则↓，满足条件数↓，|L/E3−1|↑；另附近 7 年兑现率 |
+| narrative 叙事反算 | 求解 非空（含 ST） | 总市值↓ |
 | quarterly 季报跟踪 | 全部 | 报告期↓，外推/一致预期↓ |
 | pbroe PB-ROE | 历史档案 + 当期页（待建档、实时监测、剔除） | 调仓日↓，组别，PB分位↑ |
 
@@ -52,6 +52,14 @@ def _read_json(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _with_rate(main: pd.DataFrame) -> pd.DataFrame:
+    """旧结果没有“适用折现率”那几列：当时一律用 10%（中档），照原样补上，页面不用分两种情况。"""
+    if "L/E3" in main:
+        return main
+    mid = {"L/E3": main["L/E3_mid"], "求解": main["mode_mid"], "L": main.get("L_mid"), "折现率": None, "杜邦类型": None}
+    return main.assign(**mid)
+
+
 class FinData:
     """从工作区数据集的当前版本读取；没有快照时抛 NoData。"""
 
@@ -76,7 +84,8 @@ class FinData:
                     "还没有读取财务结果：到任务中心运行「读取财务结果」，或在财务筛选页点“读取”"
                 )
             return None
-        return _read_parquet(str(p / DATA_FILE))
+        t = _read_parquet(str(p / DATA_FILE))
+        return _with_rate(t) if name == "个股主表" else t
 
     def meta(self) -> dict:
         p = self._path(META_DATASET)
@@ -112,7 +121,7 @@ def low_view(main: pd.DataFrame) -> pd.DataFrame:
 
 def real_view(main: pd.DataFrame, real: pd.DataFrame) -> tuple[pd.DataFrame, list[int]]:
     rv = (main[main["纳入筛选"] == 1] if "纳入筛选" in main else main).copy()
-    rv["_d"] = (rv["L/E3_mid"] - 1).abs()
+    rv["_d"] = (rv["L/E3"] - 1).abs()
     rv = rv.sort_values(
         ["兑现型_我的规则", "兑现型_满足条件数", "_d"],
         ascending=[False, False, True],
@@ -126,7 +135,7 @@ def real_view(main: pd.DataFrame, real: pd.DataFrame) -> tuple[pd.DataFrame, lis
 
 
 def narrative_view(main: pd.DataFrame) -> pd.DataFrame:
-    nv = main[main["mode_mid"].fillna("") != ""]
+    nv = main[main["求解"].fillna("") != ""]
     return nv.sort_values("market_cap", ascending=False, kind="mergesort")
 
 

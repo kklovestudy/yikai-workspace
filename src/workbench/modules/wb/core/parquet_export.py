@@ -26,6 +26,7 @@ SCHEMA_VERSION = 1
 # 个股主表列（附录 B.2），另加 纳入筛选、预测PE、is_st 方便工作台复现“低估/兑现型”页
 MASTER = ["code", "name", "sw_l1", "商业模式", "market_cap", "PB", "动态PE", "预测PE", "equity_parent",
           "E0", "E1", "E2", "E3", "分歧度", "L_low", "L_mid", "L_high", "L/E3_low", "L/E3_mid", "L/E3_high", "L/E0",
+          "杜邦类型", "折现率", "L", "L/E3", "求解",
           "过渡期年化增速", "mode_mid", "叙事类型", "L/E3_兑现折扣", "兑现率_中位数", "兑现率_最差", "兑现率_±10%内占比",
           "兑现率_样本年数", "亏损年数", "业绩波动率", "cash", "trading_fin_assets", "lt_loan", "bonds_payable",
           "bs_period", "净现金", "净现金/总市值", "分红率", "预测股息率", "股息率TTM",
@@ -269,6 +270,7 @@ def export(con, p, m, rd, qt, meta, fin_period, fin_cov, rev, chip_r, tables, xl
         "基准年": meta["base"],
         "E1~E3年份": [y1, y2, y3],
         "一致预期折扣": meta.get("haircut"),
+        "首期折现年数": meta.get("t1"),
         "PB-ROE": {
             "最近建档调仓日": rev.get("latest_arch") if isinstance(rev, dict) else None,
             "最近调仓日": rev.get("last_formation") if isinstance(rev, dict) else None,

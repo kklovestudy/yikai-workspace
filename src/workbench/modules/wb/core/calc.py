@@ -150,6 +150,48 @@ def payout_ratio(m: pd.DataFrame, base: int) -> pd.Series:
     return r.clip(upper=1)
 
 
+def first_period(p: Params, mkt_date: dt.date | None, y1: int) -> float:
+    """E1 折现几年。按行情日到 E1 当年年底的实际年数；次年 1-4 月年底已过，略小于 0，和年底前连续。"""
+    if not p.yes("t1_auto") or mkt_date is None:
+        return float(p["t1"])
+    return min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0)
+
+
+def business_type(con, p: Params) -> pd.DataFrame:
+    """按近几年年报分杜邦类型和折现率档。
+
+    杜邦类型：净利率、资产周转率、权益乘数各取近几年中位数，看在全部非金融公司里哪一项的百分位最高。只作标签。
+    折现率档只看稳定性和盈利能力：low = 每年 ROE 都高且波动小；high = 有过亏损、净资产为负或 ROE 大起大落；其余 mid。
+    """
+    n = int(p["rate_years"])
+    a = fin_wide(con, ["revenue", "net_profit_parent", "total_assets", "equity_parent"])
+    a = a[a["q"] == 4].reindex(columns=["code", "year", "revenue", "net_profit_parent", "total_assets", "equity_parent"])
+    a = a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"])
+    prev = a[["code", "year", "total_assets", "equity_parent"]].assign(year=a["year"] + 1)
+    a = a.merge(prev, on=["code", "year"], how="left", suffixes=("", "_0"))
+    assets, equity = ((a[c] + a[f"{c}_0"]) / 2 for c in ("total_assets", "equity_parent"))
+    a["净利率"] = a["net_profit_parent"] / positive(a["revenue"])
+    a["资产周转率"] = a["revenue"] / positive(assets)
+    a["权益乘数"] = assets / positive(equity)
+    a["ROE"] = a["net_profit_parent"] / positive(equity)
+    a["坏年份"] = (a["net_profit_parent"] < 0) | (equity <= 0)
+    a = a[a["year"] > a.groupby("code")["year"].transform("max") - n]
+    g = a.groupby("code")
+    d = g[["净利率", "资产周转率", "权益乘数", "ROE"]].median()
+    d["最差"], d["波动"], d["坏年份"] = g["ROE"].min(), g["ROE"].std() / positive(d["ROE"]), g["坏年份"].any()
+    enough = (g["ROE"].count() >= n - 1) | (d["坏年份"] & (g.size() >= n - 1))
+    ind = con.execute("select code, sw_l1 from security").df().set_index("code")["sw_l1"].reindex(d.index)
+    fin = ind.isin(p.financial_industries)
+    names = {"净利率": "高净利率", "资产周转率": "高周转", "权益乘数": "高杠杆"}
+    rank = d.loc[enough & ~fin, list(names)].rank(pct=True).dropna()
+    d["杜邦类型"] = rank.idxmax(axis=1).map(names) if len(rank) else None
+    d.loc[fin, "杜邦类型"] = "金融"
+    low = (d["最差"] >= float(p["rate_low_roe"])) & (d["波动"] <= float(p["rate_low_cv"])) & ~d["坏年份"]
+    high = d["坏年份"] | (d["波动"] > float(p["rate_high_cv"]))
+    d["折现率档"] = np.where(enough & ~fin & low, "low", np.where(enough & ~fin & high, "high", "mid"))
+    return d[["杜邦类型", "折现率档"]].reset_index()
+
+
 # ================================================================ 主表：估值 + 叙事 + 筛选
 def master(con, p: Params) -> dict:
     sec = con.execute("select code, name, sw_l1, is_st, list_date from security where coalesce(active, true)").df()
@@ -191,17 +233,23 @@ def master(con, p: Params) -> dict:
     m.loc[m[f"np_std_{y3}"] <= 0, "分歧度"] = np.nan
     m["动态PE"] = np.where(E1 > 0, V / E1, np.nan)
 
-    N, t1, g = int(p["N"]), float(p["t1"]), float(p["g"])
+    N, t1, g = int(p["N"]), first_period(p, mkt_date, y1), float(p["g"])
+    m = m.merge(business_type(con, p), on="code", how="left")
+    tier = m["折现率档"].fillna("mid") if p.yes("rate_auto") else pd.Series("mid", index=m.index)
+    m["折现率"] = tier.map(p.rates)
     for tag, r in p.rates.items():
         L, mode = dcf.solve_L(V, E1, E2, E3, r, g, N, t1)
         m[f"L_{tag}"] = L
         m[f"mode_{tag}"] = mode
         m[f"L/E3_{tag}"] = np.where(E3 > 0, L / E3, np.nan)
-    m["L/E0"] = np.where(m["E0"] > 0, m["L_mid"] / m["E0"], np.nan)
-    m["过渡期年化增速"] = np.where((E3 > 0) & (m["L_mid"] > 0), (m["L_mid"] / E3) ** (1 / N) - 1, np.nan)
+    # 判断一律用每家公司适用的折现率；三档结果都留着作对照
+    m["L"], m["求解"] = dcf.solve_L(V, E1, E2, E3, m["折现率"], g, N, t1)
+    m["L/E3"] = np.where(E3 > 0, m["L"] / E3, np.nan)
+    m["L/E0"] = np.where(m["E0"] > 0, m["L"] / m["E0"], np.nan)
+    m["过渡期年化增速"] = np.where((E3 > 0) & (m["L"] > 0), (m["L"] / E3) ** (1 / N) - 1, np.nan)
     th = [float(p[f"nt_{i}"]) for i in range(5)]
     m["叙事类型"] = [dcf.narrative(le, e0, e1, md, th) for le, e0, e1, md in
-                   zip(m["L/E3_mid"], m["E0"], E1, m["mode_mid"])]
+                   zip(m["L/E3"], m["E0"], E1, m["求解"])]
     m["商业模式"] = m["code"].map(p.biz_models).fillna("")
 
     # ---- 估值类
@@ -226,23 +274,23 @@ def master(con, p: Params) -> dict:
 
     # 兑现折扣版 L/E3：E1..E3 × 个股历史兑现率中位数（限制在 0.5–1.2）
     disc = m["兑现率_中位数"].clip(0.5, 1.2).where(m["兑现率_样本年数"] >= int(p["my_min_years"]))
-    Ld, md = dcf.solve_L(V, E1 * disc, E2 * disc, E3 * disc, p.rates["mid"], g, N, t1)
+    Ld, md = dcf.solve_L(V, E1 * disc, E2 * disc, E3 * disc, m["折现率"], g, N, t1)
     m["L/E3_兑现折扣"] = np.where((E3 * disc) > 0, Ld / (E3 * disc), np.nan)
 
     # ---- 兑现型：模板规则
     m["兑现型_模板规则"] = (
         m["动态PE"].between(float(p["tpl_pe_min"]), float(p["tpl_pe_max"]))
-        & m["L/E3_mid"].between(float(p["tpl_le3_min"]), float(p["tpl_le3_max"]))
+        & m["L/E3"].between(float(p["tpl_le3_min"]), float(p["tpl_le3_max"]))
         & (m["E0"] > 0) & (E1 >= m["E0"] * float(p["tpl_e1e0_min"]))
         & (m["分歧度"].isna() | (m["分歧度"] <= float(p["tpl_div_max"])))
-        & (m["mode_mid"] == "geo"))
+        & (m["求解"] == "geo"))
     # ---- 兑现型：我的规则（L/E3 + 兑现率 + 波动率）
-    c_le3 = m["L/E3_mid"].between(float(p["my_le3_min"]), float(p["my_le3_max"]))
+    c_le3 = m["L/E3"].between(float(p["my_le3_min"]), float(p["my_le3_max"]))
     c_real = (m["兑现率_样本年数"] >= int(p["my_min_years"])) & (m["兑现率_中位数"] >= float(p["my_real_med_min"])) \
         & (m["兑现率_最差"] >= float(p["my_real_worst_min"]))
     c_vol = m["业绩波动率"] <= float(p["my_vol_max"])
     m["条件_L/E3"], m["条件_兑现率"], m["条件_波动率"] = c_le3, c_real, c_vol
-    m["兑现型_我的规则"] = c_le3 & c_real & c_vol & (m["mode_mid"] == "geo")
+    m["兑现型_我的规则"] = c_le3 & c_real & c_vol & (m["求解"] == "geo")
     m["兑现型_满足条件数"] = c_le3.astype(int) + c_real.astype(int) + c_vol.astype(int)
 
     # ---- 低估命中
@@ -258,7 +306,7 @@ def master(con, p: Params) -> dict:
         m["纳入筛选"] = True
 
     meta = {"mkt_date": mkt_date, "cons_date": cons_date, "base": base, "years": (y1, y2, y3),
-            "haircut": hc}
+            "haircut": hc, "t1": t1}
     return {"master": m, "real_detail": real_detail, "meta": meta}
 
 

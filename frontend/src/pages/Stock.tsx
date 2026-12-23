@@ -165,7 +165,7 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
             <Kpi v={fmt(pick("PB"), "x")} label="PB（总市值 ÷ 最新归母净资产）" asof={basis} tip={snapTip("PB", "x")} />
             <Kpi v={fmt(pick("动态PE"), "x1")} label={`动态PE（÷ ${d.meta["E1~E3年份"]?.[0] ?? ""}E）`} asof={withE} tip={snapTip("动态PE", "x1")} />
             <Kpi v={fmt(pick("预测股息率"), "pct")} label="预测股息率" asof={withE} tip={snapTip("预测股息率", "pct")} />
-            <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3_mid"], "x")}`} asof={`快照 ${date ?? "-"}`} />
+            <Kpi v={String(m.叙事类型 || "-")} label={`叙事类型 · L/E3 ${fmt(m["L/E3"], "x")}`} asof={`快照 ${date ?? "-"}`} />
           </>
         ) : (
           <small className="muted">{s.market === "HK" ? "纯港股不在财务工作台结果表里：财务序列和一致预期 PE 等二期接入财务数据库后补上；现在可看行情与公网 PE-TTM、筹码结构和研究一页纸。" : "财务工作台结果表里没有这只股票。"}</small>
@@ -274,7 +274,10 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
             <dt>E1–E3（{y1}–{y3}E）</dt>
             <dd>{[m.E1, m.E2, m.E3].map((x) => fmt(x, "yi")).join(" / ")} 亿</dd>
             {kv("分歧度", m.分歧度, "pct")}
-            {kv("隐含L 10%（亿）", m.L_mid, "yi")}
+            {kv("杜邦类型", m.杜邦类型 ?? null, "text")}
+            {kv("适用折现率", m.折现率 ?? null, "pct")}
+            {kv("隐含L（亿）", m.L, "yi")}
+            {kv("L/E3", m["L/E3"], "x")}
             <dt>L/E3（8/10/12%）</dt>
             <dd>{[m["L/E3_low"], m["L/E3_mid"], m["L/E3_high"]].map((x) => fmt(x, "x")).join(" / ")}</dd>
             {kv("过渡期年化增速", m.过渡期年化增速, "pct")}

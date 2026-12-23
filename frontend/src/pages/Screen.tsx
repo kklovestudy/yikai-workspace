@@ -44,9 +44,9 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
     case "low":
       return `低估四项：PB < ${p.pb_max} · 净现金/总市值 ≥ ${pct(p.netcash_min)} · 预测股息率 ≥ ${pct(p.fdy_min)} · 预测PE 在 ${p.fpe_min}~${p.fpe_max} 倍；剔除 ST`;
     case "real":
-      return `我的规则：L/E3(10%) ∈ [${p.my_le3_min}, ${p.my_le3_max}]，近 ${p.my_years} 年兑现率中位数 ≥ ${pct(p.my_real_med_min)} 且最差 ≥ ${pct(p.my_real_worst_min)}（至少 ${p.my_min_years} 年样本），业绩波动率 ≤ ${p.my_vol_max}。模板规则：动态PE ${p.tpl_pe_min}~${p.tpl_pe_max}、L/E3 ${p.tpl_le3_min}~${p.tpl_le3_max}、E1 ≥ ${p.tpl_e1e0_min}×E0、分歧度 ≤ ${pct(p.tpl_div_max)}`;
+      return `我的规则：L/E3（按各公司适用的折现率）∈ [${p.my_le3_min}, ${p.my_le3_max}]，近 ${p.my_years} 年兑现率中位数 ≥ ${pct(p.my_real_med_min)} 且最差 ≥ ${pct(p.my_real_worst_min)}（至少 ${p.my_min_years} 年样本），业绩波动率 ≤ ${p.my_vol_max}。模板规则：动态PE ${p.tpl_pe_min}~${p.tpl_pe_max}、L/E3 ${p.tpl_le3_min}~${p.tpl_le3_max}、E1 ≥ ${p.tpl_e1e0_min}×E0、分歧度 ≤ ${pct(p.tpl_div_max)}`;
     case "narrative":
-      return `市值反推终局利润 L：E1~E3 一致预期 → ${p.N} 年等比过渡 → 永续（g=${p.g}）；折现率 ${pct(p.r_low)} / ${pct(p.r_mid)} / ${pct(p.r_high)}；mode_mid 为空的不参与（含 ST）`;
+      return `市值反推终局利润 L：E1~E3 一致预期 → ${p.N} 年等比过渡 → 永续（g=${p.g}）；折现率：近 ${p.rate_years ?? 5} 年 ROE 稳定且较高的 ${pct(p.r_low)}，有过亏损或大起大落的 ${pct(p.r_high)}，其余和金融 ${pct(p.r_mid)}；求解为空的不参与（含 ST）`;
     case "quarterly":
       return `最新报告期；外推全年 = 今年累计 + 去年剩余季度利润 × √今年累计同比倍数；与一致预期的差距超过这家公司往年的外推误差，才记为超预期或不及预期。完成度 = YTD 归母 ÷ 当年一致预期`;
     case "pbroe": {
@@ -143,14 +143,15 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
         { key: "命中_预测股息率", label: "股息率", fmt: "flag" }, { key: "命中_预测PE", label: "预测PE", fmt: "flag" },
         { key: "低估命中数", label: "命中数", fmt: "int" },
         { key: "叙事类型", label: "叙事类型", fmt: "text" },
-        { key: "L/E3_mid", label: "L/E3(10%)", fmt: "x" }, { key: "兑现率_中位数", label: "兑现率中位数", fmt: "pct" }];
+        { key: "折现率", label: "折现率", fmt: "pct" }, { key: "L/E3", label: "L/E3", fmt: "x" }, { key: "兑现率_中位数", label: "兑现率中位数", fmt: "pct" }];
     case "real":
       return [...head, { key: "商业模式", label: "商业模式", fmt: "text" }, mcap,
         { key: "动态PE", label: "动态PE", fmt: "x" },
         { key: "E0", label: `${base}A`, fmt: "yi" }, { key: "E1", label: `${y1}E`, fmt: "yi" },
         { key: "E2", label: `${y2}E`, fmt: "yi" }, { key: "E3", label: `${y3}E`, fmt: "yi" },
         { key: "分歧度", label: "分歧度", fmt: "pct" },
-        { key: "L/E3_mid", label: "L/E3(10%)", fmt: "x" },
+        { key: "杜邦类型", label: "杜邦类型", fmt: "text", tip: "净利率、资产周转率、权益乘数中，近五年在非金融公司里相对最突出的一项；只作标签" },
+        { key: "折现率", label: "折现率", fmt: "pct" }, { key: "L/E3", label: "L/E3", fmt: "x", tip: "按这家公司适用的折现率" },
         { key: "兑现率_中位数", label: "兑现率中位数", fmt: "pct" }, { key: "兑现率_最差", label: "兑现率最差", fmt: "pct" },
         { key: "兑现率_样本年数", label: "样本年数", fmt: "int" }, { key: "业绩波动率", label: "业绩波动率", fmt: "x" },
         { key: "条件_L/E3", label: "L/E3", fmt: "flag" }, { key: "条件_兑现率", label: "兑现率", fmt: "flag" },
@@ -162,11 +163,12 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
       return [...head, mcap,
         { key: "E0", label: `${base}A`, fmt: "yi" }, { key: "E1", label: `${y1}E`, fmt: "yi" },
         { key: "E3", label: `${y3}E`, fmt: "yi" }, { key: "动态PE", label: "动态PE", fmt: "x" },
-        { key: "L_mid", label: "隐含L(10%)", fmt: "yi" },
+        { key: "杜邦类型", label: "杜邦类型", fmt: "text" }, { key: "折现率", label: "折现率", fmt: "pct" },
+        { key: "L", label: "隐含L", fmt: "yi" }, { key: "L/E3", label: "L/E3", fmt: "x", tip: "按这家公司适用的折现率" },
         { key: "L/E3_low", label: "L/E3 8%", fmt: "x" }, { key: "L/E3_mid", label: "L/E3 10%", fmt: "x" },
         { key: "L/E3_high", label: "L/E3 12%", fmt: "x" }, { key: "L/E0", label: "L/E0", fmt: "x" },
         { key: "过渡期年化增速", label: "过渡期增速", fmt: "pct" },
-        { key: "mode_mid", label: "求解", fmt: "text" }, { key: "叙事类型", label: "叙事类型", fmt: "text" },
+        { key: "求解", label: "求解", fmt: "text" }, { key: "叙事类型", label: "叙事类型", fmt: "text" },
         { key: "兑现型_模板规则", label: "模板规则", fmt: "flag" }];
     case "quarterly":
       return [...head, { key: "period", label: "报告期", fmt: "date" },
