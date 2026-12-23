@@ -1,4 +1,4 @@
-// 名单页右上角的读取按钮，和上次读取失败时的提示。
+// 名单页右上角的任务按钮，和上次没有完成时的提示。
 import { Link } from "react-router-dom";
 import { useTaskAction, useTasks } from "../api/hooks";
 
@@ -8,13 +8,13 @@ export function ImportButton({ task, label, tip }: { task: string; label: string
   const t = tasks?.types.find((x) => x.type === task);
   const run = t?.active_run ? tasks?.runs.find((r) => r.id === t.active_run) : undefined;
   const busy = !!run && (run.status === "queued" || run.status === "running");
-  const reason = t?.disabled_reason ?? (run ? "上一次读取还没结束" : null);
+  const reason = t?.disabled_reason ?? (run ? "上一次还没结束" : null);
   return (
     <span className="row">
       <button className="pri" disabled={!t || !!reason || action.isPending}
         title={reason ?? tip}
         onClick={() => action.mutate({ kind: "run", task })}>
-        {busy ? `读取中 ${Math.round(run!.progress)}%` : label}
+        {busy ? `处理中 ${Math.round(run!.progress)}%` : label}
       </button>
       {run?.status === "awaiting_confirm" && <Link to="/tasks">有警告等待确认 →</Link>}
       {action.error && <span className="err-text">{(action.error as Error).message}</span>}
@@ -28,7 +28,7 @@ export function LastRunNote({ task }: { task: string }) {
   if (!last || last.status !== "failed") return null;
   return (
     <div className="banner err">
-      <b>上次读取没有完成</b>
+      <b>上次没有完成</b>
       <span>{last.message}{last.details.length ? `：${last.details.slice(0, 2).join("；")}` : ""}。当前数据仍是上一份。</span>
       <span className="sp"><Link to="/tasks">看日志 →</Link></span>
     </div>

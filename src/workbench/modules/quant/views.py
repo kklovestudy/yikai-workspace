@@ -29,7 +29,7 @@ def current_info(store, sid: str) -> dict[str, Any] | None:
 def reminder(info: dict[str, Any], today: dt.date) -> str:
     """该更新名单时的提醒，不用更新时是空串。月底最后一个交易日之后还没有新名单，就提醒一次。"""
     if today.isoformat() >= info["next_rebalance"]:
-        return f"已到调仓日 {info['next_rebalance']}，请更新数据并重新生成名单"
+        return f"已到调仓日 {info['next_rebalance']}，请更新财务数据，再点“计算名单”"
     day = today.replace(day=1) - dt.timedelta(days=1)
     while not is_trading_day(day):
         day -= dt.timedelta(days=1)
@@ -45,7 +45,7 @@ def strategy_payload(store, sid: str) -> dict[str, Any]:
     # 先从已有的策略里找，请求里的 id 不直接拼路径
     p = store.current_path(PREFIX + sid) if sid in strategy_ids(store) else None
     if not p:
-        raise NoData("还没有读取这个策略的结果：先运行策略生成名单，再点“读取策略结果”")
+        raise NoData("还没有这个策略的名单，先点“计算名单”")
     info = json.loads((p / INFO_FILE).read_text(encoding="utf-8"))
     m = store.info(PREFIX + sid).manifest
     return {

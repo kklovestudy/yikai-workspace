@@ -88,12 +88,12 @@ export function Screen() {
         </div>
         <div className="fbar">
           {quant
-            ? <ImportButton key="quant" task="quant.import" label="读取策略结果" tip="读取量化策略目录里各策略写出的名单，不会运行策略" />
+            ? <ImportButton key="quant" task="quant.compute" label="计算名单" tip="用财务数据库按各策略的规则重新选股。不是调仓日时持仓不动，只提示会换谁" />
             : <ImportButton key="fin" task="fin.import" label="读取财务结果" tip="读取 wb 导出的 Parquet 结果表（导出/工作台结果）" />}
         </div>
       </div>
       {!quant && <DegradeBanner app={app} />}
-      <LastRunNote task={quant ? "quant.import" : "fin.import"} />
+      <LastRunNote task={quant ? "quant.compute" : "fin.import"} />
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
