@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from workbench.modules.quant import cadence
+
 YI = 1e8
 MIN_COVER = 0.9  # 行情、当期财报至少覆盖在市股票的这个比例，否则多半是只刷新了一部分
 
@@ -90,10 +92,12 @@ def quarter_text(k: int) -> str:
 
 
 def due_quarter(date: dt.date) -> int:
-    """到 date 所在月底，法定应已披露到哪个季度（年 × 4 + 0～3）。"""
-    if date.month <= 3:
-        return date.year * 4 - 2  # 上年三季报
-    return date.year * 4 + (0 if date.month <= 7 else 1 if date.month <= 9 else 2)
+    """到 date 为止，应当已披露到哪个季度（年 × 4 + 0～3）。
+
+    披露截止日是 4、8、10 月底。月底逢周末时，当月最后一个交易日就按已到截止日算，因为正式调仓就在这一天；
+    截止日之前不要求当期财报，例如 4 月中旬只要求上年三季报。"""
+    done = [k for m, k in ((4, 0), (8, 1), (10, 2)) if date >= cadence.planned(date.year, m)]
+    return date.year * 4 + (done[-1] if done else -2)
 
 
 def check_reports(con, date: dt.date) -> None:
