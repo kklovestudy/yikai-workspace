@@ -84,11 +84,13 @@ def cmd_update(args):
             dst = paths.ARCHIVE / f"{dt.date.today():%Y%m%d}_{f.name}"
             shutil.move(str(f), str(dst))
 
-    # 3) 新股/退市 → 重建取数表
-    if universe_changed or not tpl.exists() or args.rebuild_template:
-        _p("③ 证券列表有变化，重建 Wind 取数表 …")
+    # 3) 新股/退市、或有新列 → 重建取数表
+    added = wind.missing_columns(tpl, p) if tpl.exists() else []
+    if universe_changed or not tpl.exists() or args.rebuild_template or added:
+        why = "、".join((["证券列表有变化"] if universe_changed else []) + [f"加入{c}" for c in added]) or "按要求"
+        _p(f"③ {why}，重建 Wind 取数表 …")
         wind.make_template(con, None, p)
-        log.append("- 已重建 Wind 取数表（证券列表变化）")
+        log.append(f"- 已重建 Wind 取数表（{why}）")
 
     # 4) 工作台
     _p("④ 生成工作台 …")

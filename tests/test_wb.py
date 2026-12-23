@@ -118,6 +118,59 @@ def test_build_from_database_only(client, root, tmp_path):
     assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
 
 
+def test_new_columns(client, root):
+    """旧取数表没有新列照常导入并自动补列；成交额合计按第 2 行的天数换算成日均。"""
+    import duckdb
+    import openpyxl
+
+    path = root / pipeline.WIND
+    wb = openpyxl.load_workbook(path)
+    ws = wb["行情"]
+    ws.delete_cols(next(c.column for c in ws[5] if c.value == "mkt:amount_nd"))
+    wb.save(path)
+    _sources(client, finance_db=root / pipeline.DB)
+    assert _run(client, "fin.update")["status"] == "succeeded"
+
+    wb = openpyxl.load_workbook(path)
+    assert "fin:operating_profit" in [c.value for c in wb["财务"][5]]
+    ws = wb["行情"]
+    cell = next(c for c in ws[5] if c.value == "mkt:amount_nd")
+    assert ws.cell(2, cell.column).value == 120
+    assert ws.cell(4, cell.column).value == "amt_nd"
+    assert f'"days="&(1-{cell.column_letter}$2)' in ws.cell(6, cell.column).value
+    ws.cell(2, cell.column).value = 60
+    wb.save(path)
+
+    refresh(path, dt.date(2026, 12, 22), 1.1)
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    con = duckdb.connect(str(root / pipeline.DB), read_only=True)
+    got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m' and trade_date='2026-12-22'").fetchone()
+    con.close()
+    assert got == (3, 6.0)  # 360 万万元 ÷ 60 天 = 6 亿元
+
+
+def test_rebuild_keeps_amount_days(tmp_path):
+    """用户在取数表里改过的天数，重建后保留；没有这一列时用默认值。"""
+    import os
+    import subprocess
+    import sys
+
+    import openpyxl
+
+    path = tmp_path / "旧表.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "行情"
+    ws["C5"], ws["C2"] = "mkt:amount_nd", 90
+    wb.save(path)
+    code = ("import sys; from pathlib import Path; from workbench.modules.wb.core import wind; "
+            "print(wind._amount_days(Path(sys.argv[1])), wind._amount_days(Path(sys.argv[1] + '无')))")
+    env = {**os.environ, "WB_ROOT": str(tmp_path)}
+    out = subprocess.run([sys.executable, "-c", code, str(path)], env=env, check=True, capture_output=True, text=True).stdout
+    assert out.split() == ["90", "120"]
+
+
 # ---------------------------------------------------------------- 失败时原文件不动
 def _fake(monkeypatch, code):
     monkeypatch.setattr(pipeline, "_command", lambda root, mode: [sys.executable, "-c", code, str(root), mode])
