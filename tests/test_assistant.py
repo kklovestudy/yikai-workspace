@@ -217,9 +217,39 @@ def test_review_prompt(ws):
     assert "核查全部公司" in everyone and "核查 600001.SH 已经" in one
 
 
+def test_workflows_are_tools_too(ws):
+    """不是每个 AI 工具都支持 MCP 提示词，同样的步骤也能当工具取，内容和提示词一致。不含用户数据，不需要开放范围。"""
+    from mcp import Client
+
+    from workbench.modules.assistant.server import build
+
+    async def go():
+        async with Client(build()) as c:
+            prompts = {p.name for p in (await c.list_prompts()).prompts}
+            text = (await c.get_prompt("draft_change", {"filing": "三季报"})).messages[0].content.text
+            tool = await c.call_tool("get_workflow", {"name": "draft_change", "target": "三季报"})
+            bad = [await c.call_tool("get_workflow", a) for a in ({"name": "draft_change"}, {"name": "x"})]
+            return prompts, text, tool, bad
+
+    prompts, text, tool, bad = asyncio.run(go())
+    assert prompts == {"review_catalysts", "draft_change"}
+    assert json.loads(tool.content[0].text)["data"]["steps"] == text and "三季报" in text
+    assert "公告标题或公司代码" in bad[0].content[0].text and "review_catalysts" in bad[1].content[0].text
+    assert tools.get_workflow("review_catalysts")["data"]["steps"].startswith("请核查全部公司")
+
+
+def test_server_text_is_not_tied_to_one_client():
+    from workbench.modules.assistant import server
+
+    text = server.INSTRUCTIONS + "".join(server.DESCRIPTIONS.values())
+    assert "Claude" not in text
+    assert len(server.INSTRUCTIONS) <= 512  # Codex 建议前 512 个字符就能说清楚
+    assert "get_workflow" in server.INSTRUCTIONS
+
+
 def test_change_prompt_matches_kb_contract(ws):
     """草稿格式要能被知识库按契约写法读出来。"""
-    from workbench.modules.assistant.server import CHANGE_PROMPT
+    from workbench.modules.assistant.workflows import CHANGE_PROMPT
     from workbench.modules.kb.parse import FIELDS, parse_marginal
 
     text = CHANGE_PROMPT.format(target="三季报", today="2026-12-20")
@@ -342,7 +372,7 @@ def test_mcp_tools_read_only_and_logged(ws):
                         ("list_catalysts", {"when": "all"}), ("list_filings", {}), ("read_filing", {"doc_id": a}),
                         ("get_research", {"code": "600002.SH"})])
     assert set(names) == {"status", "list_ratings", "get_research", "list_catalysts", "list_filings", "read_filing",
-                          "catalyst_evidence"}
+                          "catalyst_evidence", "get_workflow"}
     assert all(t.annotations.read_only_hint for t in names.values())
     assert names["get_research"].input_schema["required"] == ["code"]
     assert [r.is_error for r in res] == [False] * 6 + [True]

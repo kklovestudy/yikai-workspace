@@ -1,13 +1,12 @@
-"""启动器：python -m workbench [start|serve|stop|mcp|assistant|gateway]
+"""启动器：python -m workbench [start|serve|stop|mcp|assistant]
 
 - start（默认，start.bat / start.sh 调用）：单实例检测 → 选端口 → 在后台拉起 serve
   （Windows 用 pythonw，不留黑框）→ 轮询 /api/health → 打开 Edge 应用窗口。
   进程退出或 60 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到。
 - serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
 - stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
-- mcp：投研助手的只读查询服务，由 Claude 客户端拉起，不用手动运行；
+- mcp：投研助手的只读查询服务，由 Codex、WorkBuddy、Pi、Claude 等 AI 工具拉起，不用手动运行；
 - assistant：查看、打开、关闭投研助手可以外发的内容（docs/tech/投研助手.md）。
-- gateway：查看、探测、测试、关闭本机 AI 模型网关（docs/tech/模型网关.md）。
 """
 
 from __future__ import annotations
@@ -364,48 +363,6 @@ def assistant(action: str, only: list[str] | None) -> int:
     return 0
 
 
-# ---------------------------------------------------------------- 本机 AI 模型网关
-def gateway(action: str, target: str) -> int:
-    from workbench.env import update_env
-    from workbench.modules.gateway import client
-    from workbench.modules.gateway.config import GatewayError, public_view
-
-    try:
-        cfg = load_env().gateway
-        if action == "off":
-            update_env(gateway=cfg.model_copy(update={"enabled": False}))
-            print("本机 AI 模型网关已关闭，立即生效；地址、模型绑定和 Key 都保留。")
-            return 0
-        if action == "probe":
-            r = client.probe_saved()
-            print(f"{r.base_url}：{r.message}")
-            for m in r.models:
-                if m.kind == "group":
-                    print(f"  路由组 {m.id}")
-            if r.status == "ok":
-                print(f"共 {r.groups} 个路由组、{len(r.models) - r.groups} 个模型")
-            return 0 if r.status == "ok" else 1
-        if action == "test":
-            t = client.test_completion(target)
-            if not t.ok:
-                print(f"测试失败（{t.requested_model}，{t.elapsed_ms} 毫秒）：{t.error}")
-                return 1
-            print(f"测试通过，{t.elapsed_ms} 毫秒。请求 {t.requested_model}，实际 {t.actual_model or '网关没有说明'}")
-            return 0
-        v = public_view(cfg)
-    except (EnvError, GatewayError) as e:
-        print(e)
-        return 1
-    print(f"本机 AI 模型网关：{'已启用' if v['enabled'] else '已关闭'}")
-    print(f"  地址：{v['base_url']}（{'本机' if v['loopback'] else '非本机'}）")
-    source = {"env": "环境变量", "file": "本机密钥文件", "none": "未配置"}[v["key_source"]]
-    print(f"  Key：{v['key_error'] or source + (' ' + v['key_masked'] if v['key_masked'] else '')}")
-    for slot, model in v["models"].items():
-        print(f"  {slot}：{model or '未绑定'}")
-    print(f"  调用记录：{v['audit_log']}")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
@@ -421,17 +378,12 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--port", type=int, default=None)
     v.add_argument("--dev", action="store_true", help="开发模式：放行 Vite 开发服务器")
     sub.add_parser("stop", help="结束后台运行的工作台")
-    g = sub.add_parser("gateway", help="查看、探测、测试、关闭本机 AI 模型网关")
-    g.add_argument("action", nargs="?", choices=["status", "probe", "test", "off"], default="status")
-    g.add_argument("target", nargs="?", default="default", help="和 test 一起用：槽位名或模型 ID，默认 default")
-    sub.add_parser("mcp", help="投研助手的只读查询服务（由 Claude 客户端拉起）")
+    sub.add_parser("mcp", help="投研助手的只读查询服务（由 AI 工具拉起）")
     a = sub.add_parser("assistant", help="查看或开关投研助手可以外发的内容")
     a.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
     a.add_argument("--only", nargs="+", choices=["notes", "filings"], help="和 on 一起用：只开放这几类，其余关闭")
     args = p.parse_args(argv)
 
-    if args.cmd == "gateway":
-        return gateway(args.action, args.target)
     if args.cmd == "mcp":
         from workbench.modules.assistant.server import build
 

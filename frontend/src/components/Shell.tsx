@@ -3,7 +3,6 @@ import { Link, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { useLive } from "../api/events";
 import { useFinMeta } from "../api/fin";
-import { useGateway } from "../api/gateway";
 import { useSystemStatus, useTasks } from "../api/hooks";
 import { navKey } from "../lib/nav";
 import { STATUS_TEXT } from "../lib/tasks";
@@ -80,12 +79,11 @@ function Settings({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** 底部状态栏：连接、正在运行的任务、各类数据的日期、AI 网关、工作区和版本。 */
+/** 底部状态栏：连接、正在运行的任务、各类数据的日期、工作区和版本。 */
 function StatusBar() {
   const { data: status } = useSystemStatus();
   const { data: tasks } = useTasks();
   const live = useLive((s) => s.connected);
-  const ai = useGateway().data;
   const m = useFinMeta().data?.meta;
   const run = tasks?.runs.find((r) => r.status === "running") ?? tasks?.runs.find((r) => r.status === "awaiting_confirm" || r.status === "queued");
   const dates: [string, string | null | undefined][] = [
@@ -105,7 +103,6 @@ function StatusBar() {
       ) : <span>没有正在运行的任务</span>}
       {m && dates.map(([k, v]) => <span key={k} className="date">{k} <b>{v ?? "-"}</b></span>)}
       <span className="gap" />
-      {ai && <Link to="/data" title="大模型只走本机网关，在数据中心设置">AI 网关{ai.enabled ? "已启用" : "未启用"}</Link>}
       <span className="date">工作区 {status?.workspace?.name ?? "未选择"}</span>
       {status?.dev && <span className="pill a">开发模式</span>}
       <span title={`127.0.0.1:${status?.port ?? "…"}`}>版本 {status?.version ?? "…"}</span>

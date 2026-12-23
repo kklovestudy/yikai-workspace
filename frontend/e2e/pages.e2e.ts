@@ -206,3 +206,27 @@ test("名单的列可以隐藏，刷新后保持", async ({ page }) => {
   await expect(head).toContainText("总市值");
   await expect(head).not.toContainText("申万一级");
 });
+
+test("连接 AI 工具：默认不开放，勾选后生效；换工具能复制对应的配置", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/#/data");
+  const box = page.getByRole("region", { name: "连接 AI 工具" });
+  await expect(box.getByText("没有开放内容")).toBeVisible();
+  await box.getByRole("checkbox", { name: "研究笔记" }).click();
+  await expect(box.getByText("已开放 1 类内容")).toBeVisible();
+  await page.reload();
+  await expect(box.getByRole("checkbox", { name: "研究笔记" })).toBeChecked();
+  await expect(box.getByRole("checkbox", { name: "公告类文档" })).not.toBeChecked();
+  await box.getByRole("checkbox", { name: "研究笔记" }).click();
+  await expect(box.getByText("没有开放内容")).toBeVisible();
+
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await box.getByRole("button", { name: "复制配置" }).click();
+  await expect(box.getByText("已复制")).toBeVisible();
+  expect(await copied()).toContain("[mcp_servers.workbench]");
+  await box.getByRole("button", { name: "WorkBuddy" }).click();
+  await expect(box.getByText("已复制")).toHaveCount(0);
+  await box.getByRole("button", { name: "复制配置" }).click();
+  await expect(box.getByText("已复制")).toBeVisible();
+  expect(JSON.parse(await copied()).mcpServers.workbench.args).toEqual(["-m", "workbench", "mcp"]);
+});
