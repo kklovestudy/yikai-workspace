@@ -15,9 +15,18 @@ export interface MdCtx {
   folder: string; // 笔记所在的公司目录（库内相对路径）
 }
 
+/** 解开 %20 这类转义；文件名本身带 %（如“毛利率50%.png”）时原样返回，不让整页出错。 */
+function decodePath(s: string): string {
+  try {
+    return decodeURI(s);
+  } catch {
+    return s;
+  }
+}
+
 export function assetUrl(ctx: MdCtx, target: string): string {
   // 相对笔记所在目录；后端找不到时再按文件名到 assets/、images/ 和库根的 assets/ 里找
-  const path = `${ctx.folder}/${decodeURI(target).replace(/^\.\//, "")}`;
+  const path = `${ctx.folder}/${decodePath(target).replace(/^\.\//, "")}`;
   return `/api/kb/asset?vault=${encodeURIComponent(ctx.vault)}&path=${encodeURIComponent(path)}`;
 }
 

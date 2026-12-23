@@ -2,13 +2,14 @@
 // 财务筛选：低估、兑现型、叙事反算、季报跟踪、PB-ROE双低、筹码结构。数据是 wb 算好的结果表，工作台不重算；
 // “量化策略”页签读的是各策略自己写出的名单，不依赖 wb 结果表，见 components/QuantTab.tsx；
 // 名单范围和默认顺序与《工作台.xlsx》对应页签一致，阈值说明从 meta.json 读。
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, type ViewPayload } from "../api/fin";
 import { useSystemStatus } from "../api/hooks";
 import { Chart } from "../board/Chart";
-import { css, grid, tip } from "../lib/chartStyle";
+import { css, useChartTheme, grid, tip } from "../lib/chartStyle";
+import { useSettled } from "../lib/useSettled";
 import { ColumnPicker, useCols } from "../components/ColumnPicker";
 import { FinTable } from "../components/FinTable";
 import { ImportButton, LastRunNote } from "../components/ImportButton";
@@ -248,7 +249,7 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
     <WithPeek rows={rows}>
     <div className="card">
       <div className="fbar">
-        <input type="search" placeholder="代码 / 简称" value={st.q} aria-label="搜索名单" onChange={(e) => set({ q: e.target.value })} />
+        <SearchBox key={view} value={st.q} onCommit={(q) => set({ q })} />
         <select value={st.ind} aria-label="行业" onChange={(e) => set({ ind: e.target.value })}>
           <option value="">全部行业</option>
           {inds.map((i) => <option key={i}>{i}</option>)}
@@ -329,8 +330,21 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
   );
 }
 
+/** 停手 150 毫秒才真正筛选：全市场几千只，每敲一个字就重排重画会卡。 */
+function SearchBox({ value, onCommit }: { value: string; onCommit: (q: string) => void }) {
+  const [text, setText] = useState(value);
+  const settled = useSettled(text);
+  useEffect(() => setText(value), [value]); // “重置筛选”等从外面改了值
+  useEffect(() => {
+    if (settled !== value) onCommit(settled);
+  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <input type="search" placeholder="代码 / 简称" value={text} aria-label="搜索名单" onChange={(e) => setText(e.target.value)} />;
+}
+
 function NarrChart({ rows, sel, onPick }: { rows: Row[]; sel: string; onPick: (n: string) => void }) {
+  const theme = useChartTheme();
   const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
     const cnt = NARR.map((n) => rows.filter((r) => r.叙事类型 === n).length);
     const teal = css("--teal"), line = css("--line"), soft = css("--soft");
     return {
@@ -340,7 +354,7 @@ function NarrChart({ rows, sel, onPick }: { rows: Row[]; sel: string; onPick: (n
       yAxis: { type: "value", axisLabel: { color: soft }, splitLine: grid() },
       series: [{ type: "bar", name: "家数", data: cnt.map((v, i) => ({ value: v, itemStyle: { color: !sel || NARR[i] === sel ? teal : line } })) }],
     };
-  }, [rows, sel]);
+  }, [rows, sel, theme]);
   return (
     <div>
       <small className="muted">按叙事分档分布（点柱子筛选，再点一次取消）</small>
@@ -444,7 +458,9 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
 
 function Scatter({ rows, th, label }: { rows: Row[]; th: number; label: string }) {
   const setCtx = useListCtx((s) => s.setCtx);
+  const theme = useChartTheme();
   const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
     const soft = css("--soft");
     const ax = (name: string) => ({ type: "value", name, min: 0, max: 1, axisLabel: { color: soft, formatter: (v: number) => `${Math.round(v * 100)}%` }, splitLine: grid(), nameTextStyle: { color: soft } });
     const pt = (g: string) => rows.filter((r) => String(r.组别).startsWith(g)).map((r) => [r.PB分位, r.ROE分位, r.name, r.code]);
@@ -460,7 +476,7 @@ function Scatter({ rows, th, label }: { rows: Row[]; th: number; label: string }
         { name: "C 组", type: "scatter", symbolSize: 9, data: pt("C"), itemStyle: { color: css("--c2") } },
       ],
     };
-  }, [rows, th]);
+  }, [rows, th, theme]);
   const nav = useNavigate();
   return <Chart option={option} height={300} onClick={(p: any) => {
     if (!p?.data?.[3]) return;

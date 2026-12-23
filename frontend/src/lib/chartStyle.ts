@@ -1,4 +1,16 @@
 // 图表共用的外观：取主题色、浮卡、网格线、折线下的渐变。只管样子，不碰数据和口径。
+import { create } from "zustand";
+
+/** 页面上实际生效的配色，由外壳在换好页面配色后写入。 */
+export const usePaintedTheme = create<{ theme: string }>(() => ({
+  theme: (typeof document !== "undefined" && document.documentElement.dataset.theme) || "dark",
+}));
+
+/** 图表颜色是画的时候从页面取的：画图的组件订阅它，配色一换按新颜色重算，页面本身不用重挂。 */
+export function useChartTheme(): string {
+  return usePaintedTheme((s) => s.theme);
+}
+
 export function css(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 }

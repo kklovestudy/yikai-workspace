@@ -125,3 +125,19 @@ export function beatTag(v: Cell, err: Cell | undefined = 0.05): string {
   if (!isNum(v) || !isNum(err)) return "";
   return v > 1 + err ? "超预期" : v < 1 - err ? "不及预期" : "符合预期";
 }
+
+/** 历史序列里落在所选区间的那一段。start 是后端给的区间起点日期；没有起点说明区间里一个点都没有。 */
+export function windowSeries<T>(series: T[], start: string | null | undefined, day: (p: T) => string): T[] {
+  return start ? series.filter((p) => day(p) >= start) : [];
+}
+
+/** 名单行的稳定编号：代码；同一代码出现多行时补序号。排序、筛选后同一行还是同一个编号，表格不用整行重建。 */
+export function rowKeys(rows: { code?: unknown }[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((r) => {
+    const code = String(r.code);
+    const n = seen.get(code) ?? 0;
+    seen.set(code, n + 1);
+    return n ? `${code}#${n}` : code;
+  });
+}

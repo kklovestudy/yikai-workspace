@@ -1,11 +1,12 @@
 // 名单右侧的个股预览：选中一行就能看到估值、走势和 PB 分位，不用进个股页再返回。
 // 数字全部来自个股页同一组接口，这里不另算。
-import { useEffect, useMemo, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useStock, useValuation, type Row } from "../api/fin";
 import { useKbCompany } from "../api/kb";
-import { useQuote, useWatch } from "../api/mkt";
+import { useQuote } from "../api/mkt";
 import { Chart } from "../board/Chart";
+import { useChartTheme } from "../lib/chartStyle";
 import { fmt, type Col } from "../lib/fin";
 import { ratingClass, targetText, upsideText } from "../lib/kb";
 import { nextCatalyst, overlayOf, primaryProfile } from "../lib/overlay";
@@ -16,6 +17,7 @@ import { useUi } from "../store/ui";
 import { Item, liveOr } from "./QuickFacts";
 import { priceOption } from "./Quote";
 import { PctBlock } from "./Valuation";
+import { WatchButton } from "./Watch";
 
 const FLAGS: [string, string][] = [["命中_PB", "PB"], ["命中_净现金", "净现金"], ["命中_预测股息率", "股息率"], ["命中_预测PE", "预测PE"]];
 
@@ -52,7 +54,7 @@ export function WithPeek({ rows, children }: { rows: Row[]; children: ReactNode 
   return (
     <div className="withpeek">
       <div className="main">{children}</div>
-      <aside className="aside stick peek" aria-label="个股预览">{code ? <Peek code={code} onClose={toggle} row={rows.find((r) => String(r.code) === code)} /> : <div className="card muted">名单是空的</div>}</aside>
+      <aside className="aside stick peek" aria-label="个股预览">{code ? <Peek code={code} onClose={toggle} rows={rows} /> : <div className="card muted">名单是空的</div>}</aside>
     </div>
   );
 }
@@ -68,9 +70,11 @@ export function Drawer({ code }: { code: string }) {
   return <aside className="drawer fin peek" aria-label="个股快览"><Peek code={code} onClose={close} /></aside>;
 }
 
-/** row：这一只在名单里的那一行，用来带出名单自己算的数（PB-ROE 的合理 PB）。 */
-function Peek({ code: raw, onClose, row }: { code: string; onClose: () => void; row?: Row }) {
+/** rows：所在的名单，用来带出名单自己算的数（PB-ROE 的合理 PB）。 */
+function Peek({ code: raw, onClose, rows }: { code: string; onClose: () => void; rows?: Row[] }) {
   const code = useSettled(raw);
+  // 要按停下来的那一只找行：按刚选中的找，会把下一家的数摆在这一家名下
+  const row = rows?.find((r) => String(r.code) === code);
   const nav = useNavigate();
   const stock = useStock(code);
   const quote = useQuote(code);
@@ -78,8 +82,11 @@ function Peek({ code: raw, onClose, row }: { code: string; onClose: () => void; 
   const d = stock.data, q = quote.data;
   const val = useValuation(d?.security.a_code || code);
   const overlay = useMemo(() => overlayOf(kb.data, code), [kb.data, code]);
-  const option = useMemo(() => (q && q.bars.length > 1 ? priceOption(q, overlay) : null), [q, overlay]);
-  const watch = useWatch();
+  const theme = useChartTheme();
+  const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
+    return q && q.bars.length > 1 ? priceOption(q, overlay) : null;
+  }, [q, overlay, theme]);
   const lv = d?.live, m = d?.main;
   const p = primaryProfile(kb.data, code);
   const next = nextCatalyst(p);
@@ -88,7 +95,7 @@ function Peek({ code: raw, onClose, row }: { code: string; onClose: () => void; 
   const basis = lv && !lv.fallback ? `估值按 ${lv.date} 收盘` : `估值按 ${d?.meta.数据日期?.行情快照日 ?? "日期未知"} 快照`;
   const v = val.data;
   return (
-    <>
+    <Fragment key={code}>
       <div className="card">
         <div className="ch">
           <h2>{d?.security.name || code}</h2>
@@ -119,8 +126,7 @@ function Peek({ code: raw, onClose, row }: { code: string; onClose: () => void; 
             {next && <small>下一个催化剂：{next.date_raw} {next.event}</small>}
             {q && (
               <div className="row">
-                <button disabled={watch.isPending} onClick={() => watch.mutate({ code, on: !q.watched })}>{q.watched ? "移出自选" : "加入自选"}</button>
-                {watch.error && <small className="err-text">{(watch.error as Error).message}</small>}
+                <WatchButton code={code} watched={q.watched} onText="移出自选" offText="加入自选" />
               </div>
             )}
           </>
@@ -134,6 +140,6 @@ function Peek({ code: raw, onClose, row }: { code: string; onClose: () => void; 
         <h3>PB 历史分位</h3>
         {v?.ok ? <PctBlock w={v.windows["5y"]} title="近 5 年" /> : <small className="muted">{val.isLoading ? "读取中…" : v && !v.ok ? v.reason : "财务数据库暂不可用"}</small>}
       </div>
-    </>
+    </Fragment>
   );
 }

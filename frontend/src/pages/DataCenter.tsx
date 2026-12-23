@@ -208,11 +208,13 @@ function SampleDialog({ d, onClose }: { d: DatasetInfo; onClose: () => void }) {
           <>
             <small className="muted">文件：{q.data.files.join("、") || "-"}{q.data.file ? ` · 样例取自 ${q.data.file} 前 ${q.data.rows.length} 行（共 ${q.data.total}）` : " · 没有 Parquet 文件，不显示样例"}</small>
             {q.data.columns.length > 0 && (
-              <div className="tw fin" style={{ maxHeight: 320 }}>
-                <table className="ft">
-                  <thead><tr>{q.data.columns.map((c) => <th key={c} className="l nos" title={q.data!.dtypes?.[c]}>{c}</th>)}</tr></thead>
-                  <tbody>{q.data.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className="l">{v == null ? "" : String(v)}</td>)}</tr>)}</tbody>
-                </table>
+              <div className="fin">
+                <div className="tw" style={{ maxHeight: 320 }}>
+                  <table className="ft">
+                    <thead><tr>{q.data.columns.map((c) => <th key={c} className="l nos" title={q.data!.dtypes?.[c]}>{c}</th>)}</tr></thead>
+                    <tbody>{q.data.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className="l">{v == null ? "" : String(v)}</td>)}</tr>)}</tbody>
+                  </table>
+                </div>
               </div>
             )}
           </>

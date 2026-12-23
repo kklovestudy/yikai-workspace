@@ -21,3 +21,10 @@ export const useListCtx = create<State>((set) => ({
   setCtx: (ctx) => set({ ctx }),
   saveView: (key, v) => set((s) => ({ views: { ...s.views, [key]: v } })),
 }));
+
+/** 个股页看图的选项（近几年、年度还是单季）：换股时页面内容整块换新，这几项要留着。 */
+export function useViewPref<T>(key: string, init: T): [T, (v: T) => void] {
+  const v = useListCtx((s) => s.views[key] as T | undefined);
+  const save = useListCtx((s) => s.saveView);
+  return [v ?? init, (x) => save(key, x)];
+}
