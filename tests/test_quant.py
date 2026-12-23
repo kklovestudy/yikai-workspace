@@ -187,7 +187,40 @@ def test_pbroe_rules(tmp_path):
     assert w[ind.isin(pbroe.FINANCIAL)].sum() <= cfg.max_financial + 1e-9
     n = [x["count"] for x in r["funnel"]]
     assert n == sorted(n, reverse=True) and n[-1] == len(r["rows"])
-    assert "没有检查成交额和停牌" in r["notes"][0]
+    assert any("没有检查成交额和停牌" in x for x in r["notes"])
+
+    # 四种增长模式：每只都归了类，合理 PB 和排名对得上；两个新列能还原出平均口径的 ROE
+    d = pbroe.score(data["m"], o, cfg).set_index("code")
+    good = d[d["ok_quality"] & d["ok_trade"]]
+    assert set(good["kind"]) == {1, 2, 3, 4} and good["fair"].ge(0).all()  # 没有增长又不分红时为 0
+    pay = (z["ni_cum"].iloc[-1] + z["ni_cum"].iloc[-4] - z["ni_cum"].iloc[-5]) / source.YI
+    assert d.at[code, "roe_start"] == pytest.approx(pay * source.YI / z["equity"].iloc[-5]) and d.at[code, "roe_direct"]
+    h = f.copy()  # 一年里净资产翻倍（增发）：不直接算，改由平均口径换算
+    h.loc[(h["code"] == code) & (h["period"] == z.index[-1]), "equity"] *= 2
+    o3 = pbroe.fundamentals(h, day)
+    d3 = pbroe.score(data["m"], o3, cfg).set_index("code")
+    assert pd.isna(o3.at[code, "start_ttm"]) and not d3.at[code, "roe_direct"] and d3.at[code, "roe_start"] > 0
+    m = data["m"].set_index("code").loc[code]
+    want = 0 if pd.isna(m["dy_ttm"]) else min(1, m["dy_ttm"] / 100 * m["mcap"] / pay)
+    assert d.at[code, "payout"] == pytest.approx(want)
+    el = d[d["eligible"]]
+    want = 0.5 * el["upside"].rank(pct=True) + 0.5 * el["resid"].rank(pct=True, ascending=False)
+    assert el["score"].tolist() == pytest.approx(want.tolist())
+    # 设了门槛：低于合理 PB 的才合格，漏斗多一步，落选原因写得出来
+    gate = pbroe.Config(fair_min=1.0)
+    r1 = pbroe.compute(data, day, cadence.empty_held(), None, gate)
+    d1 = pbroe.score(data["m"], o, gate).set_index("code")
+    assert len(r1["funnel"]) == len(r["funnel"]) + 1 and (d1.loc[d1["eligible"], "upside"] >= 1).all()
+    out = d1.index[d["eligible"] & ~d1["eligible"]][0]
+    assert "合理 PB ÷ PB 为" in pbroe.why_drop(out, d1, gate)
+
+
+def test_pbroe_needs_yield(tmp_path):
+    def none(prices, facts, security):
+        prices["dy_ttm"] = np.nan
+
+    with pytest.raises(source.DataMissing, match="股息率"):
+        _load(pbroe, tmp_path, change=none)
 
 
 def _naive(data, day, cfg):
@@ -271,7 +304,7 @@ def test_full_cycle(tmp_path, mod):
     gone, st = list(held)[:2]
 
     def shock(prices, facts, security):
-        prices.loc[prices["code"] == gone, ["market_cap", "pb_reported", "amount_6m"]] = np.nan
+        prices.loc[prices["code"] == gone, ["market_cap", "pb_reported", "amount_6m", "dy_ttm"]] = np.nan
         security.loc[security["code"] == st, "is_st"] = True
 
     info, warns, now = run(day=D(2027, 1, 29), change=shock)

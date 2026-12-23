@@ -130,7 +130,7 @@ def _profit(w: pd.DataFrame, total: int, extra: Path) -> pd.Series:
     got = int(act[act.index.get_level_values(1) == q].notna().sum())
     if got < MIN_OP:
         raise DataMissing(f"缺 {source.quarter_text(q.year * 4 + q.quarter - 1)} 的营业利润（有数的只有 {got} 只）。"
-                          "在取数表《财务》页加“营业利润”一列（导入键 fin:operating_profit）并刷新")
+                          "在取数表《财务》页刷新“营业利润”一列（导入键 fin:operating_profit），再更新财务数据")
     return act
 
 
@@ -141,7 +141,7 @@ def _amount(s: pd.DataFrame, date: dt.date, extra: Path) -> tuple[pd.Series, str
         return s[AMOUNT_ITEM], "财务数据库"
     if not p.is_file():
         raise DataMissing(f"缺 {date} 的近半年日均成交额（要用它剔除成交最少的 20%）。"
-                          "在取数表《行情》页加“近半年日均成交额”一列（导入键 mkt:amount_nd）并刷新")
+                          "在取数表《行情》页刷新“近N个交易日成交额合计”一列（导入键 mkt:amount_nd），再更新财务数据")
     a = source.read_extra(p, ["code", "amount6m"]).drop_duplicates("code").set_index("code")["amount6m"].reindex(s.index)
     if a.isna().mean() > 0.03:
         raise DataMissing(f"补充数据 {p.name} 没有覆盖全市场：缺 {int(a.isna().sum())} 只")
