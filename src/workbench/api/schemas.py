@@ -856,6 +856,8 @@ class BriefChanges(Base):
 
 class DbSeen(Base):
     latest_period: str | None
+    latest_mkt: str | None
+    latest_cons: str | None
     size: int
     fingerprint: str
     error: str | None
@@ -863,6 +865,8 @@ class DbSeen(Base):
 
 class DbRecorded(Base):
     latest_period: str | None
+    latest_mkt: NotRequired[str | None]
+    latest_cons: NotRequired[str | None]
     size: int
     fingerprint: str
     host: str
