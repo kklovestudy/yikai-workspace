@@ -67,12 +67,12 @@ export function useFinView(view: FinView) {
   });
 }
 
+// 不用 keepPreviousData：换股时宁可显示“读取中”，也不能把上一家的数字摆在这一家名下
 export function useStock(code: string) {
   return useQuery({
     queryKey: [...STOCK_KEY, code],
     queryFn: () => api.get<StockPayload>(`/api/stocks/${encodeURIComponent(code)}`),
     retry: false,
-    placeholderData: keepPreviousData,
   });
 }
 

@@ -3,12 +3,12 @@
 // “研究”标签是研究知识库的公司档案（M3，Obsidian 一页纸 + 边际变化）。
 // 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情与当日估值来自公网取数（mkt.*），
 // 港股按 HKD/CNY 把人民币 EPS 换成港元算 PE；“研究”标签下面列出文档库里这家公司的纪要与研报。股票池在后续版本接入。
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useStock, type Pivot, type Row, type StockPayload } from "../api/fin";
 import { Chart } from "../board/Chart";
-import { css, grid, tip } from "../lib/chartStyle";
+import { css, grid, tip, useChartTheme } from "../lib/chartStyle";
 import { KbCompany } from "../components/KbProfile";
 import { DataDates } from "../components/DataDates";
 import { CompanyDocs } from "../components/Docs";
@@ -16,12 +16,13 @@ import { StockReport } from "../components/Reports";
 import { QuoteCard, type PriceOverlay } from "../components/Quote";
 import { Valuation } from "../components/Valuation";
 import { useKbCompany, type CompanyPayload } from "../api/kb";
-import { useQuote, useWatch } from "../api/mkt";
+import { useQuote } from "../api/mkt";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { fmt, type Fmt } from "../lib/fin";
 import { nextCatalyst, overlayOf, primaryProfile } from "../lib/overlay";
 import { dateGaps, sourceName } from "../lib/provenance";
-import { useListCtx, type ListCtx } from "../store/listctx";
+import { WatchButton } from "../components/Watch";
+import { useListCtx, useViewPref, type ListCtx } from "../store/listctx";
 import { useUi } from "../store/ui";
 
 const TABS = [
@@ -54,6 +55,8 @@ export function Stock() {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+      // 弹窗开着时不在背后换股
+      if (document.querySelector(".overlay")) return;
       if (e.key === "[") move(-1);
       if (e.key === "]") move(1);
     };
@@ -70,12 +73,14 @@ export function Stock() {
     return (
       <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <StockBar code={code} name={kbName ?? code} kb={kb.data} ctx={inCtx} idx={idx} move={move} />
-        <div className="banner warn">{msg}</div>
-        <ResearchBrief kb={kb.data} code={code} onOpen={() => undefined} />
-        <DataDates code={code} profile={primaryProfile(kb.data, code)} />
-        <QuoteCard code={code} overlay={overlay} />
-        <KbCompany code={code} />
-        <CompanyDocs code={code} name={kbName} />
+        <Fragment key={code}>
+          <div className="banner warn">{msg}</div>
+          <ResearchBrief kb={kb.data} code={code} onOpen={() => undefined} />
+          <DataDates code={code} profile={primaryProfile(kb.data, code)} />
+          <QuoteCard code={code} overlay={overlay} />
+          <KbCompany code={code} />
+          <CompanyDocs code={code} name={kbName} />
+        </Fragment>
       </div>
     );
   }
@@ -91,7 +96,8 @@ export function Stock() {
     <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <StockBar code={pageCode} name={d?.security.name || kbName || code} d={d} kb={kb.data} ctx={inCtx} idx={idx} move={move} wide={wide} />
       {!d ? <div className="card muted">读取中…</div> : (
-        <>
+        // 换股时整块换新：图、出错提示、展开状态都不带到下一家
+        <Fragment key={code}>
           <Head d={d} />
           {!dual && <ResearchBrief kb={kb.data} code={code} onOpen={() => setTab("res")} />}
           <DataDates code={pageCode} d={d} profile={primaryProfile(kb.data, pageCode)} />
@@ -109,7 +115,7 @@ export function Stock() {
             </div>
             {dual && <div className="right" aria-label="研究">{research}</div>}
           </div>
-        </>
+        </Fragment>
       )}
     </div>
   );
@@ -132,7 +138,6 @@ function StockBar({ code, name, d, kb, ctx, idx, move, wide }: {
   code: string; name: string; d?: StockPayload; kb?: CompanyPayload; ctx: ListCtx | null; idx: number; move: (n: number) => void; wide?: boolean;
 }) {
   const q = useQuote(code).data;
-  const watch = useWatch();
   const dual = useUi((s) => s.dual), toggleDual = useUi((s) => s.toggleDual);
   const p = primaryProfile(kb, code);
   const last = q?.last;
@@ -159,8 +164,7 @@ function StockBar({ code, name, d, kb, ctx, idx, move, wide }: {
       {last && <span className="pair" title={gaps.length ? gaps.join("；") : "价格和估值是同一天的"}><span className={`dot ${gaps.length ? "w" : "ok"}`} />&nbsp;<small>{last.date}{gaps.length ? "，有日期不一致" : ""}</small></span>}
       <span className="sp" />
       {wide && d && <button className={dual ? "on" : ""} aria-pressed={dual} title="左边数据，右边研究档案" onClick={toggleDual}>{dual ? "退出双栏" : "数据 + 研究"}</button>}
-      {q && <button disabled={watch.isPending} title="自选池里的股票每天收盘后自动取数" onClick={() => watch.mutate({ code, on: !q.watched })}>{q.watched ? "★ 已在自选" : "☆ 加自选"}</button>}
-      {watch.error && <small className="err-text">{(watch.error as Error).message}</small>}
+      {q && <WatchButton key={code} code={code} watched={q.watched} onText="★ 已在自选" offText="☆ 加自选" title="自选池里的股票每天收盘后自动取数" />}
     </div>
   );
 }
@@ -260,8 +264,8 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
             <dt>L/E3（8/10/12%）</dt>
             <dd>{[m["L/E3_low"], m["L/E3_mid"], m["L/E3_high"]].map((x) => fmt(x, "x")).join(" / ")}</dd>
             {kv("过渡期年化增速", m.过渡期年化增速, "pct")}
-            {kv("兑现率中位数 / 最差", null, "text")}
-            <dd style={{ gridColumn: 2, marginTop: -22 }}>{fmt(m.兑现率_中位数, "pct")} / {fmt(m.兑现率_最差, "pct")}（{fmt(m.兑现率_样本年数, "int")} 年）</dd>
+            <dt>兑现率中位数 / 最差</dt>
+            <dd>{fmt(m.兑现率_中位数, "pct")} / {fmt(m.兑现率_最差, "pct")}（{fmt(m.兑现率_样本年数, "int")} 年）</dd>
             {kv("业绩波动率", m.业绩波动率, "x")}
             {kv("净现金/总市值", m["净现金/总市值"], "pct")}
             {kv("股息率TTM", m.股息率TTM, "pct")}
@@ -278,8 +282,8 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
             {kv("单季归母同比", qt.单季归母同比, "spct")}
             {kv("YTD 归母（亿）", qt.YTD归母净利, "yi")}
             {kv("当年一致预期（亿）", qt.当年一致预期, "yi")}
-            {kv("完成度 / 去年同期", null, "text")}
-            <dd style={{ gridColumn: 2, marginTop: -22 }}>{fmt(qt.完成度, "pct")} / {fmt(qt.去年同期完成度, "pct")}</dd>
+            <dt>完成度 / 去年同期</dt>
+            <dd>{fmt(qt.完成度, "pct")} / {fmt(qt.去年同期完成度, "pct")}</dd>
             {kv("外推/一致预期", qt["外推/一致预期"], "pct")}
             {kv("往年外推误差", qt["外推误差"] ?? null, "pct")}
             {kv("剩余期隐含同比", qt.剩余期隐含同比, "spct")}
@@ -329,9 +333,11 @@ function PivotTable({ p }: { p: Pivot }) {
 }
 
 function Fin({ d }: { d: StockPayload }) {
-  const [fq, setFq] = useState<"年" | "季">("年");
+  const [fq, setFq] = useViewPref<"年" | "季">("stock.fq", "年");
   const p = fq === "年" ? d.annual : d.quarters;
+  const theme = useChartTheme();
   const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
     const soft = css("--soft");
     const pick = (n: string) => p.items.find((x) => x.item === n)?.values ?? [];
     const lab = p.periods.map((s) => (fq === "年" ? s.slice(0, 4) : `${s.slice(2, 4)}Q${Math.round(Number(s.slice(5, 7)) / 3)}`));
@@ -351,7 +357,7 @@ function Fin({ d }: { d: StockPayload }) {
         ...(fq === "年" ? [{ type: "line", name: "ROE %", yAxisIndex: 1, data: pick("ROE(期末)").map((v) => (v == null ? null : +(v * 100).toFixed(2))), lineStyle: { color: css("--ink") } }] : []),
       ],
     };
-  }, [p, fq]);
+  }, [p, fq, theme]);
   const real = rowsOf(d.realisation);
   if (!d.main && !p.items.length) return <div className="card"><div className="banner info">财务工作台结果表不覆盖这只股票（港股财务序列在二期接入财务数据库后显示）。</div></div>;
   return (
@@ -392,7 +398,9 @@ const CATS = ["保险", "公募", "ETF", "外资", "南向"];
 function Chip({ d }: { d: StockPayload }) {
   const c = d.chip;
   const ser = useMemo(() => rowsOf(c?.series), [c]);
+  const theme = useChartTheme();
   const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
     if (!ser.length) return null;
     const soft = css("--soft");
     const periods = [...new Set(ser.map((r) => String(r.period)))].sort().slice(-12);
@@ -408,7 +416,7 @@ function Chip({ d }: { d: StockPayload }) {
         data: periods.map((p) => ser.find((r) => r.类别 === k && String(r.period) === p)?.占比 ?? null),
       })).filter((s) => s.data.some((v) => v != null)),
     };
-  }, [ser]);
+  }, [ser, theme]);
   if (!c) return <div className="card"><div className="banner info">不在筹码样本（样本为 A 股总市值 ≥ 200 亿、港股通 ≥ 200 亿港元）。</div></div>;
   const m = c.main;
   const holders = rowsOf(c.holders);

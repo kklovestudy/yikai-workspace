@@ -1,9 +1,9 @@
 // 财务筛选的名单表：点列头排序（再点反向，第三次回到默认顺序），点股票名进个股页并记住来源列表；
 // 点一行（或按 ↑↓）在右侧预览这一只。
 import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { Row } from "../api/fin";
-import { barWidth, fmt, signClass, type Col } from "../lib/fin";
+import { barWidth, fmt, rowKeys, signClass, type Col } from "../lib/fin";
 import type { Pick } from "./Watch";
 import { NO_GROUP } from "../lib/watch";
 import { useListCtx } from "../store/listctx";
@@ -39,23 +39,24 @@ function PickBox({ pick, code, name }: { pick: Pick; code: string; name: string 
   const group = pick.groupOf(code);
   return (
     <input type="checkbox" className="pick" aria-label={`选中 ${name}`} disabled={!!group} checked={!!group || code in pick.picked}
-      title={group ? `已在自选（${group}），改分组到个股页或数据中心` : "勾选后可以批量加入自选"} onChange={() => pick.toggle(code, name)} />
+      title={group ? `已在自选（${group}），改分组到个股页或数据中心` : "勾选后可以批量加入自选"} onClick={(e) => e.stopPropagation()} onChange={() => pick.toggle(code, name)} />
   );
 }
 
 export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = LIST_LIMIT, pick, main, render }: Props) {
-  const nav = useNavigate();
   const setCtx = useListCtx((s) => s.setCtx);
-  const open = (code: string) => {
-    setCtx({ label: ctxLabel, path: ctxPath, codes: rows.map((r) => String(r.code)) });
-    nav(`/stock/${encodeURIComponent(code)}`);
+  // 真链接：Ctrl 点、中键能开新标签页，那种点法不该顺带换掉本页的预览
+  const open = (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation();
+    else setCtx({ label: ctxLabel, path: ctxPath, codes: rows.map((r) => String(r.code)) });
   };
   const shown = rows.slice(0, limit);
+  const keys = rowKeys(shown);
   const body = useRef<HTMLTableSectionElement>(null);
-  // 选中行只改标记，不重画整张表。每次渲染后都要补一次：排序、筛选会换掉行
+  // 选中行只改标记，不重画整张表。行有变化（排序、筛选）时补一次
   useEffect(() => {
     if (!main) return;
-    const codes = shown.map((r) => String(r.code));
+    const codes = rows.slice(0, limit).map((r) => String(r.code));
     const mark = (selected: string | null, scroll: boolean) => {
       const cur = peekCode(codes, selected);
       for (const tr of body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-code]") ?? []) {
@@ -80,7 +81,7 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
       off();
       window.removeEventListener("keydown", key);
     };
-  });
+  }, [main, rows, limit]);
   return (
     <>
       <div className={main ? "tw tall" : "tw"}>
@@ -99,7 +100,7 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
           </thead>
           <tbody ref={body}>
             {shown.map((r, i) => (
-              <tr key={`${r.code}-${i}`} data-code={String(r.code)} onClick={main ? () => usePeek.getState().select(String(r.code)) : undefined}>
+              <tr key={keys[i]} data-code={String(r.code)} onClick={main ? () => usePeek.getState().select(String(r.code)) : undefined}>
                 {cols.map((c) => {
                   const v = r[c.key];
                   const custom = render?.(c.key, r);
@@ -108,7 +109,7 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
                     return (
                       <td key={c.key}>
                         {pick?.ready && <PickBox pick={pick} code={String(r.code)} name={String(v ?? r.code)} />}
-                        <a onClick={() => open(String(r.code))}>{String(v ?? r.code)}</a>
+                        <Link to={`/stock/${encodeURIComponent(String(r.code))}`} onClick={open}>{String(v ?? r.code)}</Link>
                         <small>{String(r.code)}</small>
                         {pick?.groupOf(String(r.code)) && <span className="pill t" style={{ marginLeft: 4 }}>{pick.groupOf(String(r.code)) === NO_GROUP ? "自选" : pick.groupOf(String(r.code))}</span>}
                       </td>

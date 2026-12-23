@@ -1,9 +1,10 @@
 // 历史估值分位（PB）：分位条加走势图。个股页用整张卡，名单旁的预览只用分位条。
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useValuation, type WindowStat } from "../api/fin";
 import { Chart } from "../board/Chart";
-import { areaUnder, css, grid, tip } from "../lib/chartStyle";
-import { fmt } from "../lib/fin";
+import { areaUnder, css, grid, tip, useChartTheme } from "../lib/chartStyle";
+import { fmt, windowSeries } from "../lib/fin";
+import { useViewPref } from "../store/listctx";
 
 export function PctBlock({ w, title }: { w: WindowStat; title: string }) {
   return (
@@ -24,18 +25,22 @@ export function PctBlock({ w, title }: { w: WindowStat; title: string }) {
 
 export function Valuation({ code }: { code: string }) {
   const v = useValuation(code);
-  const [win, setWin] = useState<"5y" | "all">("5y");
+  const [win, setWin] = useViewPref<"5y" | "all">("stock.pbWin", "5y");
+  const theme = useChartTheme();
   const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
     if (!v.data || !v.data.ok) return null;
+    const series = windowSeries(v.data.series, v.data.windows[win].start, (p) => String(p[0]));
+    if (!series.length) return null;
     const soft = css("--soft");
     return {
       grid: { left: 44, right: 16, top: 16, bottom: 28 },
       tooltip: { ...tip(), trigger: "axis" },
-      xAxis: { type: "category", data: v.data.series.map((p) => p[0]), axisLabel: { color: soft } },
+      xAxis: { type: "category", data: series.map((p) => p[0]), axisLabel: { color: soft } },
       yAxis: { type: "value", scale: true, axisLabel: { color: soft }, splitLine: grid() },
-      series: [{ type: "line", name: "PB", data: v.data.series.map((p) => +p[1].toFixed(3)), showSymbol: false, lineStyle: { color: css("--c1"), width: 1.6 }, areaStyle: areaUnder(css("--c1")) }],
+      series: [{ type: "line", name: "PB", data: series.map((p) => +p[1].toFixed(3)), showSymbol: false, lineStyle: { color: css("--c1"), width: 1.6 }, areaStyle: areaUnder(css("--c1")) }],
     };
-  }, [v.data]);
+  }, [v.data, win, theme]);
   if (v.isLoading) return <div className="card"><h3>历史估值分位</h3><small className="muted">读取财务数据库…</small></div>;
   const data = v.data;
   return (

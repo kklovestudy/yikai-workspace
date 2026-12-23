@@ -3,6 +3,7 @@
 import * as echarts from "echarts";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { useChartTheme } from "../lib/chartStyle";
 
 export interface ChartHandle {
   png: (name: string) => void;
@@ -33,6 +34,8 @@ const ChartView = forwardRef<ChartHandle, Props>(function ChartView({ option, he
   const clickCb = useRef(onClick);
   clickCb.current = onClick;
   const [visible, setVisible] = useState(false);
+  const theme = useChartTheme();
+  const drawnTheme = useRef(theme);
 
   useImperativeHandle(ref, () => ({
     png: (name: string) => {
@@ -93,8 +96,16 @@ const ChartView = forwardRef<ChartHandle, Props>(function ChartView({ option, he
   }, [visible]);
 
   useEffect(() => {
-    if (chart.current && option) chart.current.setOption(option, { notMerge: true });
-  }, [option, visible]);
+    const c = chart.current;
+    if (!c || !option) return;
+    // 只是换了配色时，保住用户缩放到的区间和点掉的图例
+    const prev: any = drawnTheme.current !== theme ? c.getOption() : null;
+    drawnTheme.current = theme;
+    c.setOption(option, { notMerge: true });
+    if (!prev) return;
+    if (prev.legend?.length) c.setOption({ legend: prev.legend.map((l: any) => ({ selected: l.selected })) });
+    prev.dataZoom?.forEach((z: any, i: number) => c.dispatchAction({ type: "dataZoom", dataZoomIndex: i, start: z.start, end: z.end }));
+  }, [option, visible, theme]);
 
   return <div ref={el} className="bchart" style={{ height }} />;
 });

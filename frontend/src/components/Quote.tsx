@@ -1,15 +1,16 @@
 // 个股页“行情与当日估值”（技术设计 6.5、6.7）：最新收盘与涨跌、近一年收盘走势、PE-TTM / PB-MRQ（主源或换源打标）、
 // 汇率与日期；港股另给 EPS 换算成港元后的 PE 和 A/H 溢价，换算过程原样显示。数字全由后端算好。
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ApiError } from "../api/client";
 import { usePull, useQuote, type QuotePayload } from "../api/mkt";
 import { useTasks } from "../api/hooks";
 import { GroupSelect } from "./Watch";
 import { Chart } from "../board/Chart";
-import { areaUnder, css, grid, tip } from "../lib/chartStyle";
+import { areaUnder, css, grid, tip, useChartTheme } from "../lib/chartStyle";
 import { fmt as fmt0, type Fmt } from "../lib/fin";
 import { sourceName } from "../lib/provenance";
+import { useViewPref } from "../store/listctx";
 
 const fmt = (v: number | null | undefined, f: Fmt) => fmt0(v ?? null, f);
 
@@ -24,13 +25,17 @@ export interface PriceOverlay {
 }
 
 export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOverlay }) {
-  const [years, setYears] = useState(1);
+  const [years, setYears] = useViewPref("stock.years", 1);
   const q = useQuote(code, years);
   const pull = usePull();
   const tasks = useTasks();
   const running = tasks.data?.runs.some((r) => r.task === "mkt.fetch" && (r.status === "queued" || r.status === "running"));
   const d = q.data;
-  const option = useMemo(() => (d && d.bars.length > 1 ? priceOption(d, overlay) : null), [d, overlay]);
+  const theme = useChartTheme();
+  const option = useMemo(() => {
+    void theme; // 颜色从页面取，配色变了要重算
+    return d && d.bars.length > 1 ? priceOption(d, overlay) : null;
+  }, [d, overlay, theme]);
   const tgtSkip = overlay?.target?.mid != null && d && overlay.target.currency && overlay.target.currency !== d.currency;
   const exAfter = overlay?.target?.blocked;
   const pullBtn = (
@@ -138,7 +143,7 @@ function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
         </dl>
       )}
       {h.reason && <small className="muted">{h.reason}</small>}
-      {(h.warnings ?? []).map((w) => <small key={w} className="dn">{w}</small>)}
+      {(h.warnings ?? []).map((w) => <small key={w} className="warn-text">{w}</small>)}
       {h.process && <small className="muted">{h.process}</small>}
       {h.ah && <small className="muted">{h.ah.process}（A 股 {h.ah.a_date}、H 股 {h.ah.h_date} 收盘）</small>}
     </div>

@@ -31,8 +31,11 @@ export function MktPanel() {
   const gaps = Object.entries(q?.gaps ?? {});
   const codes = text.split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean);
   const dirty = codes.join(",") !== s.watchlist.join(",");
-  const submit = (next: MktSettings) =>
-    save.mutate(next, { onSuccess: (r) => { setS(r); setText(r.watchlist.join("\n")); } });
+  // 保存后只在框里的字没有别的改动时换成整理过的写法：点开关、保存途中又敲了字，都不覆盖
+  const submit = (next: MktSettings, saving?: string) => {
+    const unchanged = saving ?? s.watchlist.join("\n");
+    save.mutate(next, { onSuccess: (r) => { setS(r); setText((t) => (t === unchanged ? r.watchlist.join("\n") : t)); } });
+  };
   return (
     <div className="card">
       <div className="ch">
@@ -53,7 +56,7 @@ export function MktPanel() {
           <label className="note"><input type="checkbox" checked={s.include_kb} onChange={(e) => submit({ ...s, include_kb: e.target.checked })} /> 并入研究知识库覆盖池（按待补档位，默认 L1；A+H 两个代码都取）</label>
           <label className="note"><input type="checkbox" checked={s.auto} onChange={(e) => submit({ ...s, auto: e.target.checked })} /> 交易日收盘后自动取数（A 股 15:05、港股 16:15 之后），打开工作台时补跑缺的日子</label>
           <div className="row" style={{ gap: 8 }}>
-            <button className="pri" disabled={!dirty || save.isPending} onClick={() => submit({ ...s, watchlist: codes })}>保存自选池</button>
+            <button className="pri" disabled={!dirty || save.isPending} onClick={() => submit({ ...s, watchlist: codes }, text)}>保存自选池</button>
             <small className="muted">新加的证券回补最近 {s.backfill_years} 年日线；代码写法随意，保存时统一成 600887.SH、2319.HK。这是唯一的自选清单；别的程序读工作区里自动生成的 config/pools/股票池.csv。</small>
           </div>
           <div className="seg" aria-label="下表按自选分组筛">

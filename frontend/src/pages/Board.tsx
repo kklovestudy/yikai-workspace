@@ -16,6 +16,7 @@ import { focusPanel } from "../board/focus";
 import { compareDev } from "../lib/logbias";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
+import { useChartTheme } from "../lib/chartStyle";
 
 const TABS: { key: PageKey; label: string }[] = [
   { key: "overview", label: "总览与大势" },
@@ -375,6 +376,7 @@ function ChipsStale({ pages }: { pages?: { key: PageKey; data_date?: string | nu
 export function Board() {
   const { page = "overview" } = useParams();
   const key = page as PageKey;
+  useChartTheme(); // 换配色时外壳不再整页重挂，靠它重画本页
   const { data: s } = useSystemStatus();
   const app = s?.apps.find((a) => a.id === "board");
   const idx = useBoardIndex();

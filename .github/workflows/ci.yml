@@ -37,6 +37,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # 统信自带的浏览器是 Chrome 87
+      - run: node scripts/check-chrome87.mjs
 
   # 用合成样本起真实后端，在浏览器里打开每个页面
   pages:

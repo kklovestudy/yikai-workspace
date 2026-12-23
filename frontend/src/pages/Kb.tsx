@@ -22,6 +22,7 @@ import { usePeek } from "../store/peek";
 import { DocLibrary } from "../components/Docs";
 import { PriceDay } from "../components/DataDates";
 import { sourceName } from "../lib/provenance";
+import { CompanyLink } from "../components/CompanyLink";
 
 const TABS = [
   ["ratings", "评级表"],
@@ -260,7 +261,7 @@ function Ratings() {
             {shown.map((r) => (
               <tr key={`${r.vault}/${r.folder}`} className={r.code ? "go" : ""} title={r.code ? "点一下看快览" : undefined}
                 onClick={(e) => { if (r.code && !(e.target as HTMLElement).closest("a")) usePeek.getState().setDrawer(r.code); }}>
-                <td><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small>{!r.matched && <small title="不在标的主数据里">未关联</small>}</td>
+                <td>{r.code ? <a onClick={() => open(r)}>{r.company}</a> : r.company}<small>{r.code}</small>{!r.matched && <small title="不在标的主数据里">未关联</small>}</td>
                 <td className="l"><small style={{ margin: 0 }}>{r.vault}</small> · {r.industry}</td>
                 <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                 <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
@@ -319,7 +320,7 @@ function Catalysts() {
         <div className="items">
           {overdue.map((r, i) => (
             <div key={i}>
-              <div className="row"><Link to={`/stock/${encodeURIComponent(r.code)}?tab=res`}><b>{r.company}</b></Link><span className="pill a">{r.date_raw}</span><span style={{ marginLeft: "auto" }}><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></span></div>
+              <div className="row"><CompanyLink code={r.code}><b>{r.company}</b></CompanyLink><span className="pill a">{r.date_raw}</span><span style={{ marginLeft: "auto" }}><SourceLinks vault={r.vault} vaultDir={r.vault_dir} path={r.path} /></span></div>
               <span>{r.event}</span>
               <small>{[r.type, r.status].filter(Boolean).join("，")}</small>
             </div>
@@ -342,7 +343,7 @@ function Catalysts() {
             <tbody>
               {items.map((r, i) => (
                 <tr key={i}>
-                  <td style={{ width: "9em" }}><Link to={`/stock/${encodeURIComponent(r.code)}?tab=res`}>{r.company}</Link></td>
+                  <td style={{ width: "9em" }}><CompanyLink code={r.code}>{r.company}</CompanyLink></td>
                   <td className="l wrap">{r.event}</td>
                   <td className="l wrap" style={{ width: "14em" }}>{r.date_raw}</td>
                   <td className="l" style={{ width: "7em" }}>{r.type}</td>
@@ -379,7 +380,7 @@ function Followups() {
           <tbody>
             {rows.map((r, i) => (
               <tr key={i}>
-                <td><Link to={`/stock/${encodeURIComponent(r.code)}?tab=res`}>{r.company}</Link></td>
+                <td><CompanyLink code={r.code}>{r.company}</CompanyLink></td>
                 <td>{r.date || "-"}</td>
                 <td className="l wrap">{r.point}</td>
                 <td className="l muted wrap">{r.title}</td>

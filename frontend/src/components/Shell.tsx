@@ -6,6 +6,7 @@ import { useSystemStatus, useTasks } from "../api/hooks";
 import { requestExit } from "../lib/exit";
 import { navKey } from "../lib/nav";
 import { STATUS_TEXT } from "../lib/tasks";
+import { usePaintedTheme } from "../lib/chartStyle";
 import { usePeek } from "../store/peek";
 import { resolveTheme, useUi, type Theme } from "../store/ui";
 import { Icons } from "./Icons";
@@ -131,8 +132,6 @@ function applyTheme(theme: Theme) {
 export function Shell({ children }: { children: ReactNode }) {
   const { theme: pref, density, rail, setTheme, setDensity, toggleRail } = useUi();
   const theme = resolveTheme(pref, useSystemLight());
-  // 图表按画的时候的配色取色：先换页面配色，再让页面整体重画
-  const [painted, setPainted] = useState(theme);
   const [confirmExit, setConfirmExit] = useState(false);
   const [exited, setExited] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -143,9 +142,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const main = useRef<HTMLElement>(null);
   const loc = useLocation();
 
+  // 先换页面配色，再通知画图的组件按新颜色重画。页面不重挂，没保存的输入和缩放都留着
   useLayoutEffect(() => {
     applyTheme(theme);
-    setPainted(theme);
+    usePaintedTheme.setState({ theme });
   }, [theme]);
   useLayoutEffect(() => {
     document.documentElement.dataset.density = density;
@@ -218,11 +218,11 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <div className="body">
         <Nav settings={settings} onSettings={() => setSettings(!settings)} />
-        <main className="page" ref={main}><div className="pagein" key={painted}>{children}</div></main>
+        <main className="page" ref={main}><div className="pagein">{children}</div></main>
       </div>
       <StatusBar />
       {settings && <Settings onClose={() => setSettings(false)} />}
-      {drawer && <Suspense fallback={null}><Drawer key={painted} code={drawer} /></Suspense>}
+      {drawer && <Suspense fallback={null}><Drawer code={drawer} /></Suspense>}
       {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}
       {confirmExit && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && closeExit()}>
