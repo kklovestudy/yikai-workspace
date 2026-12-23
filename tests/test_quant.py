@@ -87,11 +87,12 @@ def test_compare(tmp_path):
     ((2026, 12, 22), ""),  # 12 月 4 日的名单已经晚于 11 月底，不用催
     ((2026, 12, 31), ""),  # 当月还没过完
     ((2027, 1, 4), "12 月底的名单还没更新"),
-    ((2027, 1, 29), "已到季度调仓日 2027-01-29"),
-    ((2027, 3, 1), "已到季度调仓日 2027-01-29"),  # 一直没更新，不能只催月度的
+    ((2027, 1, 29), "12 月底的名单还没更新"),  # 1 月底不调仓
+    ((2027, 4, 30), "已到调仓日 2027-04-30"),
+    ((2027, 6, 1), "已到调仓日 2027-04-30"),  # 一直没更新，不能只催月度的
 ])
 def test_reminder(today, text):
-    got = reminder({"data_date": "2026-12-04", "next_rebalance": "2027-01-29"}, dt.date(*today))
+    got = reminder({"data_date": "2026-12-04", "next_rebalance": "2027-04-30"}, dt.date(*today))
     assert got.startswith(text) and bool(got) == bool(text)
 
 
@@ -142,7 +143,7 @@ def test_import_and_api(client, tmp_path):
     rows = [dict(zip(p["table"]["columns"], r)) for r in p["table"]["rows"]]
     assert [r["code"] for r in rows] == ["600519.SH", "601398.SH", "000333.SZ"]
     assert rows[1]["负债率"] is None and rows[2]["weight"] is None
-    assert p["next_rebalance"] == "2027-01-29" and isinstance(p["reminder"], str)
+    assert p["next_rebalance"] == "2027-04-30" and isinstance(p["reminder"], str)
     assert [(c["name"], c["动作"]) for c in p["changes"]] == [("乙银行", "调出")]
     assert p["funnel"][0] == {"step": "全部股票", "count": 100}
     # id 只在已有的策略里找，不拼路径
