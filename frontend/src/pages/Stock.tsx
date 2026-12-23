@@ -11,6 +11,7 @@ import { Chart } from "../board/Chart";
 import { KbCompany } from "../components/KbProfile";
 import { DataDates } from "../components/DataDates";
 import { CompanyDocs } from "../components/Docs";
+import { StockReport } from "../components/Reports";
 import { QuoteCard, type PriceOverlay } from "../components/Quote";
 import { useKbCompany, type CompanyPayload } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
@@ -156,6 +157,7 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
           <div className="meta" style={{ marginTop: 4 }}>
             {s.sw_l1 && <span>{s.sw_l1}</span>}
             <span>{s.market === "HK" ? "港股 · HKD" : "A股 · CNY"}</span>
+            {m && <StockReport code={s.code} />}
             {pair && <span>A+H 关联：<Link to={`/stock/${encodeURIComponent(pair)}`}>{pair}</Link></span>}
           </div>
         </div>

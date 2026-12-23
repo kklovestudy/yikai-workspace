@@ -12,6 +12,7 @@ import { FinTable } from "../components/FinTable";
 import { ImportButton, LastRunNote } from "../components/ImportButton";
 import { COV_COL, CovCell, DEF, useViewState, withCoverage } from "../components/ListView";
 import { QuantTab } from "../components/QuantTab";
+import { ReportsTab } from "../components/Reports";
 import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
 import { useKbCoverage } from "../api/kb";
@@ -64,7 +65,7 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
 export function Screen() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get("tab") || "low";
-  const quant = tab === "quant";
+  const quant = tab === "quant", reports = tab === "reports";
   const { data: s } = useSystemStatus();
   const app = s?.apps.find((a) => a.id === "screen");
   const meta = useFinMeta();
@@ -102,8 +103,9 @@ export function Screen() {
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
         ))}
         <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
+        <button className={reports ? "on" : ""} onClick={() => setSp({ tab: "reports" })}>报告</button>
       </div>
-      {quant ? <QuantTab /> : noData ? (
+      {quant ? <QuantTab /> : reports ? <ReportsTab /> : noData ? (
         <div className="card">
           <h3>还没有财务数据</h3>
           <p className="muted" style={{ margin: 0 }}>

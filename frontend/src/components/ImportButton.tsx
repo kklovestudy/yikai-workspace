@@ -2,18 +2,18 @@
 import { Link } from "react-router-dom";
 import { useTaskAction, useTasks } from "../api/hooks";
 
-export function ImportButton({ task, label, tip, plain }: { task: string; label: string; tip: string; plain?: boolean }) {
+export function ImportButton({ task, label, tip, plain, params, blocked }: { task: string; label: string; tip: string; plain?: boolean; params?: Record<string, unknown>; blocked?: string }) {
   const { data: tasks } = useTasks();
   const action = useTaskAction();
   const t = tasks?.types.find((x) => x.type === task);
   const run = t?.active_run ? tasks?.runs.find((r) => r.id === t.active_run) : undefined;
   const busy = !!run && (run.status === "queued" || run.status === "running");
-  const reason = t?.disabled_reason ?? (run ? "上一次还没结束" : null);
+  const reason = t?.disabled_reason ?? (run ? "上一次还没结束" : null) ?? (blocked || null);
   return (
     <span className="row">
       <button className={plain ? undefined : "pri"} disabled={!t || !!reason || action.isPending}
         title={reason ?? tip}
-        onClick={() => action.mutate({ kind: "run", task })}>
+        onClick={() => action.mutate({ kind: "run", task, params })}>
         {busy ? `处理中 ${Math.round(run!.progress)}%` : label}
       </button>
       {run?.status === "awaiting_confirm" && <Link to="/tasks">有警告等待确认 →</Link>}

@@ -2009,6 +2009,27 @@ export interface components {
             a_code: string;
             fin: components["schemas"]["FinCross"] | null;
         };
+        /** ReportItem */
+        ReportItem: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "stock" | "chain";
+            /** Title */
+            title: string;
+            /** Code */
+            code: string | null;
+            /** Modified */
+            modified: string;
+        };
+        /** ReportList */
+        ReportList: {
+            /** Reports */
+            reports: components["schemas"]["ReportItem"][];
+        };
         /** ResearchHit */
         ResearchHit: {
             /** Company */

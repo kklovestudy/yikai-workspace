@@ -307,7 +307,7 @@ def test_rebuild_keeps_amount_days(tmp_path):
 
 # ---------------------------------------------------------------- 失败时原文件不动
 def _fake(monkeypatch, code):
-    monkeypatch.setattr(pipeline, "_command", lambda root, mode: [sys.executable, "-c", code, str(root), mode])
+    monkeypatch.setattr(pipeline, "_command", lambda root, mode, args=None: [sys.executable, "-c", code, str(root), mode])
 
 
 @pytest.mark.parametrize("code", [
@@ -463,3 +463,27 @@ def test_prune_keeps_two(trio):
     (base / "0-我自己放的").mkdir()
     files.prune(db)
     assert sorted(p.name for p in base.iterdir()) == ["0-我自己放的", "2", "3"]
+
+
+# ---------------------------------------------------------------- 报告
+def test_reports(client, root):
+    before = _tree(root)
+    _sources(client, finance_db=root / pipeline.DB)
+    for params, title in (
+        ({"kind": "stock", "target": "000333.SZ"}, "000333.SZ"),
+        ({"kind": "chain", "target": "整机:000333.SZ;其他:600519.SH", "title": "../样例"}, "样例"),
+    ):
+        info = _run(client, "fin.report", **params)
+        assert info["status"] == "succeeded", info
+        assert title in info["summary"]
+    rows = client.get("/api/reports").json()["reports"]
+    assert {(r["kind"], r["code"]) for r in rows} == {("stock", "000333.SZ"), ("chain", None)}
+    for r in rows:
+        page = client.get(f"/api/reports/{r['name']}")
+        assert page.status_code == 200 and "叙事" in page.text
+        assert page.headers["content-security-policy"].startswith("sandbox; default-src 'none'")
+    assert client.get("/api/reports/..%2Fworkspace.yaml").status_code == 404
+    info = _run(client, "fin.report", kind="stock", target="没有这家公司")
+    assert info["status"] == "failed" and "找不到证券" in json.dumps(info, ensure_ascii=False)
+    assert _run(client, "fin.report", kind="stock", target="")["status"] == "failed"
+    assert _tree(root) == before  # 只读：原文件夹一个字节都不动

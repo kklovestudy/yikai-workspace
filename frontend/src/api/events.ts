@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { appendLog, mergeRun } from "../lib/tasks";
 import { BOARD_KEY } from "./board";
 import { DOCS_KEY } from "./docs";
-import { FIN_KEY, STOCK_KEY } from "./fin";
+import { FIN_KEY, REPORTS_KEY, STOCK_KEY } from "./fin";
 import { HOME_KEY } from "./home";
 import { KB_KEY } from "./kb";
 import { DATASETS_KEY, runLogKey, STATUS_KEY, TASKS_KEY } from "./hooks";
@@ -54,6 +54,7 @@ export function useEventStream() {
         if (run.task === "docs.import" && run.status !== "queued" && run.status !== "running") {
           void qc.invalidateQueries({ queryKey: DOCS_KEY });
         }
+        if (run.task === "fin.report" && run.status === "succeeded") void qc.invalidateQueries({ queryKey: REPORTS_KEY });
       }
     });
     es.addEventListener("log", (e) => {

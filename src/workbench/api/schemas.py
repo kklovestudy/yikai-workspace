@@ -46,6 +46,18 @@ class ViewPayload(Frame):
     funnel: NotRequired[Frame]
 
 
+class ReportItem(Base):
+    name: str
+    kind: Literal["stock", "chain"]
+    title: str
+    code: str | None
+    modified: str
+
+
+class ReportList(Base):
+    reports: list[ReportItem]
+
+
 class FinDates(Base):
     行情快照日: NotRequired[str | None]
     一致预期日期: NotRequired[str | None]

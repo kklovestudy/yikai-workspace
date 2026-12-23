@@ -81,6 +81,7 @@ def _build() -> None:
                                 ("total_assets", 2 * eq * g), ("total_liabilities", eq * g), ("cash", 100.0)):
                     fin.append((code, day, item, v, "wind", now))
                 mkt.append((code, day, "market_cap", mv * g / 1.6, "wind", now))
+        mkt.append((code, dt.date(2026, 12, 4), "market_cap", mv * 1.01, "ifind", now))  # 同一天两个来源
         for item, v in (("market_cap", mv), ("total_shares", 10.0), ("dy_ttm", 2.0)):
             mkt.append((code, dt.date(2026, 12, 4), item, v, "wind", now))
         for asof in (dt.date(2025, 3, 31), dt.date(2026, 3, 31), dt.date(2026, 12, 4)):

@@ -26,6 +26,13 @@ export function rowsOf(f: Frame | null | undefined): Row[] {
   return f.rows.map((r) => Object.fromEntries(f.columns.map((c, i) => [c, r[i]])));
 }
 
+export type ReportItem = Raw<"ReportItem">;
+export const REPORTS_KEY = [...FIN_KEY, "reports"];
+
+export function useReports() {
+  return useQuery({ queryKey: REPORTS_KEY, queryFn: () => api.get<Raw<"ReportList">>("/api/reports") });
+}
+
 export function useFinMeta() {
   return useQuery({ queryKey: [...FIN_KEY, "meta"], queryFn: () => api.get<FinMeta>("/api/fin/meta"), retry: false });
 }

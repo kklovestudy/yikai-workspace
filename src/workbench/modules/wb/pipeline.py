@@ -26,7 +26,7 @@ from workbench.modules.wb import files
 from workbench.sources.excel import check_excel_busy
 from workbench.utils.fileio import atomic_write_text
 
-UPDATE, BUILD = "fin.update", "fin.build"
+UPDATE, BUILD, REPORT = "fin.update", "fin.build", "fin.report"
 RESULTS = Path("导出") / "工作台结果"
 PARAMS = Path("_系统") / "配置" / "参数设置.xlsx"
 DB = Path("_系统") / "数据" / "finance.duckdb"
@@ -35,6 +35,8 @@ BOOK = "工作台.xlsx"
 INBOX = "收件箱"
 # 工作区里的参数副本：换电脑时随工作区走，不用再单独复制参数表
 WS_PARAMS = Path("config") / "财务参数.xlsx"
+# 报告放在工作区，换电脑时跟着走
+REPORTS = "reports"
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52}
 
 
@@ -121,17 +123,21 @@ def _copy_params(ctx, lay: Layout, root: Path) -> None:
         ctx.log("没有找到参数表，折现率、筛选阈值等用默认值", "warn")
 
 
-def _command(root: Path, mode: str) -> list[str]:
-    return [sys.executable, "-m", "workbench.modules.wb.run", str(root), mode]
+def _command(root: Path, mode: str, args: dict | None = None) -> list[str]:
+    extra = [json.dumps(args, ensure_ascii=False)] if args else []
+    return [sys.executable, "-m", "workbench.modules.wb.run", str(root), mode, *extra]
 
 
-def _run_core(ctx, root: Path, mode: str) -> list[str]:
-    """运行 core，把它的输出转成任务日志。出错、取消都会结束那个进程。"""
+def _run_core(ctx, root: Path, mode: str, args: dict | None = None, db: Path | None = None) -> list[str]:
+    """运行 core，把它的输出转成任务日志。出错、取消都会结束那个进程。db：只读的功能直接读这份数据库。"""
     src = str(Path(__file__).resolve().parents[3])
     path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": path}
+    env.pop("WB_DB", None)
+    if db:
+        env["WB_DB"] = str(db)
     proc = subprocess.Popen(
-        _command(root, mode),
+        _command(root, mode, args),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
@@ -237,6 +243,36 @@ def fin_build(ctx) -> None:
         ingest(ctx, res, source, quality_warnings(res, *prev_state(ctx.store)))
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def fin_report(ctx) -> None:
+    """生成个股或产业链报告。只读数据库，结果写进工作区 reports/，同一天重复生成会覆盖。"""
+    from workbench.workspace import runtime_dir
+
+    args = {k: str(ctx.params.get(k) or "").strip() for k in ("kind", "target", "title")}
+    if args["kind"] not in ("stock", "chain") or not args["target"]:
+        raise _blocked("请填写股票，或行业、公司分组")
+    lay = _database(ctx)
+    base = runtime_dir(ctx.workspace_id) / "cache" / "fin-report"
+    shutil.rmtree(base, ignore_errors=True)  # 同组任务不会同时跑
+    root = base / ctx.run_id
+    try:
+        _copy_params(ctx, lay, root)
+        ctx.progress(15, "计算并生成报告")
+        ctx.check_cancel()
+        _run_core(ctx, root, "report", args, lay.db)
+        out = next(iter((root / "报告").glob("*.html")), None)
+        if not out:
+            raise _blocked("没有生成报告，看日志")
+        dst = ctx.workspace / REPORTS / out.name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f".{dst.name}.tmp")
+        shutil.copyfile(out, tmp)
+        os.replace(tmp, dst)
+        ctx.set_summary(out.stem)
+        ctx.progress(100, "完成")
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def _items(lay: Layout, root: Path, wind: Path, sent: dict[Path, files.Sig]) -> list[files.Item]:

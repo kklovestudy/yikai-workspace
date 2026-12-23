@@ -4,6 +4,7 @@
 - GET /api/fin/{view}：low / real / narrative / quarterly / pbroe / chip，紧凑格式 columns + rows；
 - GET /api/stocks/{code}：个股一页通（主表、筛选命中、季报跟踪、兑现率、财务序列、PB-ROE、筹码）；
 - GET /api/stocks/{code}/valuation：PB 历史分位（只读 finance.duckdb，查完即关）；
+- GET /api/reports、/api/reports/{name}：已生成的个股和产业链报告（生成走任务 fin.report）；
 - GET /api/search?q=：股票（代码、简称、拼音首字母）、应用、数据集、研究知识库里的公司。
 """
 
@@ -13,6 +14,7 @@ import datetime as dt
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
 
 from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
@@ -24,6 +26,7 @@ from workbench.modules.kb.pipeline import DATASETS as KB_DATASETS
 from workbench.modules.kb.views import KbData
 from workbench.modules.kb.views import search as kb_search
 from workbench.modules.mkt.pipeline import DATASETS as MKT_DATASETS
+from workbench.modules.wb.pipeline import REPORTS
 
 router = APIRouter(prefix="/api")
 
@@ -67,6 +70,34 @@ def fin_view(view: str, tasks: TasksDep) -> dict:
         return view_payload(_data(tasks), view)
     except NoData as e:
         raise HTTPException(404, str(e)) from e
+
+
+def _reports(state) -> list[Path]:
+    ws = state.current_workspace()
+    return [p for p in (ws[0] / REPORTS).glob("*.html") if p.is_file()] if ws else []
+
+
+@router.get("/reports", responses=s.doc(s.ReportList))
+def report_list(state: StateDep) -> dict:
+    out = []
+    for p in _reports(state):
+        chain = p.stem.startswith("产业链_")
+        parts = p.stem.split("_")
+        out.append({"name": p.name, "kind": "chain" if chain else "stock",
+                    "title": "_".join(parts[1:-1]) if chain else f"{parts[0]} {parts[1]}" if len(parts) > 2 else p.stem,
+                    "code": None if chain or len(parts) < 3 else parts[1],
+                    "modified": dt.datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")})
+    return {"reports": sorted(out, key=lambda x: x["modified"], reverse=True)}
+
+
+@router.get("/reports/{name}")
+def report_page(name: str, state: StateDep) -> HTMLResponse:
+    p = next((p for p in _reports(state) if p.name == name), None)  # 只认目录里列出的文件，不拼路径
+    if not p:
+        raise HTTPException(404, "没有这份报告")
+    # 报告是静态页：不许运行脚本，也不许访问网络
+    return HTMLResponse(p.read_text(encoding="utf-8"),
+                        headers={"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"})
 
 
 @router.get("/stocks/{code}", responses=s.doc(s.StockPayload))

@@ -16,6 +16,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/screen?tab=pbroe", /结果表生成/],
   ["/screen?tab=chip", /结果表生成/],
   ["/screen?tab=quant", "PB-ROE 样例"],
+  ["/screen?tab=reports", "还没有报告"],
   ["/kb?tab=ratings", "甲公司"],
   ["/kb?tab=catalysts", /扫描于/],
   ["/kb?tab=followups", /扫描于/],
