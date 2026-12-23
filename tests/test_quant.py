@@ -375,7 +375,7 @@ def test_missing_data_keeps_old(client, tmp_path):
     # 缺成交额：自由现金流不算，写明原因，等人确认后只更新 PB-ROE
     info = _run(client, write_market(tmp_path / "f.duckdb", day=D(2027, 1, 29), amount=False))
     assert info["status"] == "awaiting_confirm"
-    assert any("自由现金流没有算" in w and "mkt:amount_6m" in w for w in info["warnings"])
+    assert any("自由现金流没有算" in w and "mkt:amount_nd" in w for w in info["warnings"])
     client.post(f"/api/tasks/runs/{info['id']}/confirm")
     assert client.get("/api/quant/pbroe").json()["data_date"] == "2027-01-29"
     assert client.get("/api/quant/fcf").json()["data_date"] == "2026-12-21"
