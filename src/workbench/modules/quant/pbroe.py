@@ -4,7 +4,7 @@
 - ROE = 最近 12 个月归母净利 ÷ 最近 5 个季末归母净资产的平均；
 - 不检查成交额和停牌：用户 2026-12-22 定的，页面上写明；
 - 财务数据库 2024 年以前只有年末净资产。补充数据 `季末净资产_补.csv` 补了一部分，没补到的用期初、期末两点平均；
-- 金融股的归母净资产含永续债等其他权益工具。库里有这一项时剔除，没有时不动，页面写明（见 common_equity）。
+- 归母净资产含永续债等其他权益工具，而 PB 已经剔除。库里有这一项时剔除，没有时不动，页面写明（见 common_equity）。
 """
 
 from __future__ import annotations
@@ -131,17 +131,18 @@ def load(con, date: dt.date, extra: Path) -> dict[str, Any]:
 
 
 def common_equity(out: pd.DataFrame, other: pd.Series, fin: pd.Index, extra: Path) -> tuple[pd.DataFrame, list[str]]:
-    """金融股剔除永续债等其他权益工具：净资产减去它，净利减去按 OTHER_RATE 估的利息。返回（数据，还缺哪几期）。
+    """剔除永续债等其他权益工具：净资产减去它，净利减去按 OTHER_RATE 估的利息。返回（数据，还缺哪几期）。
 
-    没有发过的公司在数据源里是空的，所以按期判断：一期里至少 OTHER_MIN 只金融股有数，才算这一期取过，其余空着的当 0。
-    最新一期和最近六个年末都取过才剔除，不然前后几年口径不同，五年 ROE 没法比；中间没取的季度按前后两期估。"""
+    数据源的 PB 已经剔除了它，不剔除的话 PB 和 ROE 口径不同。没有发过的公司在数据源里是空的，所以按期判断：金融股大多发过，
+    一期里至少 OTHER_MIN 只金融股（fin）有数，才算这一期取过，其余空着的当 0。最新一期和最近六个年末都取过才剔除，不然前后
+    几年口径不同，五年 ROE 没法比；中间没取的季度按前后两期估。"""
     p = extra / "其他权益工具_补.csv"
     if p.is_file():
         # 同一家同一期都有数时以库为准
         other = other.combine_first(source.read_extra(p, ["code", "period", "other_yi"]).set_index(["code", "period"])["other_yi"])
-    t = other[other.index.get_level_values("code").isin(fin)].dropna().unstack("code")
-    t = t[(t > 0).sum(axis=1) >= OTHER_MIN]
-    have = out.loc[out["equity"].notna() & out.index.get_level_values("code").isin(fin)].index.get_level_values("period")
+    t = other.dropna().unstack("code")
+    t = t[(t[t.columns.intersection(fin)] > 0).sum(axis=1) >= OTHER_MIN]
+    have = out.index[out["equity"].notna() & out.index.get_level_values("code").isin(fin)].get_level_values("period")
     n = have.value_counts()
     days = sorted(n.index[n >= OTHER_MIN])
     need = {days[-1], *[x for x in days if x.month == 12][-6:]} if days else set()
@@ -149,12 +150,17 @@ def common_equity(out: pd.DataFrame, other: pd.Series, fin: pd.Index, extra: Pat
         return out, [f"{x:%Y-%m-%d}" for x in missing]
     if not days:
         return out, []
-    t = t.reindex(columns=fin).fillna(0)
-    t = t.reindex(t.index.union(days)).interpolate("index", limit_area="inside")
-    x = t.stack().rename_axis(["period", "code"]).swaplevel().reindex(out.index).fillna(0) * source.YI
+    t = t.fillna(0)
+    t = t.reindex(pd.date_range(min(t.index), max(t.index), freq="QE")).interpolate("time")
+    # 利息按每季的平均余额算，再从年初累加：季末刚发或刚赎回的，不会多扣或少扣整段利息
+    paid = ((t + t.shift(1).fillna(t)) / 2 * OTHER_RATE / 4).groupby(t.index.year).cumsum()
+
+    def fit(x: pd.DataFrame) -> pd.Series:
+        return x.stack().rename_axis(["period", "code"]).swaplevel().reindex(out.index).fillna(0) * source.YI
+
     out = out.copy()
-    out["equity"] -= x
-    out["ni_cum"] -= x * OTHER_RATE * out.index.get_level_values("period").quarter / 4
+    out["equity"] -= fit(t)
+    out["ni_cum"] -= fit(paid)
     return out, []
 
 
@@ -456,9 +462,9 @@ def compute(data: dict[str, Any], date: dt.date, prev: pd.DataFrame, current: pd
         "只用当期数据选股，不再做回测。2026 年 12 月做过一次，只有 9 期，超额在统计上不显著，不能说明规则有效。",
         "2024 年以前的季末净资产库里不全，入围和临界的股票用 iFinD 补过"
         + (f"；仍有 {n2} 只入选股票用期初、期末两点平均代替。" if n2 else "，入选股票的 ROE 都按 5 个季末平均计算。"),
-        (f"金融股的净资产含永续债等其他权益工具，会压低 ROE，还没有剔除：缺 {'、'.join(data['other_missing'])} 的数据。"
+        (f"归母净资产含永续债等其他权益工具，会压低 ROE，还没有剔除：缺 {'、'.join(data['other_missing'])} 的数据。"
          if data["other_missing"] else
-         f"金融股的净资产已剔除永续债等其他权益工具，净利也减去了按每年 {OTHER_RATE:.0%} 估的利息。"),
+         f"归母净资产已剔除永续债等其他权益工具，净利也减去了按平均余额、每年 {OTHER_RATE:.0%} 估的利息。"),
         "五年窗口含 2021 年以来的资源品高景气，有色、煤炭的五年平均 ROE 可能高于长期水平。",
     ]
     return {

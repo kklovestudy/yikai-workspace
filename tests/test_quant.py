@@ -296,15 +296,18 @@ def test_other_equity(tmp_path):
     """永续债：各期都取过才剔除；缺一期就一只都不动，并写明缺哪期。"""
     ends = ["2020-12-31", "2021-12-31", "2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31", "2026-09-30"]
 
+    fin_codes = set(_load(pbroe, tmp_path)["m"].query("industry in ['银行', '非银金融']")["code"])
+
     def with_periods(use):
         def change(prices, facts, security):
             fin = security.loc[security["sw_l1"].isin(pbroe.FINANCIAL), "code"]
-            has = fin.iloc[1:]  # 第一只没发过，数据源里是空的
+            has = [*fin.iloc[1:], other]  # 第一只没发过，数据源里是空的；other 不是金融股，一样要剔除
             e = facts[(facts["item"] == "equity_parent") & facts["code"].isin(has) & facts["period"].astype(str).isin(use)]
             for i, r in enumerate(e.itertuples()):
                 facts.loc[len(facts) + 10**6 + i] = [r.code, r.period, "other_equity", r.value * 0.1]
         return change
 
+    other = next(c for c in CODES if c not in fin_codes)
     base = _load(pbroe, tmp_path)
     fin = base["m"].loc[base["m"]["industry"].isin(pbroe.FINANCIAL), "code"].tolist()
     part = _load(pbroe, tmp_path, change=with_periods(ends[1:]))
@@ -317,15 +320,20 @@ def test_other_equity(tmp_path):
     assert full["other_missing"] == []
     a, b = (x["f"].set_index(["code", "period"]) for x in (base, full))
     last = pd.Timestamp("2026-09-30")
-    cut = a.at[(fin[1], last), "equity"] * 0.1
-    assert b.at[(fin[1], last), "equity"] == pytest.approx(a.at[(fin[1], last), "equity"] - cut)
-    assert b.at[(fin[1], last), "ni_cum"] == pytest.approx(a.at[(fin[1], last), "ni_cum"] - cut * 0.04 * 0.75)
+    start = pd.Timestamp("2025-12-31")
+    for c in (fin[1], other):
+        x0, x1 = (a.at[(c, k), "equity"] * 0.1 for k in (start, last))
+        assert b.at[(c, last), "equity"] == pytest.approx(a.at[(c, last), "equity"] - x1)
+        # 利息按每季平均余额：年初 x0，中间按天数估，三个季度各算四分之一年
+        q1, q2 = (x0 + (x1 - x0) * n / 273 for n in (90, 181))
+        paid = (x0 / 2 + q1 + q2 + x1 / 2) * 0.04 / 4
+        assert b.at[(c, last), "ni_cum"] == pytest.approx(a.at[(c, last), "ni_cum"] - paid)
     mid = pd.Timestamp("2025-06-30")  # 没取的季度按前后两期估
     assert 0.08 < 1 - b.at[(fin[1], mid), "equity"] / a.at[(fin[1], mid), "equity"] < 0.12
-    rest = [c for c in CODES if c not in fin] + fin[:1]
-    pd.testing.assert_frame_equal(a.loc[rest], b.loc[rest])  # 非金融和没发过的不动
+    rest = [c for c in CODES if c not in fin and c != other] + fin[:1]
+    pd.testing.assert_frame_equal(a.loc[rest], b.loc[rest])  # 没发过的不动
     # 从补充文件来也一样
-    x = b.loc[(slice(None), pd.to_datetime(ends)), :].loc[fin[1:]]
+    x = b.loc[(slice(None), pd.to_datetime(ends)), :].loc[[*fin[1:], other]]
     y = a.loc[x.index, "equity"] - x["equity"]
     y.div(source.YI).rename("other_yi").reset_index().to_csv(tmp_path / "其他权益工具_补.csv", index=False, encoding="utf-8-sig")
     again = _load(pbroe, tmp_path)["f"].set_index(["code", "period"])
