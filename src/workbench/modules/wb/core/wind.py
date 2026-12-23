@@ -29,6 +29,7 @@ from .config import AMOUNT_DAYS, HIST_ITEMS, ITEM_BY_KEY, ITEMS, MKT_ITEMS
 TEMPLATE_FILE = paths.TEMPLATE_FILE
 FIRST_ROW = 6
 EXTRA_ROWS = 0
+IMPORT_RULES = 2  # 导入能认的列变了就加 1
 
 FILL_HEAD = PatternFill("solid", fgColor="1F3864")
 FILL_PARAM = PatternFill("solid", fgColor="FFF2CC")
