@@ -35,7 +35,15 @@ from workbench.modules.kb.pipeline import kb_scan
 from workbench.modules.mkt import pool
 from workbench.modules.mkt.pipeline import mkt_fetch
 from workbench.modules.quant.pipeline import quant_compute, save_holdings
-from workbench.modules.wb.pipeline import fin_build, fin_export, fin_params, fin_report, fin_update
+from workbench.modules.wb.pipeline import (
+    fin_build,
+    fin_chip,
+    fin_export,
+    fin_params,
+    fin_pbroe,
+    fin_report,
+    fin_update,
+)
 from workbench.tasks.manager import TaskBlocked, TaskContext, TaskDef
 
 
@@ -173,6 +181,28 @@ REGISTRY: dict[str, TaskDef] = {
             "数据库只读",
             requires=("finance_db",),
             params={"kind": "stock 个股，chain 产业链", "target": "股票代码或简称；产业链填申万一级行业或公司分组", "title": "产业链报告标题（可不填）"},
+        ),
+        TaskDef(
+            type="fin.chip",
+            label="更新筹码数据",
+            group="fin",
+            run=fin_chip,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="从 iFinD 和港交所取前十大流通股东、陆股通和南向持股，写进财务数据库并重新计算；写入前自动备份。"
+            "港交所只保留近 12 个月，每个季度至少更新一次",
+            requires=("finance_db",),
+        ),
+        TaskDef(
+            type="fin.pbroe",
+            label="补 PB-ROE 历史数据",
+            group="fin",
+            run=fin_pbroe,
+            after=history.capture,
+            then=(pool.after_task,),
+            description="从 iFinD 补月末 PB、总市值和各季净利、净资产，只补缺的；改了 PB-ROE 的行业范围后用。"
+            "一次最多 20 分钟，没补完再点一次会接着补",
+            requires=("finance_db",),
         ),
         TaskDef(
             type="fin.export",

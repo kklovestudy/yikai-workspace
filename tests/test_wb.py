@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 
+import duckdb
 import openpyxl
 import pytest
 from fastapi.testclient import TestClient
+from ifind_fake import Fake
 from wb_sample import SRC, make_root, refresh
 
 from workbench.modules.fin import dbguard
@@ -563,3 +565,102 @@ def test_params_without_folder(client, sample, tmp_path):
     assert _run(client, "fin.params", values={"pb_max": 2})["status"] in ("succeeded", "awaiting_confirm")
     assert _params(client)[0]["pb_max"] == 2
     assert [p.name for p in db.parent.iterdir()] == [db.name]
+
+
+# ---------------------------------------------------------------- 联网取数：筹码、PB-ROE 历史
+FETCH = """
+import os, sys
+os.environ["WB_ROOT"] = sys.argv[1]
+from workbench.modules.wb.core import chip
+chip.HKEX_URL = os.environ["HK_URL"]
+chip.time.sleep = lambda s: None
+from workbench.modules.wb import run
+raise SystemExit(run.main(sys.argv[1:]))
+"""
+
+
+@pytest.fixture
+def ifind(monkeypatch):
+    fake = Fake()
+    for k in ("IFIND_API_REFRESH_TOKEN", "ifind_api_access_token", "IFIND_API_ACCESS_TOKEN", "IFIND_TOKEN_FILE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ifind_api_refresh_token", "fake-token")
+    monkeypatch.setenv("IFIND_DATA_API_BASE_URL", fake.url)
+    monkeypatch.setenv("HK_URL", fake.url + "/hk")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    real = pipeline._command
+    monkeypatch.setattr(pipeline, "_command", lambda r, mode, args=None: [real(r, mode, args)[0], "-c", FETCH, *real(r, mode, args)[3:]])
+    yield fake
+    fake.close()
+
+
+def _set_param(root, key, value):
+    book = openpyxl.load_workbook(root / pipeline.PARAMS)
+    next(r for r in book["参数"].iter_rows(min_row=2) if r[1].value == key)[2].value = value
+    book.save(root / pipeline.PARAMS)
+
+
+def _sql(root, q):
+    with duckdb.connect(str(root / pipeline.DB), read_only=True) as con:
+        return con.execute(q).fetchall()
+
+
+def test_chip_update(client, root, ifind):
+    _set_param(root, "chip_quarters", 4)
+    _sources(client, finance_db=root / pipeline.DB)
+    wind = (root / pipeline.WIND).read_bytes()
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and info["summary"] == "已更新", json.dumps(info, ensure_ascii=False)
+    got = dict(_sql(root, "select category, pct_total from chip_struct where company='000333.SZ' and period='2026-09-30'"))
+    assert got["保险"] == 5 and got["外资"] == pytest.approx(3 * 0.8) and got["南向"] == pytest.approx(10)
+    v = client.get("/api/fin/chip").json()
+    rows = [dict(zip(v["columns"], r, strict=True)) for r in v["rows"]]
+    assert {r["code"]: r["类型"] for r in rows} == {"600519.SH": "A股", "000333.SZ": "A+H", "601398.SH": "A股", "0700.HK": "港股"}
+    assert (root / pipeline.WIND).read_bytes() == wind
+    assert list((files.base_dir(root / pipeline.DB) / "备份").glob("*/*finance.duckdb"))
+    n = len(ifind.calls)
+    assert _run(client, "fin.chip")["status"] == "succeeded"
+    assert len(ifind.calls) - n < n  # 第二次只刷新标的池，前十大不重取
+    assert "fake-token" not in json.dumps(ifind.calls, ensure_ascii=False)
+
+
+def test_chip_partly_missing(client, root, ifind):
+    """港交所打不开：A 股这边照样更新，结果写明缺了哪些。"""
+    _set_param(root, "chip_quarters", 4)
+    _sources(client, finance_db=root / pipeline.DB)
+    ifind.hk_down = True
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and "没有取到" in info["summary"], info
+    assert _sql(root, "select count(*) from chip_holder")[0][0] > 0
+
+
+@pytest.mark.parametrize("task", ["fin.chip", "fin.pbroe"])
+def test_fetch_failure_changes_nothing(client, root, ifind, task, monkeypatch):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    ifind.fail_after = 0
+    info = _run(client, task)
+    assert info["status"] == "failed" and "额度用完" in json.dumps(info, ensure_ascii=False), info
+    monkeypatch.delenv("ifind_api_refresh_token")
+    info = _run(client, task)
+    assert info["status"] == "failed" and "没有找到 iFinD 令牌" in json.dumps(info, ensure_ascii=False), info
+    assert _tree(root) == before
+
+
+def test_pbroe_history_resumes(client, root, ifind):
+    _sources(client, finance_db=root / pipeline.DB)
+    ifind.fail_after = 20
+    info = _run(client, "fin.pbroe")
+    assert info["status"] == "succeeded" and "额度用完" in info["summary"], info
+    part = _sql(root, "select count(distinct snap_date) from pbroe_univ where source='ifind'")[0][0]
+    assert 0 < part < 20
+    ifind.fail_after = None
+    n = len(ifind.calls)
+    info = _run(client, "fin.pbroe")
+    assert info["status"] == "succeeded" and info["summary"] == "已更新", json.dumps(info, ensure_ascii=False)
+    assert _sql(root, "select count(distinct snap_date) from pbroe_univ where source='ifind'")[0][0] > part
+    # 只取行业范围内的；银行不在里面
+    assert _sql(root, "select distinct code from pbroe_fin where source='ifind' order by 1") == [("000333.SZ",), ("600519.SH",)]
+    assert _sql(root, "select np, eq from pbroe_fin where code='600519.SH' and period='2026-09-30'") == [(40.0, 300.0)]
+    snaps = [b for name, b in ifind.calls[n:] if name == "data_pool"]
+    assert len(snaps) == 34 - part  # 已经补过的不重取

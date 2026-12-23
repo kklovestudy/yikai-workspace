@@ -99,13 +99,17 @@ export function Screen() {
           {quant
             ? <ImportButton key="quant" task="quant.compute" label="计算名单" tip="用财务数据库按各策略的规则重新选股。不是调仓日时持仓不动，只提示会换谁" />
             : <>
+              {tab === "chip" && <ImportButton key="chip" task="fin.chip" label="更新筹码数据" plain tip="从 iFinD 和港交所取数，每个季度至少一次；写入数据库前自动备份"
+                ask="会用你的 iFinD 额度取前十大流通股东等数据，写进财务数据库。写入前自动备份。现在开始？" />}
+              {tab === "pbroe" && <ImportButton key="pbroe" task="fin.pbroe" label="补历史数据" plain tip="改了行业范围后用，只补缺的；一次最多 20 分钟，没补完再点一次"
+                ask="会用你的 iFinD 额度补历史数据，写进财务数据库。只补缺的；从头补约 90 万个单元格，换成全部行业会更多。写入前自动备份。现在开始？" />}
               <ImportButton key="build" task="fin.build" label="从数据库生成" tip="只用财务数据库重新计算网页数据，不改数据库；换了新的数据库会自动运行" plain />
               <ImportButton key="fin" task="fin.update" label="更新财务数据" tip="先在 Excel 里刷新并保存、关闭 Wind 取数表。写入数据库前会自动备份" />
             </>}
         </div>
       </div>
       {!quant && <DegradeBanner app={app} />}
-      {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import"]} />}
+      {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import", "fin.chip", "fin.pbroe"]} />}
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>

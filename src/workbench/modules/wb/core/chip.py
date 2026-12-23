@@ -222,6 +222,8 @@ def build_universe(cl, con, p, hk_rows: pd.DataFrame | None, progress=print) -> 
     a_min, h_min = float(p.get("chip_a_mv_min", 200)), float(p.get("chip_h_mv_min", 200))
     progress(f"  · A股市值池（{asof}，≥{a_min:.0f} 亿元）")
     x = _wc(cl, f"总市值[{D}]大于{a_min:g}亿")
+    if x is None or not len(x):
+        raise RuntimeError("iFinD 没有返回 A 股市值池，稍后再试")
     ua = x.rename(columns={"股票代码": "code", "股票简称": "name", "总市值": "mcap"})[["code", "name", "mcap"]]
     ua = ua[~ua["code"].str.endswith(".BJ")]
     # 全A公司全称（AH 配对）
@@ -273,6 +275,9 @@ def build_universe(cl, con, p, hk_rows: pd.DataFrame | None, progress=print) -> 
     u = pd.concat([ua, uh], ignore_index=True)
     u = u.assign(asof_date=asof, fetched_at=dt.datetime.now())[
         ["asof_date", "code", "market", "name", "corp_name", "sw_l1", "mcap", "mcap_ccy", "a_code", "hk_code", "fetched_at"]]
+    old = con.execute("select count(*) from chip_universe where asof_date=(select max(asof_date) from chip_universe)").fetchone()[0]
+    if len(u) < old * 0.7:  # 多半是接口只返回了一部分；存下去，少掉的公司会从结果里消失
+        raise RuntimeError(f"标的池只有 {len(u)} 只，上次有 {old} 只，没有更新。确认是自己调高了市值下限，再把下限分几次调")
     con.execute("delete from chip_universe where asof_date=?", [asof])
     db.upsert_df(con, "chip_universe", u, ["asof_date", "code"])
     return u
@@ -463,7 +468,7 @@ def summary(con, p) -> dict:
     except Exception:
         u = pd.DataFrame()
     if not len(u):
-        return {"ok": False, "msg": "尚未建立筹码结构数据：菜单 9 → f（iFinD + 港交所）"}
+        return {"ok": False, "msg": "尚未建立筹码结构数据：在“财务筛选 → 筹码结构”点“更新筹码数据”"}
     st = con.execute("select * from chip_struct").df()
     st["period"] = pd.to_datetime(st["period"])
     dom_min = float(p.get("chip_dom_min", 0.5))
@@ -533,7 +538,7 @@ def _prev_q(q: dt.date) -> dt.date:
     return dt.date(*m)
 
 
-# ------------------------------------------------------------------ 更新入口（菜单 9 → f）
+# ------------------------------------------------------------------ 更新入口（筹码结构页“更新筹码数据”）
 def update(con, p, progress=print, periods: int | None = None) -> dict:
     """iFinD + 港交所：刷新标的池，补齐近 N 个季度的前十大流通股东与汇总字段，抓南向持股，重算结构。可重复运行。"""
     import requests
@@ -553,6 +558,8 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
         try:
             df = hkex_southbound(d, sess)
             n = save_south(con, df)
+            if not n:
+                raise RuntimeError("港交所没有返回数据")
             progress(f"   {df['trade_date'].iloc[0] if len(df) else d}：{n} 只")
             if d == today:
                 latest_df = df
@@ -585,6 +592,8 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
         progress(f"③ {q} 前十大流通股东：{len(need)} 只")
         stats[str(q)] = fetch_a_period(cl, con, q, need, progress)
         progress(f"   {stats[str(q)]}")
+        if len(need) >= 100 and not stats[str(q)]["明细"]:
+            raise RuntimeError(f"iFinD 没有返回 {q} 的前十大流通股东，稍后再试")
     progress("④ 重算筹码结构 …")
     n = rebuild_struct(con)
     db.log(con, "筹码结构", f"{qs[0]}~{qs[-1]}", n, message=str(stats)[:500])

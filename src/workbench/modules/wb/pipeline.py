@@ -1,10 +1,10 @@
-"""财务数据的两个任务（技术设计 6.3）。
+"""财务数据的任务（技术设计 6.3）。
 
-- fin.update 更新财务数据：Wind 取数表 → 写进 finance.duckdb → 计算 → 网页数据。用户点按钮才运行，
-  是“外部数据只读”唯一的例外；
+- fin.update 更新财务数据：Wind 取数表 → 写进 finance.duckdb → 计算 → 网页数据。用户点按钮才运行；
+- fin.chip 更新筹码数据、fin.pbroe 补 PB-ROE 历史：联网取数后写进 finance.duckdb，写法和 fin.update 一样；
 - fin.build 从数据库生成财务结果：只有 finance.duckdb 也能算出网页数据，不改原文件。
 
-两个任务都在副本上运行 core。更新时，结果通过检查后才备份并替换原文件，见 files.py。
+都在副本上运行 core。要改数据库时，结果通过检查后才备份并替换原文件，见 files.py。
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ PARAMS_BEFORE = Path("config") / "财务参数_上一版.xlsx"
 # 报告和导出放在工作区，换电脑时跟着走
 REPORTS, EXPORTS = "reports", "exports"
 EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构")
+# 补历史一次最多跑这么久：到时间先存下已经补到的，再点一次接着补
+FETCH_SECONDS = 20 * 60
 STEPS = {"①": 15, "②": 45, "③": 48, "④": 52}
 
 
@@ -130,8 +132,11 @@ def _command(root: Path, mode: str, args: dict | None = None) -> list[str]:
     return [sys.executable, "-m", "workbench.modules.wb.run", str(root), mode, *extra]
 
 
-def _run_core(ctx, root: Path, mode: str, args: dict | None = None, db: Path | None = None) -> list[str]:
-    """运行 core，把它的输出转成任务日志。出错、取消都会结束那个进程。db：只读的功能直接读这份数据库。"""
+def _run_core(ctx, root: Path, mode: str, args: dict | None = None, db: Path | None = None, partial: bool = False) -> list[str]:
+    """运行 core，把它的输出转成任务日志。出错、取消都会结束那个进程。
+
+    db：只读的功能直接读这份数据库。partial：联网取数允许缺几项，不当成失败。
+    """
     src = str(Path(__file__).resolve().parents[3])
     path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": path}
@@ -186,7 +191,7 @@ def _run_core(ctx, root: Path, mode: str, args: dict | None = None, db: Path | N
     if code:
         raise _blocked("计算没有完成，当前数据不变", lines[-3:])
     bad = [t for t in lines if "⚠" in t or "取数表里还没有数值" in t]
-    if bad:
+    if bad and not partial:
         raise _blocked("计算中有步骤没有成功，当前数据不变", bad)
     return lines
 
@@ -353,13 +358,13 @@ def fin_params(ctx) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _items(lay: Layout, root: Path, wind: Path, sent: dict[Path, files.Sig]) -> list[files.Item]:
+def _items(lay: Layout, root: Path, wind: Path | None, sent: dict[Path, files.Sig]) -> list[files.Item]:
     """要替换的文件，数据库排第一：它最可能正被别的程序开着，换不了就什么都还没动。"""
     out = []
     if files.wal_of(lay.db).is_file():
         out.append(files.Item(files.wal_of(lay.db), None))
     out.append(files.Item(lay.db, root / DB))
-    if files.signature(root / WIND) != sent[root / WIND]:  # 证券列表有变化时会重建
+    if wind and files.signature(root / WIND) != sent[root / WIND]:  # 证券列表有变化时会重建
         out.append(files.Item(wind, root / WIND))
     if not lay.root:
         return out
@@ -387,11 +392,26 @@ def _items(lay: Layout, root: Path, wind: Path, sent: dict[Path, files.Sig]) -> 
 
 def fin_update(ctx) -> None:
     """任务中心和财务筛选页「更新财务数据」。"""
+    _write(ctx, "update")
+
+
+def fin_chip(ctx) -> None:
+    """筹码结构页「更新筹码数据」：iFinD 和港交所。"""
+    _write(ctx, "chip")
+
+
+def fin_pbroe(ctx) -> None:
+    """PB-ROE双低页「补历史数据」：iFinD。"""
+    _write(ctx, "pbroe")
+
+
+def _write(ctx, mode: str) -> None:
+    """改数据库的三个任务共用：副本上取数和计算 → 核对 → 备份 → 替换原文件。"""
     lay = _database(ctx)
-    wind = _wind(ctx, lay)
-    books = [wind, *([lay.root / BOOK, lay.root / PARAMS] if lay.root else [])]
+    wind = _wind(ctx, lay) if mode == "update" else None
+    books = [*([wind] if wind else []), *([lay.root / BOOK, lay.root / PARAMS] if lay.root else [])]
     inbox = []
-    if lay.root:
+    if lay.root and wind:
         inbox = [p for p in sorted((lay.root / INBOX).glob("*.xls*")) if not p.name.startswith("~$")]
     _check_closed([*books, *inbox])
 
@@ -404,17 +424,25 @@ def fin_update(ctx) -> None:
         raise _blocked(short)
     root = work / ctx.run_id
     try:
-        ctx.progress(3, "复制财务数据库和取数表")
-        live = {lay.db: _copy_db(lay, root), wind: files.copy_stable(wind, root / WIND)}
+        ctx.progress(3, "复制财务数据库")
+        live = {lay.db: _copy_db(lay, root)}
+        if wind:
+            live[wind] = files.copy_stable(wind, root / WIND)
         _copy_params(ctx, lay, root)
         for p in inbox:
             live[p] = files.copy_stable(p, root / INBOX / p.name)
         if lay.params:
             live[lay.params] = files.signature(lay.params)
-        copies = [root / WIND, root / PARAMS, *(root / INBOX / p.name for p in inbox)]
+        copies = [*([root / WIND] if wind else []), root / PARAMS, *(root / INBOX / p.name for p in inbox)]
         sent = {p: files.signature(p) for p in copies}
-        ctx.progress(10, "入库和计算，通常一两分钟")
-        lines = _run_core(ctx, root, "update")
+        if mode == "update":
+            ctx.progress(10, "入库和计算，通常一两分钟")
+            lines = _run_core(ctx, root, "update")
+        else:
+            ctx.progress(10, "联网取数")
+            lines = _run_core(ctx, root, mode, {"seconds": FETCH_SECONDS}, partial=True)
+            ctx.progress(55, "重新计算")
+            _run_core(ctx, root, "build")
         res = _results(ctx, root, lay.root / BOOK if lay.root else None)
         doubts = quality_warnings(res, *prev_state(ctx.store))
         if doubts and not ctx.params.get("force"):
@@ -444,6 +472,11 @@ def fin_update(ctx) -> None:
             ) from e
         ctx.log(f"更新前的文件已备份到 {backup}")
         files.prune(lay.db)
+        if mode != "update":
+            missing = [t for t in lines if "⚠" in t or t.startswith("没有补完")]
+            ctx.set_summary("已更新" + (f"，但有 {len(missing)} 处没有取到，可以再点一次：{missing[0].lstrip('⚠ ')}" if missing else ""))
+            ctx.progress(100, "完成")
+            return
         notes = [t for t in lines if "未刷新" in t]
         if notes:
             ctx.log("取数表里有分表没有刷新，这部分沿用旧数据", "warn")

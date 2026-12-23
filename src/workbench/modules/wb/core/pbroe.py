@@ -329,7 +329,7 @@ def compute(con, p) -> dict:
     """返回 {'ok', 'msg', 'sel'(历次入选长表), 'funnel', 'live'(实时监测), 'last_formation'}。"""
     ensure(con)
     if not has_history(con):
-        return {"ok": False, "msg": "尚未补历史数据：菜单 9 → e（PB-ROE PB-ROE选股：一次性补历史）"}
+        return {"ok": False, "msg": "尚未补历史数据：在“财务筛选 → PB-ROE双低”点“补历史数据”"}
     inds = industries(p)
     mv_min = float(p["rev_mv_min"])
     th = float(p["rev_pct_max"])
