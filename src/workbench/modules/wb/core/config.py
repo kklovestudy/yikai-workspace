@@ -167,6 +167,9 @@ MKT_ITEMS = [
 # 这里是新取数表的默认天数，手上的取数表直接改那一列第 2 行
 AMOUNT_DAYS = 120
 
+# 取数表《财务-年报》页右侧的历史年末列：科目、年份。报告期写在各列第 2 行，不跟 C2 走
+HIST_ITEMS = [("other_equity", range(2020, 2026))]
+
 # ---------------------------------------------------------------- 读写参数文件
 HEAD_FILL = PatternFill("solid", fgColor="1F3864")
 EDIT_FILL = PatternFill("solid", fgColor="EDEDED")
