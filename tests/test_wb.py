@@ -113,6 +113,15 @@ x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "market_c
 pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None), x.assign(dy_ttm=[2, None, None, None], payout_ratio_2025=[16, -5, 30, None]))]
 p.update(t1_auto="是")
 first = [round(calc.first_period(p, d, 2026), 3) for d in (dt.date(2026, 6, 30), dt.date(2026, 12, 31), dt.date(2027, 1, 31), dt.date(2030, 1, 1))]
+def steady(day, base):  # 每年 7 月 1 日把上年利润全部派掉、利润不变的公司：哪天算 L/E3 都是 1
+    from workbench.modules.wb.core import dcf
+    left = (dt.date(base + 1, 12, 31) - day).days / 365.25 + 0.5
+    e = pd.DataFrame({"net_profit_parent_%d" % base: [10.0], "payout_ratio_%d" % base: [100.0], "dps_pretax_%d" % base: [None], "total_shares": [1.0]})
+    ex = sum(10 / 1.1 ** (left + k) for k in range(400))
+    v = ex + (10 if day < dt.date(base + 1, 7, 1) else 0)  # 除息前还含上年股息
+    v -= calc.unpaid_dividend(e, p, day, base)[0]
+    return round(float(dcf.solve_L([v], [10], [10], [10], 0.1, 0, 7, calc.first_period(p, day, base + 1))[0][0]) / 10, 2)
+flat = [steady(dt.date(*d), b) for *d, b in ((2026, 5, 1, 2025), (2026, 6, 30, 2025), (2026, 7, 2, 2025), (2026, 12, 31, 2025), (2027, 4, 30, 2025))]
 p.update(t1_auto="否", t1=0.5)
 first.append(calc.first_period(p, dt.date(2026, 6, 30), 2026))
 p.update(t1_auto="是", t1=1)
@@ -157,7 +166,7 @@ forecast = {
     "q4_loss": fc(*ytd(2024, 10, 20, 50, 40), *ytd(2025, 10, 20, 50, 40), *ytd(2026, 10, 20, 50)),  # 四季度常亏，按 0
 }
 print(json.dumps({
-    "first": first, "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
+    "first": first, "flat": flat, "tpl": bool((m["兑现型_模板规则"] & ~m["L/E3_mid"].between(0.8, 1.3)).sum() == 0), "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
     "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "partial": partial, "pb": pb, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
@@ -175,7 +184,8 @@ def test_fixed_formulas(root):
     assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None], [0.16, 0, 0.3, None]]
     assert d["partial"] and d["pb"]
     assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, None], "q4_loss": [50, d["forecast"]["q4_loss"][1]]}
-    assert d["first"] == [0.504, 0, -0.085, -0.333, 0.5]  # 跨年时连续；填“否”用固定值
+    assert d["flat"] == [1] * 5 and d["tpl"]
+    assert d["first"] == [1.004, 0.5, 0.415, 0.167, 0.5]  # 跨年时连续；填“否”用固定值
     # 稳定高 ROE 用低档；一年低于 10% 用中档；亏过或大起大落用高档；年报不足、金融用中档
     assert d["tiers"] == {"A1": "low", "A2": "mid", "A3": "high", "A4": "high", "A5": "mid", "A6": "low", "601398.SH": "mid"}
     assert d["bank"] == "金融" and d["same"]

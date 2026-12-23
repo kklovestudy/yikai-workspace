@@ -151,10 +151,21 @@ def payout_ratio(m: pd.DataFrame, base: int) -> pd.Series:
 
 
 def first_period(p: Params, mkt_date: dt.date | None, y1: int) -> float:
-    """E1 折现几年。按行情日到 E1 当年年底的实际年数；次年 1-4 月年底已过，略小于 0，和年底前连续。"""
+    """E1 折现几年。一年的利润大多在次年年中派息，除息前都还在市值里，所以算到年底再加 pay_lag 年。"""
     if not p.yes("t1_auto") or mkt_date is None:
         return float(p["t1"])
-    return min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0)
+    lag = float(p["pay_lag"])
+    return min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0) + lag
+
+
+def unpaid_dividend(m: pd.DataFrame, p: Params, mkt_date: dt.date | None, base: int) -> pd.Series:
+    """市值里还没派的基准年年报股息。5 月 1 日起 E1 换成新一年，到年中除息前市值仍含上年股息，不扣会让 L/E3 突然跳高。"""
+    zero = pd.Series(0.0, index=m.index)
+    if not p.yes("t1_auto") or mkt_date is None or not (dt.date(base, 12, 31) - mkt_date).days / 365.25 + float(p["pay_lag"]) > 0:
+        return zero
+    profit = m[f"net_profit_parent_{base}"].clip(lower=0)
+    paid = (m[f"payout_ratio_{base}"] / 100 * profit).fillna(m[f"dps_pretax_{base}"] * m["total_shares"])
+    return paid.clip(0, profit).fillna(0)
 
 
 OTHER_RATE = 0.04  # 永续债、优先股没有逐只的利率，统一按 4% 估，和量化策略相同
@@ -249,17 +260,19 @@ def master(con, p: Params) -> dict:
     m.loc[m[f"np_std_{y3}"] <= 0, "分歧度"] = np.nan
     m["动态PE"] = np.where(E1 > 0, V / E1, np.nan)
 
+    m["未派年报股息"] = unpaid_dividend(m, p, mkt_date, base)
+    W = V - m["未派年报股息"]  # 反算用的市值
     N, t1, g = int(p["N"]), first_period(p, mkt_date, y1), float(p["g"])
     m = m.merge(business_type(con, p), on="code", how="left")
     tier = m["折现率档"].fillna("mid") if p.yes("rate_auto") else pd.Series("mid", index=m.index)
     m["折现率"] = tier.map(p.rates)
     for tag, r in p.rates.items():
-        L, mode = dcf.solve_L(V, E1, E2, E3, r, g, N, t1)
+        L, mode = dcf.solve_L(W, E1, E2, E3, r, g, N, t1)
         m[f"L_{tag}"] = L
         m[f"mode_{tag}"] = mode
         m[f"L/E3_{tag}"] = np.where(E3 > 0, L / E3, np.nan)
     # 判断一律用每家公司适用的折现率；三档结果都留着作对照
-    m["L"], m["求解"] = dcf.solve_L(V, E1, E2, E3, m["折现率"], g, N, t1)
+    m["L"], m["求解"] = dcf.solve_L(W, E1, E2, E3, m["折现率"], g, N, t1)
     m["L/E3"] = np.where(E3 > 0, m["L"] / E3, np.nan)
     m["L/E0"] = np.where(m["E0"] > 0, m["L"] / m["E0"], np.nan)
     m["过渡期年化增速"] = np.where((E3 > 0) & (m["L"] > 0), (m["L"] / E3) ** (1 / N) - 1, np.nan)
@@ -290,16 +303,16 @@ def master(con, p: Params) -> dict:
 
     # 兑现折扣版 L/E3：E1..E3 × 个股历史兑现率中位数（限制在 0.5–1.2）
     disc = m["兑现率_中位数"].clip(0.5, 1.2).where(m["兑现率_样本年数"] >= int(p["my_min_years"]))
-    Ld, md = dcf.solve_L(V, E1 * disc, E2 * disc, E3 * disc, m["折现率"], g, N, t1)
+    Ld, md = dcf.solve_L(W, E1 * disc, E2 * disc, E3 * disc, m["折现率"], g, N, t1)
     m["L/E3_兑现折扣"] = np.where((E3 * disc) > 0, Ld / (E3 * disc), np.nan)
 
-    # ---- 兑现型：模板规则
+    # ---- 兑现型：模板规则，统一用折现率-中，作对照
     m["兑现型_模板规则"] = (
         m["动态PE"].between(float(p["tpl_pe_min"]), float(p["tpl_pe_max"]))
-        & m["L/E3"].between(float(p["tpl_le3_min"]), float(p["tpl_le3_max"]))
+        & m["L/E3_mid"].between(float(p["tpl_le3_min"]), float(p["tpl_le3_max"]))
         & (m["E0"] > 0) & (E1 >= m["E0"] * float(p["tpl_e1e0_min"]))
         & (m["分歧度"].isna() | (m["分歧度"] <= float(p["tpl_div_max"])))
-        & (m["求解"] == "geo"))
+        & (m["mode_mid"] == "geo"))
     # ---- 兑现型：我的规则（L/E3 + 兑现率 + 波动率）
     c_le3 = m["L/E3"].between(float(p["my_le3_min"]), float(p["my_le3_max"]))
     c_real = (m["兑现率_样本年数"] >= int(p["my_min_years"])) & (m["兑现率_中位数"] >= float(p["my_real_med_min"])) \
