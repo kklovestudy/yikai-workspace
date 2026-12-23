@@ -120,6 +120,7 @@ class TaskDef:
     params: dict[str, str] = field(default_factory=dict)
     after: Callable[[TaskContext], None] | None = None  # 产出生效后的收尾步骤，失败只记日志
     then: tuple[Callable[[TaskContext], None], ...] = ()  # after 之后的其他收尾步骤，互不影响
+    precheck: Callable[[Callable[[str], Path | None]], str | None] | None = None  # 点按钮时先查，返回缺什么；不用排队等到才报
 
 
 class TaskContext:
@@ -417,6 +418,9 @@ class TaskManager:
         missing = [r for r in defn.requires if not self._source_ok(r)]
         if missing:
             raise TaskConflict(f"本机没有可用的数据源：{'、'.join(missing)}")
+        lack = defn.precheck(self._source_path) if defn.precheck else None
+        if lack:
+            raise TaskConflict(lack)
         unknown = set(params or {}) - set(defn.params)
         if unknown:
             raise TaskError(f"不认识的参数：{'、'.join(sorted(unknown))}")

@@ -108,11 +108,20 @@ con.execute("insert into fin_fact by name select * replace (date '2026-12-31' as
             "where code='600519.SH' and item='net_profit_parent' and period=date '2025-12-31'")
 after = calc.earnings_volatility(con, p).set_index("code"), calc.realisation(con, p)[1].set_index("code")
 import pandas as pd
-x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "close": [10.0] * 4, "total_shares": [250.0] * 4,
+x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "market_cap": [2500.0] * 4, "total_shares": [250.0] * 4,
                   "payout_ratio_2025": [16, 1950, 30, None], "dps_pretax_2025": [None] * 4})
-pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None))]
+pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None), x.assign(dy_ttm=[2, None, None, None], payout_ratio_2025=[16, -5, 30, None]))]
 p.update(t1_auto="是")
 first = [round(calc.first_period(p, d, 2026), 3) for d in (dt.date(2026, 6, 30), dt.date(2026, 12, 31), dt.date(2027, 1, 31), dt.date(2030, 1, 1))]
+def steady(day, base):  # 每年 7 月 1 日把上年利润全部派掉、利润不变的公司：哪天算 L/E3 都是 1
+    from workbench.modules.wb.core import dcf
+    left = (dt.date(base + 1, 12, 31) - day).days / 365.25 + 0.5
+    e = pd.DataFrame({"net_profit_parent_%d" % base: [10.0], "payout_ratio_%d" % base: [100.0], "dps_pretax_%d" % base: [None], "total_shares": [1.0]})
+    ex = sum(10 / 1.1 ** (left + k) for k in range(400))
+    v = ex + (10 if day < dt.date(base + 1, 7, 1) else 0)  # 除息前还含上年股息
+    v -= calc.unpaid_dividend(e, p, day, base)[0]
+    return round(float(dcf.solve_L([v], [10], [10], [10], 0.1, 0, 7, calc.first_period(p, day, base + 1))[0][0]) / 10, 2)
+flat = [steady(dt.date(*d), b) for *d, b in ((2026, 5, 1, 2025), (2026, 6, 30, 2025), (2026, 7, 2, 2025), (2026, 12, 31, 2025), (2027, 4, 30, 2025))]
 p.update(t1_auto="否", t1=0.5)
 first.append(calc.first_period(p, dt.date(2026, 6, 30), 2026))
 p.update(t1_auto="是", t1=1)
@@ -125,6 +134,27 @@ annual("A1", [15] * 6); annual("A2", [15, 15, 15, 9, 15, 15]); annual("A3", [15,
 annual("A4", [30, 2, 30, 2, 5, 2]); annual("A5", [15] * 3, range(2023, 2026))
 b = calc.business_type(con, p).set_index("code")
 tiers = {c: b.at[c, "折现率档"] for c in ("A1", "A2", "A3", "A4", "A5", "601398.SH")}
+for i in range(30):  # 每年都有 30 家发过永续债，才算取过这个科目
+    annual(f"P{i}", [15] * 6)
+    for y in range(2020, 2026):
+        con.execute("insert into fin_fact by name select ? as code, ? as period, 'other_equity' as item, 50.0::double as value, "
+                    "'wind' as source, now() as fetched_at", [f"P{i}", dt.date(y, 12, 31)])
+annual("A6", [11] * 6)
+for y in range(2020, 2026):
+    con.execute("insert into fin_fact by name select ? as code, ? as period, 'other_equity' as item, 50.0::double as value, "
+                "'wind' as source, now() as fetched_at", ["A6", dt.date(y, 12, 31)])
+b2 = calc.business_type(con, p).set_index("code")
+tiers["A6"] = b2.at["A6", "折现率档"]  # 剔除后 ROE 是 (11 - 2) / 50 = 18%
+con.execute("delete from fin_fact where item='other_equity' and period=date '2022-12-31'")
+a = calc.fin_wide(con, ["net_profit_parent", "equity_parent", "other_equity"])
+a = a[a["q"] == 4]
+partial = bool(calc.common_equity(a, 5)["equity_parent"].equals(a["equity_parent"]))  # 缺一年就都不剔除
+put(2026, 9, 30, equity_parent=1000, other_equity=200)
+from workbench.modules.wb.core import pbroe
+pbroe.sync_live(con, p)
+live = con.execute("select mv / pb from pbroe_pb where code=? and source='wind_snap' order by month_end desc limit 1", [code]).fetchone()[0]
+pb = calc.master(con, p)["master"].set_index("code").loc[code]
+pb = bool(abs(pb["PB"] - pb["market_cap"] / 800) < 1e-9)
 def ytd(year, *v):
     return [{"code": "x", "year": year, "q": q, "net_profit_parent": n} for q, n in zip((1, 2, 3, 4), v)]
 w = [*ytd(2020, 10, 20, 30, 40), *ytd(2021, 10, 20, 30, 40), *ytd(2022, 10, 20, 30, 40), *ytd(2023, 10, 20, 30, 40)]
@@ -136,10 +166,11 @@ forecast = {
     "up": fc(*ytd(2024, 10, 20, 43.2)),                                # 同比 1.44 倍，剩余 10 × 1.2
     "impaired": fc(*ytd(2024, 10, 20, 30, 12), *ytd(2025, 10, 20, 30)),  # 去年四季度大额减值，剩余用三年中位数
     "loss": fc(*ytd(2024, -5)), "ly_loss": fc(*ytd(2024, -5, -5, -5, 5), *ytd(2025, 10)), "annual": fc(*ytd(2024, 10, 20, 30, 50)),
+    "q4_loss": fc(*ytd(2024, 10, 20, 50, 40), *ytd(2025, 10, 20, 50, 40), *ytd(2026, 10, 20, 50)),  # 四季度常亏，按 0
 }
 print(json.dumps({
-    "first": first, "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
-    "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "first": first, "flat": flat, "tpl": bool((m["兑现型_模板规则"] & ~m["L/E3_mid"].between(0.8, 1.3)).sum() == 0), "tiers": tiers, "bank": b.at["601398.SH", "杜邦类型"], "rate": m["折现率"].tolist(),
+    "same": bool((m["L/E3"] - m["L/E3_low"].where(m["折现率"] == 0.08, m["L/E3_mid"])).abs().max() < 1e-9), "forecast": forecast, "partial": partial, "live": round(live, 6), "pb": pb, "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
 }, ensure_ascii=False))
@@ -153,11 +184,13 @@ def test_fixed_formulas(root):
     d = json.loads(r.stdout.splitlines()[-1])
     assert d["net"] == 100 + 50 - 60 - 20 - 10 - 5 and d["bank_blank"]  # 短期借款、一年内到期的也要扣
     # 含中期分红；封顶 100%；没有派息按 0；亏损不算。整列没有股息率时退回年报口径
-    assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None]]
-    assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, 0.05]}
-    assert d["first"] == [0.504, 0, -0.085, -0.333, 0.5]  # 跨年时连续；填“否”用固定值
+    assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None], [0.16, 0, 0.3, None]]
+    assert d["partial"] and d["pb"] and d["live"] == 800
+    assert d["forecast"] == {"up": [55.2, 0.05], "impaired": [40, 0.05], "loss": [-5, 0.05], "ly_loss": [None, 0.05], "annual": [50, None], "q4_loss": [50, d["forecast"]["q4_loss"][1]]}
+    assert d["flat"] == [1] * 5 and d["tpl"]
+    assert d["first"] == [1.004, 0.5, 0.415, 0.167, 0.5]  # 跨年时连续；填“否”用固定值
     # 稳定高 ROE 用低档；一年低于 10% 用中档；亏过或大起大落用高档；年报不足、金融用中档
-    assert d["tiers"] == {"A1": "low", "A2": "mid", "A3": "high", "A4": "high", "A5": "mid", "601398.SH": "mid"}
+    assert d["tiers"] == {"A1": "low", "A2": "mid", "A3": "high", "A4": "high", "A5": "mid", "A6": "low", "601398.SH": "mid"}
     assert d["bank"] == "金融" and d["same"]
     assert "资产负债率" in d["series"]
     assert not {"经营现金流/归母", "ROE(期末)"} & set(d["series"])  # 负数除以负数不显示
@@ -368,7 +401,9 @@ def test_blocked_before_start(client, root, tmp_path):
     db = tmp_path / "finance.duckdb"
     shutil.copy2(root / pipeline.DB, db)
     _sources(client, finance_db=db)
-    assert "没有找到 Wind 取数表" in _run(client, "fin.update")["error"]
+    r = client.post("/api/tasks/fin.update/run", json={"params": {}})  # 点按钮时就提示，不排队
+    assert r.status_code == 409 and "没有找到 Wind 取数表" in r.text
+    assert not client.app.state.tasks.runs()
     # 手上的库比上次看到的旧
     ws = client.app.state.wb.current_workspace()[0]
     dbguard._save(ws, {"latest_period": "2099-12-31", "fingerprint": "x"})

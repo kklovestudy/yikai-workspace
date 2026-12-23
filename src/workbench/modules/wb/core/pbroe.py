@@ -153,11 +153,12 @@ def sync_live(con, p) -> str:
           select *, row_number() over (partition by code order by
                  case source when 'wind' then 1 when 'ifind' then 2 else 3 end) rn
           from mkt_snap where item='market_cap' and trade_date=?) where rn=1""", [d]).df()
-    # 归母净资产：截至 rp 的最新报告期（主库优先，补数表兜底）
+    # 归母净资产：截至 rp 的最新报告期（主库优先，补数表兜底）；减去同一期的其他权益工具，和 iFinD 历史 PB 同一口径
     eq = con.execute("""
-        select code, value as eq from (
-          select code, value, row_number() over (partition by code order by period desc) rn
-          from fin_latest where item='equity_parent' and period <= ? and value is not null) where rn=1""",
+        select e.code, e.value - coalesce(o.value, 0) as eq from (
+          select code, period, value, row_number() over (partition by code order by period desc) rn
+          from fin_latest where item='equity_parent' and period <= ? and value is not null) e
+        left join fin_latest o on o.code = e.code and o.period = e.period and o.item = 'other_equity' where e.rn=1""",
                      [rp]).df()
     eq2 = con.execute("""
         select code, eq as eq2 from (
