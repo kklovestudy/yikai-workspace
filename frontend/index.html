@@ -4,14 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>个人投研工作台</title>
+    <meta name="theme-color" content="#15191f" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23223a52'/%3E%3Cpath d='M6 25h20M8 20l6-7 5 4 7-10' fill='none' stroke='%2362a8e5' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
     <script>
-      // 首帧前应用深浅色和色系，避免闪一下
+      // 首帧前应用深浅色，避免闪一下；规则和 store/ui.ts 的 migrateUi 一致：旧版本存的偏好不沿用
       try {
-        var ui = JSON.parse(localStorage.getItem("ywb_ui") || "{}").state || {};
-        var t = ui.theme === "light" || ui.theme === "dark" ? ui.theme
-          : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-        document.documentElement.dataset.theme = t;
-        document.documentElement.dataset.pal = ui.pal === "blue" ? "blue" : "green";
+        var saved = JSON.parse(localStorage.getItem("ywb_ui") || "{}");
+        var light = saved.version >= 2 && saved.state && saved.state.theme === "light";
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+        if (light) document.querySelector('meta[name="theme-color"]').content = "#ffffff";
       } catch (e) {}
     </script>
   </head>

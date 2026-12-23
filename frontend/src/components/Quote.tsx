@@ -103,7 +103,7 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
                   </small>
                 )}
               </div>
-              <Chart option={option} height={overlay ? 240 : 180} />
+              <Chart option={option} height={overlay ? 300 : 240} />
             </>
           )}
           {v?.note && <div className="banner warn"><span>{v.note}</span></div>}
@@ -151,7 +151,7 @@ function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
   );
 }
 
-function priceOption(d: QuotePayload, ov?: PriceOverlay) {
+export function priceOption(d: QuotePayload, ov?: PriceOverlay) {
   const soft = css("--soft"), line = css("--line");
   const dates = d.bars.map((b) => b[0]);
   const closes = d.bars.map((b) => b[4]);

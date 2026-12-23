@@ -6,16 +6,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import { rowsOf, useStock, useValuation, type Pivot, type Row, type StockPayload, type WindowStat } from "../api/fin";
+import { rowsOf, useStock, type Pivot, type Row, type StockPayload } from "../api/fin";
 import { Chart } from "../board/Chart";
 import { KbCompany } from "../components/KbProfile";
 import { DataDates } from "../components/DataDates";
 import { CompanyDocs } from "../components/Docs";
 import { StockReport } from "../components/Reports";
 import { QuoteCard, type PriceOverlay } from "../components/Quote";
+import { Valuation } from "../components/Valuation";
 import { useKbCompany, type CompanyPayload } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { fmt, type Fmt } from "../lib/fin";
+import { overlayOf, primaryProfile } from "../lib/overlay";
 import { sourceName } from "../lib/provenance";
 import { useListCtx } from "../store/listctx";
 
@@ -30,25 +32,6 @@ const TABS = [
   ["res", "研究"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
-
-/** 研究锚点：评级挂在本页代码上的那份优先，其次第一份。 */
-function primaryProfile(kb: CompanyPayload | undefined, code: string) {
-  const ps = kb?.profiles ?? [];
-  return ps.find((p) => p.code === code) ?? ps[0];
-}
-
-function overlayOf(kb: CompanyPayload | undefined, code: string): PriceOverlay | undefined {
-  const p = primaryProfile(kb, code);
-  if (!p && !kb?.timeline.length) return undefined;
-  const f = p?.target_factor || 1;
-  return {
-    // 走势图是不复权价，目标价线画折算到最新口径的值；折算不了就不画，原因在 blocked
-    target: p && p.target_mid != null ? { mid: p.target_mid / f, low: p.target_low == null ? null : p.target_low / f, high: p.target_high == null ? null : p.target_high / f, currency: p.currency, raw: `${targetText(p)} ${p.currency}`, blocked: p.target_blocked ? p.upside_note : "" } : null,
-    rating: p?.rating || p?.rating_raw || "",
-    ratingDate: p?.rating_date ?? "",
-    changes: (kb?.timeline ?? []).filter((c) => c.date).map((c) => ({ date: c.date, direction: c.direction, title: c.title })),
-  };
-}
 
 export function Stock() {
   const { code = "" } = useParams();
@@ -86,7 +69,7 @@ export function Stock() {
     const msg = q.error instanceof ApiError && q.error.status === 404 ? q.error.message : (q.error as Error).message;
     // 没读财务结果时，研究档案照常能看
     return (
-      <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="card"><h2 style={{ margin: 0 }}>{kbName ?? code} <small className="muted">{code}</small></h2><div className="banner warn">{msg}</div></div>
         <ResearchBrief kb={kb.data} code={code} onOpen={() => undefined} />
         <DataDates code={code} profile={primaryProfile(kb.data, code)} />
@@ -98,7 +81,7 @@ export function Stock() {
   }
   const d = q.data;
   return (
-    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {inCtx && (
         <div className="navbar">
           <Link to={inCtx.path}>← 返回 {inCtx.label}</Link>
@@ -201,70 +184,17 @@ function Head({ d, kbName }: { d: StockPayload; kbName?: string }) {
 }
 
 // ---------------------------------------------------------------- 概览
-function PctBlock({ w, title }: { w: WindowStat; title: string }) {
-  return (
-    <div>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <b>{title}</b>
-        <small>{w.freq === "M" ? "月度" : "季度"} · {w.points} 个点 · {w.start} 起</small>
-      </div>
-      {w.percentile != null ? (
-        <>
-          <div className="pctbar"><i style={{ left: `${Math.min(99, w.percentile * 100)}%` }} /></div>
-          <small>当前 PB {fmt(w.current, "x")} · 分位 <b>{(w.percentile * 100).toFixed(0)}%</b> · 区间 {fmt(w.min, "x")} ~ {fmt(w.max, "x")} · 中位数 {fmt(w.median, "x")}</small>
-        </>
-      ) : <small className="muted">{w.note}</small>}
-    </div>
-  );
-}
-
-function Valuation({ code }: { code: string }) {
-  const v = useValuation(code);
-  const [win, setWin] = useState<"5y" | "all">("5y");
-  const option = useMemo(() => {
-    if (!v.data || !v.data.ok) return null;
-    const soft = css("--soft"), line = css("--line");
-    return {
-      grid: { left: 44, right: 16, top: 16, bottom: 28 },
-      tooltip: { trigger: "axis" },
-      xAxis: { type: "category", data: v.data.series.map((p) => p[0]), axisLabel: { color: soft } },
-      yAxis: { type: "value", scale: true, axisLabel: { color: soft }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
-      series: [{ type: "line", name: "PB", data: v.data.series.map((p) => +p[1].toFixed(3)), showSymbol: false, lineStyle: { color: css("--c1"), width: 1.6 } }],
-    };
-  }, [v.data]);
-  if (v.isLoading) return <div className="card"><h3>历史估值分位</h3><small className="muted">读取财务数据库…</small></div>;
-  const data = v.data;
-  return (
-    <div className="card">
-      <div className="ch">
-        <h3>历史估值分位（PB）</h3>
-        {data?.ok && (
-          <div className="seg">
-            <button className={win === "5y" ? "on" : ""} onClick={() => setWin("5y")}>近 5 年</button>
-            <button className={win === "all" ? "on" : ""} onClick={() => setWin("all")}>全部历史</button>
-          </div>
-        )}
-      </div>
-      {!data || !data.ok ? (
-        <div className="banner info"><span>{data && !data.ok ? data.reason : "财务数据库暂不可用"}</span></div>
-      ) : (
-        <>
-          <PctBlock w={data.windows[win]} title={win === "5y" ? "近 5 年" : "全部历史"} />
-          {option && <Chart option={option} height={220} />}
-          <small className="muted">来源：财务数据库（只读）· {data.source}；当前值为 wb 最近一次行情快照的 PB（{data.current_date ?? "-"}）。PE 分位不做（库里没有历史 PE 快照）。</small>
-        </>
-      )}
-    </div>
-  );
-}
-
 function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
   const m = d.main, qt = d.quarterly;
   const [y1, y2, y3] = d.meta["E1~E3年份"] ?? [];
   const kv = (label: string, v: unknown, f: Fmt) => <><dt>{label}</dt><dd>{fmt(v as any, f)}</dd></>;
   return (
-    <div className="grid g2">
+    <div className="ov">
+      <div className="col">
       <QuoteCard code={d.security.code} overlay={overlay} />
+      <PbRoeCard d={d} />
+      </div>
+      <div className="col">
       {d.security.market === "A" || d.security.a_code ? <Valuation code={d.security.a_code || d.security.code} /> : (
         <div className="card"><h3>历史估值分位</h3><div className="banner info"><span>财务数据库里没有港股，只显示 A 股的估值分位。</span></div></div>
       )}
@@ -309,7 +239,7 @@ function Overview({ d, overlay }: { d: StockPayload; overlay?: PriceOverlay }) {
           </dl>
         </div>
       )}
-      <PbRoeCard d={d} />
+      </div>
     </div>
   );
 }

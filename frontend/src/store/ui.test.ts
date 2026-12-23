@@ -1,20 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { nextTheme, resolveTheme } from "./ui";
+import { migrateUi } from "./ui";
 
-describe("深浅色", () => {
-  it("跟随系统时按系统设置显示", () => {
-    expect(resolveTheme("system", true)).toBe("dark");
-    expect(resolveTheme("system", false)).toBe("light");
+describe("界面偏好", () => {
+  it("旧版本存的色系和浅色不沿用，换成深色终端", () => {
+    expect(migrateUi({ theme: "light", pal: "green", collapsed: true }, 1)).toEqual({ theme: "dark", peek: true });
+    expect(migrateUi(undefined, 0)).toEqual({ theme: "dark", peek: true });
   });
 
-  it("手动设置优先于系统", () => {
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
-  });
-
-  it("切换以当前实际显示为准取反", () => {
-    expect(nextTheme("system", true)).toBe("light");
-    expect(nextTheme("system", false)).toBe("dark");
-    expect(nextTheme("dark", false)).toBe("light");
+  it("新版本里自己选的浅色和收起预览保留", () => {
+    expect(migrateUi({ theme: "light", peek: false }, 2)).toEqual({ theme: "light", peek: false });
   });
 });

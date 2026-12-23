@@ -103,3 +103,39 @@ test("核心结论在看板最前面，点一条跳到对应的图", async ({ pa
   await expect(page).toHaveURL(/board\/rotation/);
   await expect(page.locator("#m5")).toBeInViewport();
 });
+
+test("名单旁的预览：点行和上下键换股票，点名字进个股页", async ({ page }) => {
+  await page.goto("/#/screen?tab=low");
+  const peek = page.getByRole("complementary", { name: "个股预览" });
+  const rows = page.locator("main.page table.ft tbody tr[data-code]");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  const code = (i: number) => rows.nth(i).getAttribute("data-code");
+  await expect(peek).toContainText((await code(0))!);
+
+  await rows.nth(1).locator("td").nth(3).click();
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(peek).toContainText((await code(1))!);
+  await page.keyboard.press("ArrowDown");
+  await expect(peek).toContainText((await code(2))!);
+  await expect(page.locator("main.page tr[aria-selected=true]")).toHaveCount(1);
+
+  await peek.getByRole("button", { name: "收起预览" }).click();
+  await expect(peek).toHaveCount(0);
+  await page.getByRole("button", { name: "显示个股预览" }).click();
+  await expect(peek).toBeVisible();
+
+  await rows.nth(1).locator("td").first().locator("a").click();
+  await expect(page).toHaveURL(/#\/stock\//);
+});
+
+test("默认深色，切换后刷新仍是浅色；量化策略在菜单里单独亮", async ({ page }) => {
+  await page.goto("/#/screen?tab=quant");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  const nav = page.getByRole("navigation", { name: "主导航" });
+  await expect(nav.locator("[aria-current=page]")).toHaveText("量化策略");
+  await page.getByRole("button", { name: "换成浅色" }).click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "light");
+});

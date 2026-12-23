@@ -15,6 +15,7 @@ import { QuantTab } from "../components/QuantTab";
 import { ExportsTab } from "../components/Exports";
 import { ParamsTab } from "../components/Params";
 import { ReportsTab } from "../components/Reports";
+import { HitDots, WithPeek, lowCols } from "../components/StockPeek";
 import { PickBar, usePick } from "../components/Watch";
 import { DegradeBanner } from "../components/Status";
 import { useKbCoverage } from "../api/kb";
@@ -80,17 +81,13 @@ export function Screen() {
   const m = meta.data?.meta;
   const noData = meta.error instanceof ApiError && meta.error.status === 404;
   return (
-    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="fin" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div className="ph">
         <div>
-          <h1>财务筛选</h1>
+          <h1>{quant ? "量化策略" : "财务筛选"}</h1>
           {m && (
             <div className="meta">
               <span>结果表生成 {m.generated_at?.slice(0, 16).replace("T", " ")}</span>
-              <span>行情快照 {m.数据日期?.行情快照日 ?? "-"}</span>
-              <span>一致预期 {m.数据日期?.一致预期日期 ?? "-"}</span>
-              <span>财务最新报告期 {m.数据日期?.财务最新报告期 ?? "-"}</span>
-              <span>PB-ROE双低 调仓日 {m["PB-ROE"]?.最近建档调仓日 ?? "-"}</span>
               {meta.data?.warnings.length ? <span className="pill a">{meta.data.warnings.length} 条警告</span> : null}
             </div>
           )}
@@ -110,13 +107,13 @@ export function Screen() {
       </div>
       {!quant && <DegradeBanner app={app} />}
       {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import", "fin.chip", "fin.pbroe"]} />}
-      <div className="tabs">
-        {TABS.map((t) => (
-          <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
-        ))}
-        <button className={quant ? "on" : ""} onClick={() => setSp({ tab: "quant" })}>量化策略</button>
-        {EXTRA.map((t) => <button key={t.key} className={t === extra ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>)}
-      </div>
+      {!quant && (
+        <div className="tabs">
+          {[...TABS, ...EXTRA].map((t) => (
+            <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
+          ))}
+        </div>
+      )}
       {quant ? <QuantTab /> : extra ? extra.body : noData ? (
         <div className="card">
           <h3>还没有财务数据</h3>
@@ -246,6 +243,7 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
   const label = `财务筛选 · ${TABS.find((t) => t.key === view)?.label}`;
   const dirty = st.q || st.ind || st.mcap || st.dom || st.extra || st.extra2 || st.cov || st.sort.key;
   return (
+    <WithPeek rows={rows}>
     <div className="card">
       <div className="fbar">
         <input type="search" placeholder="代码 / 简称" value={st.q} aria-label="搜索名单" onChange={(e) => set({ q: e.target.value })} />
@@ -320,9 +318,10 @@ function ListView({ view, data, meta }: { view: FinView; data: ViewPayload; meta
       <div className="note">{paramNote(view, meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link></div>
       {view === "narrative" && <NarrChart rows={base} sel={st.extra} onPick={(n) => set({ extra: st.extra === n ? "" : n })} />}
       <PickBar view={view} pick={pick} />
-      <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
-        render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
+      <FinTable main pick={pick} rows={rows} cols={view === "low" ? lowCols(cols) : cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath={`/screen?tab=${view}`}
+        render={(k, r) => (k === "低估命中数" && view === "low" ? <HitDots r={r} /> : k === "_cov" ? <CovCell r={r} cov={cov} /> : k === "_beat" && r._beat ? <span className={`pill ${r._beat === "超预期" ? "pos" : r._beat === "不及预期" ? "neg" : ""}`}>{String(r._beat)}</span> : undefined)} />
     </div>
+    </WithPeek>
   );
 }
 
@@ -383,6 +382,7 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
   const pb = meta["PB-ROE"];
   return (
     <>
+      <WithPeek rows={rows}>
       <div className="card">
         <div className="fbar">
           <label>调仓日{" "}
@@ -407,9 +407,10 @@ function PbRoe({ data, meta }: { data: ViewPayload; meta: FinMeta["meta"] }) {
           {paramNote("pbroe", meta)} <Link className="pill" to="/screen?tab=params">修改参数</Link>
         </div>
         <PickBar view="pbroe" pick={pick} />
-        <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
+        <FinTable main pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(s) => set({ sort: s })} ctxLabel={label} ctxPath="/screen?tab=pbroe"
           render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
+      </WithPeek>
       <div className="grid g2">
         <div className="card">
           <div className="ch"><h3>本期漏斗</h3><small>{date === "live" ? "实时监测" : date}</small></div>

@@ -1,15 +1,18 @@
-/* 财务筛选、个股一页通、全局搜索：版式取自 Demo v2（demo/index.html），只作用于 .fin 容器内，不影响其他页面 */
+/* 财务筛选、个股一页通、全局搜索：只作用于 .fin 容器内，不影响其他页面 */
 .fin .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.fin .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 14px; white-space: nowrap; min-height: 40px; color: var(--soft); }
-.fin .tabs button.on { border-bottom-color: var(--teal); color: var(--teal); font-weight: 700; }
-.fin .fbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fin .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 3px 11px; white-space: nowrap; min-height: 30px; color: var(--soft); }
+.fin .tabs button:hover { color: var(--ink); background: transparent; }
+.fin .tabs button.on { border-bottom-color: var(--teal); color: var(--ink); font-weight: 600; }
+.fin .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fin .fbar .sp { margin-left: auto; }
 .fin .fbar input[type="search"] { width: 170px; }
 .fin .note { font-size: 12px; color: var(--soft); }
-.fin .tw { max-height: 600px; overflow: auto; border: 1px solid var(--line); }
+.fin .tw { max-height: 600px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+/* 主名单：填满窗口剩下的高度，页面本身不用滚 */
+.fin .tw.tall { max-height: max(360px, calc(100vh - 280px)); }
 .fin table.ft { border-collapse: collapse; width: 100%; font-size: 13px; }
-.fin table.ft th, .fin table.ft td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-.fin table.ft th { font-weight: 700; color: var(--on-accent); font-size: 12px; position: sticky; top: 0; background: var(--teal); cursor: pointer; user-select: none; z-index: 1; }
+.fin table.ft th, .fin table.ft td { padding: 2px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; height: 27px; }
+.fin table.ft th { font-weight: 600; color: var(--soft); font-size: 12px; position: sticky; top: 0; background: var(--head); cursor: pointer; user-select: none; z-index: 1; }
 .fin table.ft th.nos { cursor: default; }
 .fin table.ft td.l, .fin table.ft th.l { text-align: left; }
 .fin table.ft tr:hover td { background: var(--row-hover); }
@@ -17,14 +20,35 @@
 .fin table.ft td:first-child { background: var(--panel); }
 .fin table.ft th:first-child { z-index: 2; }
 .fin table.ft tr:hover td:first-child { background: var(--row-hover); }
+.fin table.ft tr[aria-selected="true"] td { background: var(--row-sel); }
+.fin table.ft th:hover:not(.nos) { color: var(--ink); }
+.fin table.ft td:first-child a { color: var(--ink); font-weight: 600; }
+.fin table.ft td:first-child a:hover { color: var(--link); }
+.fin table.ft td .btag, .fin table.ft td .pill { line-height: 18px; }
+.dots { display: inline-flex; gap: 4px; vertical-align: middle; }
+.dots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--soft); opacity: 0.45; }
+.dots i.y { background: var(--teal); border-color: var(--teal); opacity: 1; }
+
+/* 名单 + 右侧预览 */
+.withpeek { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 10px; align-items: start; }
+.withpeek > .main, .withpeek > .aside { display: flex; flex-direction: column; gap: 10px; }
+.withpeek > .aside.stick { position: sticky; top: 54px; max-height: calc(100vh - 92px); overflow: auto; }
+.withpeek.off { grid-template-columns: minmax(0, 1fr); }
+.fin .peek h2 { font-size: 16px; }
+.fin .peek .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; }
+@media (max-width: 1240px) {
+  .withpeek { grid-template-columns: minmax(0, 1fr); }
+  .withpeek > .aside.peek { display: none; }
+  .withpeek > .aside.stick { position: static; max-height: none; }
+}
 .fin table.ft td a { cursor: pointer; }
 .fin table.ft td small { color: var(--soft); margin-left: 4px; }
 .fin .up { color: var(--up); }
 .fin .dn { color: var(--dn); }
 .fin .f1 { color: var(--ink); font-weight: 700; }
-.fin .kpis { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: flex-end; }
+.fin .kpis { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: flex-end; }
 .fin .kpi { display: flex; flex-direction: column; gap: 2px; }
-.fin .kpi b { font-size: 22px; font-weight: 700; font-family: var(--font-num); }
+.fin .kpi b { font-size: 18px; font-weight: 600; line-height: 1.25; font-family: var(--font-num); }
 .fin .kpi span { font-size: 12px; color: var(--soft); }
 .fin .kpi small { font-size: 11px; }
 .datadates { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; }
@@ -35,16 +59,16 @@
 .fin .navbar .sp { margin-left: auto; }
 .fin .funnel > div { display: grid; grid-template-columns: 8em 1fr 3.5em; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
 .fin .funnel.long > div { grid-template-columns: minmax(8em, 24em) minmax(4em, 1fr) 3.5em; }
-.fin .funnel .bar { height: 16px; background: var(--chip); }
-.fin .funnel .bar i { display: block; height: 100%; background: var(--teal); }
+.fin .funnel .bar { height: 10px; background: var(--chip); border-radius: 2px; }
+.fin .funnel .bar i { display: block; height: 100%; border-radius: 2px; background: var(--teal); }
 .fin .funnel .bar i.hl { background: var(--navy); }
 .fin .funnel b { text-align: right; font-family: var(--font-num); }
-.fin .g4 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-.fin .pctbar { position: relative; height: 10px; background: linear-gradient(90deg, var(--tint-dn), var(--chip) 50%, var(--tint-up)); margin: 6px 0 2px; }
+.fin .g4 { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.fin .pctbar { position: relative; height: 7px; background: linear-gradient(90deg, var(--dn), var(--line) 50%, var(--up)); margin: 6px 0 2px; border-radius: 5px; }
 .fin .pctbar i { position: absolute; top: -4px; width: 3px; height: 18px; background: var(--ink); }
 .fin .pill.pos { background: var(--tint-up); color: var(--up); }
 .fin .pill.neg { background: var(--tint-dn); color: var(--dn); }
-.fin dl.kv2 { display: grid; grid-template-columns: 10em 1fr; gap: 4px 10px; margin: 0; font-size: 13px; }
+.fin dl.kv2 { display: grid; grid-template-columns: 10em 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
 .fin dl.kv2 dt { color: var(--soft); }
 .fin dl.kv2 dd { margin: 0; font-family: var(--font-num); }
 
@@ -56,8 +80,7 @@
 .search-modal .res button { border: 0; border-radius: 0; text-align: left; display: flex; gap: 10px; align-items: center; background: transparent; width: 100%; min-height: 34px; }
 .search-modal .res button.on, .search-modal .res button:hover { background: var(--row-hover); }
 .search-modal .res small { color: var(--soft); }
-.sbox { cursor: pointer; background: transparent; justify-content: flex-start; text-align: left; font: inherit; }
-.sbox kbd { margin-left: auto; }
+.sbox { cursor: pointer; justify-content: flex-start; text-align: left; }
 .fin .pickbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .fin .pickbar .names { display: flex; flex-wrap: wrap; gap: 4px; }
 .fin .pickbar .names button { padding: 2px 6px; font-size: 12px; }
@@ -66,3 +89,12 @@
 
 /* 文字为主的表：全部靠左 */
 .fin table.ft.lt th, .fin table.ft.lt td { text-align: left; }
+
+/* 个股页概览：走势图占宽的一边 */
+.fin .ov { display: grid; gap: 10px; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; }
+.fin .ov > .col { display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 1100px) { .fin .ov { grid-template-columns: minmax(0, 1fr); } }
+.fin details.dates > summary { cursor: pointer; font-size: 12px; color: var(--soft); }
+.fin details.dates > summary b { color: var(--ink); font-weight: 600; }
+.fin details.dates > summary .gap { color: var(--amber); margin-left: 10px; }
+.fin details.dates[open] > summary { margin-bottom: 6px; }

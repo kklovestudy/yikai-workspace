@@ -1,54 +1,42 @@
-// 界面偏好（色系、深浅色、侧栏折叠）存浏览器本地；工作相关的状态一律存工作区（技术设计第 9 节）。
+// 界面偏好（深浅色、名单旁的预览）存浏览器本地；工作相关的状态一律存工作区（技术设计第 9 节）。
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type ThemePref = "system" | "light" | "dark";
-export type Palette = "green" | "blue";
-
-export const PALETTE_LABEL: Record<Palette, string> = { green: "学术墨绿", blue: "机构蓝" };
+export type Theme = "dark" | "light";
 
 interface UiState {
-  theme: ThemePref;
-  pal: Palette;
-  collapsed: boolean;
+  theme: Theme;
+  /** 名单右侧显示选中股票的预览 */
+  peek: boolean;
   wizardOpen: boolean;
-  toggleTheme: (systemDark: boolean) => void;
-  togglePal: () => void;
-  toggleCollapsed: () => void;
+  toggleTheme: () => void;
+  togglePeek: () => void;
   setWizardOpen: (open: boolean) => void;
 }
 
-export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
-  if (pref === "system") return systemDark ? "dark" : "light";
-  return pref;
-}
+export const UI_VERSION = 2;
 
-/** 切换按钮：以当前实际显示的深浅色为准取反，之后固定，不再跟随系统。 */
-export function nextTheme(pref: ThemePref, systemDark: boolean): ThemePref {
-  return resolveTheme(pref, systemDark) === "dark" ? "light" : "dark";
+/** v2 换成深色终端：以前存的色系和深浅色不沿用，统一从深色开始。index.html 首帧按同样的规则取色。 */
+export function migrateUi(state: unknown, version: number): Pick<UiState, "theme" | "peek"> {
+  const s = (version >= 2 ? state ?? {} : {}) as Partial<UiState>;
+  return { theme: s.theme === "light" ? "light" : "dark", peek: s.peek !== false };
 }
 
 export const useUi = create<UiState>()(
   persist(
     (set) => ({
-      theme: "system",
-      pal: "green",
-      collapsed: false,
+      theme: "dark",
+      peek: true,
       wizardOpen: false,
-      toggleTheme: (systemDark) => set((s) => ({ theme: nextTheme(s.theme, systemDark) })),
-      togglePal: () => set((s) => ({ pal: s.pal === "green" ? "blue" : "green" })),
-      toggleCollapsed: () => set((s) => ({ collapsed: !s.collapsed })),
+      toggleTheme: () => set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
+      togglePeek: () => set((s) => ({ peek: !s.peek })),
       setWizardOpen: (open) => set({ wizardOpen: open }),
     }),
     {
       name: "ywb_ui",
-      version: 1,
-      // v0 的“长江红”已换成学术墨绿
-      migrate: (state) => {
-        const s = (state ?? {}) as Partial<UiState> & { pal?: string };
-        return { ...s, pal: s.pal === "blue" ? "blue" : "green" } as UiState;
-      },
-      partialize: (s) => ({ theme: s.theme, pal: s.pal, collapsed: s.collapsed }),
+      version: UI_VERSION,
+      migrate: (state, version) => migrateUi(state, version) as UiState,
+      partialize: (s) => ({ theme: s.theme, peek: s.peek }),
     },
   ),
 );

@@ -78,11 +78,10 @@ function Strategy({ s }: { s: QuantStrategy }) {
           {s.reminder && <span className="pill a">{s.reminder}</span>}
           {s.warnings.map((w) => <span key={w} className="pill a">{w}</span>)}
         </div>
-        <ul className="note" style={{ margin: 0, paddingLeft: 18 }}>
-          <li>名单是按规则算出来的，不是买卖建议。</li>
-          {s.notes.map((x) => <li key={x}>{x}</li>)}
-        </ul>
-        <Changes s={s} />
+      </div>
+      <div className="withpeek">
+      <div className="main">
+      <div className="card">
         <div className="fbar">
           <div className="seg">
             {[["", `入选 ${n}`], ["cand", `候补 ${byPool(all, "cand").length}`], ...(nWatch ? [["watch", `观察 ${nWatch}`]] : []), ["all", "全部"]].map(([v, l]) => (
@@ -107,10 +106,12 @@ function Strategy({ s }: { s: QuantStrategy }) {
           <button onClick={() => download(`${label}_${s.data_date}.csv`, toCsv(rows, [{ key: "code", label: "代码", fmt: "text" }, ...cols]))}>导出 CSV</button>
         </div>
         <PickBar view="quant" pick={pick} />
-        <FinTable pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(x) => set({ sort: x })} ctxLabel={label} ctxPath="/screen?tab=quant"
+        <FinTable main pick={pick} rows={rows} cols={cols} sort={st.sort} onSort={(x) => set({ sort: x })} ctxLabel={label} ctxPath="/screen?tab=quant"
           render={(k, r) => (k === "_cov" ? <CovCell r={r} cov={cov} /> : undefined)} />
       </div>
-      <div className="grid g2">
+      </div>
+      <div className="aside stick">
+        <div className="card"><Changes s={s} /></div>
         <div className="card">
           <div className="ch"><h3>选股漏斗</h3><small>每一步剩下几只</small></div>
           <div className="funnel long">
@@ -134,6 +135,14 @@ function Strategy({ s }: { s: QuantStrategy }) {
             </table>
           </div>
         </div>
+        <div className="card">
+          <h3>说明</h3>
+          <ul className="note" style={{ margin: 0, paddingLeft: 18 }}>
+            <li>名单是按规则算出来的，不是买卖建议。</li>
+            {s.notes.map((x) => <li key={x}>{x}</li>)}
+          </ul>
+        </div>
+      </div>
       </div>
       <details className="card">
         <summary><b>全部参数</b> <small className="muted">只读，写在程序里</small></summary>
@@ -150,7 +159,7 @@ function Changes({ s }: { s: QuantStrategy }) {
   if (!monthly && !s.previous_rebalance) return <p className="muted">第一次出名单，以这批股票作为起始持仓。</p>;
   return (
     <>
-      <div className="ch" style={{ marginTop: 10 }}>
+      <div className="ch">
         <h3>{monthly ? "如果现在调仓会换谁" : "这次换了谁"}</h3>
         <small>{monthly ? `和 ${s.previous_rebalance} 的持仓比；${s.next_rebalance} 才正式调仓` : `和 ${s.previous_rebalance} 的持仓比`}</small>
       </div>

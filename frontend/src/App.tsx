@@ -49,7 +49,7 @@ export function App() {
           <Route path="/data" element={page("数据中心", <DataCenter />)} />
           <Route path="/tasks" element={page("任务中心", <TaskCenter />)} />
           <Route path="/stock/:code" element={page("个股页", <Stock />)} />
-          <Route path="*" element={<Placeholder title="页面不存在" milestone="—" note="请从左侧导航进入。" />} />
+          <Route path="*" element={<Placeholder title="页面不存在" milestone="—" note="请从顶部菜单进入。" />} />
         </Routes>
       </Shell>
       {showWizard && <Wizard />}

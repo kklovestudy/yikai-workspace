@@ -12,7 +12,7 @@ import { Card, Thermo, SummaryCards } from "../board/Summary";
 import { FindingsPanel } from "../board/Findings";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
-import { resolveTheme, useUi } from "../store/ui";
+import { useUi } from "../store/ui";
 
 const TABS: { key: PageKey; label: string }[] = [
   { key: "overview", label: "总览与大势" },
@@ -338,8 +338,7 @@ export function Board() {
   const idx = useBoardIndex();
   const valid = TABS.some((t) => t.key === key);
   const q = useBoardPage(key, valid);
-  const { theme, pal } = useUi();
-  const dark = resolveTheme(theme, matchMedia("(prefers-color-scheme: dark)").matches) === "dark";
+  const dark = useUi((s) => s.theme) === "dark";
   setSkin(dark);
   if (!valid) return <Navigate to="/board/overview" replace />;
   const info = idx.data?.pages.find((p) => p.key === key);
@@ -378,7 +377,7 @@ export function Board() {
         </div>
       )}
       {q.error && !notBuilt && <div className="banner err">{(q.error as Error).message}</div>}
-      {q.data && <PageBody page={q.data} sig={idx.data?.signals ?? undefined} themeKey={`${dark}-${pal}`} />}
+      {q.data && <PageBody page={q.data} sig={idx.data?.signals ?? undefined} themeKey={String(dark)} />}
     </>
   );
 }
