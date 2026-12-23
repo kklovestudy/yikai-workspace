@@ -118,42 +118,57 @@ def test_build_from_database_only(client, root, tmp_path):
     assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
 
 
-def test_new_columns_wait_for_wind_code(client, root):
-    """旧取数表没有新列照常导入；用户在参数表填上代码后，取数表自动加列，刷新后能入库。"""
+def test_new_columns(client, root):
+    """旧取数表没有新列照常导入并自动补列；成交额合计按第 2 行的天数换算成日均。"""
     import duckdb
     import openpyxl
 
-    def keys():
-        wb = openpyxl.load_workbook(root / pipeline.WIND)
-        return [c.value for t in ("行情", "财务") if t in wb.sheetnames for c in wb[t][5]]
-
-    params = root / pipeline.PARAMS
-    wb = openpyxl.load_workbook(params)  # 旧参数表没有这两行
-    ws = wb["指标字典"]
-    for r in range(ws.max_row, 1, -1):
-        if ws.cell(r, 1).value in ("operating_profit", "amount_6m"):
-            ws.delete_rows(r)
-    wb.save(params)
+    path = root / pipeline.WIND
+    wb = openpyxl.load_workbook(path)
+    ws = wb["行情"]
+    ws.delete_cols(next(c.column for c in ws[5] if c.value == "mkt:amount_nd"))
+    wb.save(path)
     _sources(client, finance_db=root / pipeline.DB)
     assert _run(client, "fin.update")["status"] == "succeeded"
-    assert "mkt:amount_6m" not in keys()
 
-    wb = openpyxl.load_workbook(params)
-    ws = wb["指标字典"]
-    rows = {ws.cell(r, 1).value: r for r in range(2, ws.max_row + 1)}
-    ws.cell(rows["operating_profit"], 5).value = "code_a"
-    ws.cell(rows["amount_6m"], 5).value = "code_b"
-    wb.save(params)
-    assert _run(client, "fin.update")["status"] == "succeeded"
-    assert {"mkt:amount_6m", "fin:operating_profit"} <= set(keys())
+    wb = openpyxl.load_workbook(path)
+    assert "fin:operating_profit" in [c.value for c in wb["财务"][5]]
+    ws = wb["行情"]
+    cell = next(c for c in ws[5] if c.value == "mkt:amount_nd")
+    assert ws.cell(2, cell.column).value == 120
+    assert ws.cell(4, cell.column).value == "amt_nd"
+    assert f'"days="&(1-{cell.column_letter}$2)' in ws.cell(6, cell.column).value
+    ws.cell(2, cell.column).value = 60
+    wb.save(path)
 
-    refresh(root / pipeline.WIND, dt.date(2026, 12, 22), 1.1)
+    refresh(path, dt.date(2026, 12, 22), 1.1)
     info = _run(client, "fin.update")
     assert info["status"] == "succeeded", (info["error"], info["details"])
     con = duckdb.connect(str(root / pipeline.DB), read_only=True)
-    got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m'").fetchone()
+    got = con.execute("select count(*), max(value) from mkt_snap where item='amount_6m' and trade_date='2026-12-22'").fetchone()
     con.close()
-    assert got == (3, 6.0)
+    assert got == (3, 6.0)  # 360 万万元 ÷ 60 天 = 6 亿元
+
+
+def test_rebuild_keeps_amount_days(tmp_path):
+    """用户在取数表里改过的天数，重建后保留；没有这一列时用默认值。"""
+    import os
+    import subprocess
+    import sys
+
+    import openpyxl
+
+    path = tmp_path / "旧表.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "行情"
+    ws["C5"], ws["C2"] = "mkt:amount_nd", 90
+    wb.save(path)
+    code = ("import sys; from pathlib import Path; from workbench.modules.wb.core import wind; "
+            "print(wind._amount_days(Path(sys.argv[1])), wind._amount_days(Path(sys.argv[1] + '无')))")
+    env = {**os.environ, "WB_ROOT": str(tmp_path)}
+    out = subprocess.run([sys.executable, "-c", code, str(path)], env=env, check=True, capture_output=True, text=True).stdout
+    assert out.split() == ["90", "120"]
 
 
 # ---------------------------------------------------------------- 失败时原文件不动

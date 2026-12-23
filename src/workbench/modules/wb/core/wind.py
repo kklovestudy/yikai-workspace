@@ -23,7 +23,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import db, paths
-from .config import ITEMS, MKT_ITEMS, PENDING_WIND
+from .config import AMOUNT_DAYS, ITEMS, MKT_ITEMS
 
 TEMPLATE_FILE = paths.TEMPLATE_FILE
 FIRST_ROW = 6
@@ -56,15 +56,14 @@ def _mkt_cols(wind_override):
             ("info:sw_l1", "申万一级行业", wind_override.get("sw_l1", "industry_sw_2021"), [td, '"industryType=1"'])]
     for key, cn, unit, _, _, _, wcode, money in MKT_ITEMS:
         wcode = wind_override.get(key, wcode)
-        if not wcode:                    # 代码还没确认的指标不生成列
+        if key == "amount_6m":           # 列里是 N 日合计（万元），天数放在本列第 2 行，导入时换算成日均（亿元）
+            cols.append(("mkt:amount_nd", "近N个交易日成交额合计（万元；N 见本列第 2 行）", wcode,
+                         ['"unit=10000"', '"days="&(1-{c}$2)', td, '"UnitMask=1"']))
             continue
         if key == "market_cap":
             opts = ['"unit=100000000"', td, '"currencyType=Cur=CNY"', '"UnitMask=1"']
         elif money:                      # 总股本：单位 亿股
             opts = ['"unit=100000000"', td, '"UnitMask=1"']
-        elif key == "amount_6m":         # 交易日往前 6 个月到交易日的日均值
-            opts = ['"unit=100000000"', '"startDate="&TEXT(EDATE($C$2,-6),"yyyymmdd")',
-                    '"endDate="&TEXT($C$2,"yyyymmdd")', '"currencyType=Cur=CNY"', '"UnitMask=1"']
         elif key == "close":
             opts = [td, '"priceAdj=U"', '"currencyType=Cur=CNY"']
         else:
@@ -88,15 +87,28 @@ def _fin_cols():
     return cols
 
 
+def _amount_days(path: Path) -> int:
+    """成交额的天数：重建时沿用旧表里填的，没有才用默认值。"""
+    if path.exists():
+        wb = openpyxl.load_workbook(path, read_only=True)
+        rows = list(wb["行情"].iter_rows(min_row=2, max_row=5, values_only=True)) if "行情" in wb.sheetnames else []
+        wb.close()
+        if len(rows) == 4 and "mkt:amount_nd" in rows[3]:
+            n = rows[0][rows[3].index("mkt:amount_nd")]
+            if isinstance(n, (int, float)) and n >= 1:
+                return int(n)
+    return AMOUNT_DAYS
+
+
 def missing_columns(path: Path, params) -> list[str]:
-    """参数表里已经填了 Wind 代码、但手上的取数表还没有的列（填好代码后靠它触发重建）。"""
+    """手上的取数表还没有的列（程序新增指标后靠它触发重建）。"""
     wb = openpyxl.load_workbook(path, read_only=True)
     want = {"行情": _mkt_cols(getattr(params, "wind_override", {})), "财务": _fin_cols()}
     out = []
     for title, cols in want.items():
         if title in wb.sheetnames:
             row = next(wb[title].iter_rows(min_row=5, max_row=5, values_only=True), ())
-            out += [cn for key, cn, _, _ in cols if key.split(":")[1] in PENDING_WIND and key not in row]
+            out += [cn for key, cn, _, _ in cols if key not in row]
     wb.close()
     return out
 
@@ -127,6 +139,7 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
     last = FIRST_ROW + n - 1
     code_rng = f"$A${FIRST_ROW}:$A${last}"
 
+    days = _amount_days(out)
     wb = openpyxl.Workbook()
     keep = wb.active
     latest_rpt = _latest_report_period(asof)
@@ -158,7 +171,11 @@ def make_template(con, carrier: Path | None, params, asof: dt.date | None = None
             ws[f"{c}3"] = cn
             ws[f"{c}4"] = field
             ws[f"{c}5"] = key
-            ws[f"{c}{FIRST_ROW}"] = _wss(code_rng, f"{c}$4", opts, n)
+            ws[f"{c}{FIRST_ROW}"] = _wss(code_rng, f"{c}$4", [o.replace("{c}", c) for o in opts], n)
+            if key == "mkt:amount_nd":
+                ws[f"{c}2"] = days
+                ws[f"{c}2"].fill = FILL_PARAM
+                ws[f"{c}2"].font = Font(bold=True, color="0000CC")
             ws.column_dimensions[c].width = 16
             ws[f"{c}4"].fill = FILL_CODE
             ws[f"{c}5"].fill = FILL_KEY
@@ -313,7 +330,13 @@ def import_workbench_template(con, path: Path, source_file: str) -> dict:
                                           "imported_at": now}))
             elif kind == "mkt":
                 item = rest[0]
-                if item in ("market_cap", "amount_6m"):
+                if item == "amount_nd":
+                    n = pd.to_numeric(rows[1][j], errors="coerce")
+                    if not n >= 1:
+                        out["成交额"] = "《行情》页成交额列第 2 行不是天数，这一列没有导入"
+                        continue
+                    item, v = "amount_6m", v / n / 1e4
+                if item in ("market_cap",):
                     v = _auto_scale_money(v)
                 if item == "total_shares":
                     med = v.abs().median()
