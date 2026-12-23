@@ -21,3 +21,10 @@ export function overlayOf(kb: CompanyPayload | undefined, code: string): PriceOv
     changes: (kb?.timeline ?? []).filter((c) => c.date).map((c) => ({ date: c.date, direction: c.direction, title: c.title })),
   };
 }
+
+/** 最近一个还没到期的催化剂；日期看不出来的不算。 */
+export function nextCatalyst(p: ReturnType<typeof primaryProfile>, today = new Date().toISOString().slice(0, 10)) {
+  return (p?.catalysts ?? [])
+    .filter((c) => !c.overdue && (c.due || c.start) && (c.due || c.start) >= today)
+    .sort((a, b) => (a.start || a.due).localeCompare(b.start || b.due))[0];
+}

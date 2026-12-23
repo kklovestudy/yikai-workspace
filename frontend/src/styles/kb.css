@@ -7,7 +7,9 @@
 .kb details > summary { cursor: pointer; font-weight: 700; color: var(--teal); display: flex; gap: 10px; align-items: center; list-style: none; padding: 4px 0; }
 .kb details > summary::before { content: "▸"; color: var(--soft); font-weight: 400; }
 .kb details[open] > summary::before { content: "▾"; }
-.kb .mdv { font-size: 14px; line-height: 1.7; overflow-x: auto; }
+.kb .mdv { font-size: 14px; line-height: 1.75; overflow-x: auto; }
+/* 长文每行不超过约 40 个汉字，表格不受限 */
+.kb .mdv > p, .kb .mdv > ul, .kb .mdv > ol, .kb .mdv > blockquote { max-width: 80ch; }
 .kb .mdv p { margin: 6px 0; }
 .kb .mdv ul, .kb .mdv ol { margin: 4px 0; padding-left: 1.4em; }
 .kb .mdv h3, .kb .mdv h4 { font-size: 14px; margin: 12px 0 4px; }
@@ -24,7 +26,7 @@
 .kb .tlt { font-weight: 600; }
 .kb ol.tl dl.kv2 { grid-template-columns: 9em 1fr; }
 .kb ol.tl dd ul { margin: 0; padding-left: 1.2em; }
-.kb .btnlink { border: 1px solid var(--line); padding: 4px 10px; text-decoration: none; font-size: 13px; }
+.kb .btnlink { border: 1px solid var(--ctl); border-radius: var(--r-ctl); padding: 3px 10px; text-decoration: none; font-size: 13px; }
 .kb td.ev { max-width: 22em; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; }
 .kb td.wrap { white-space: normal; min-width: 18em; }
 .kb td.warnc { color: var(--amber); font-weight: 700; }
@@ -34,10 +36,10 @@
 .kb ol.tl dl.kv2 dt { padding-top: 1px; }
 
 /* 文档库 */
-.dropzone { border: 2px dashed var(--line); padding: 28px 16px; text-align: center; color: var(--soft); cursor: pointer; }
+.dropzone { border: 1.5px dashed var(--ctl); border-radius: var(--r-card); padding: 28px 16px; text-align: center; color: var(--soft); cursor: pointer; }
 .dropzone.on { border-color: var(--teal); color: var(--ink); background: var(--chip); }
 .docitems { display: flex; flex-direction: column; gap: 10px; max-height: 56vh; overflow: auto; }
-.docitem { border: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.docitem { border: 1px solid var(--line); border-radius: var(--r-card); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .docform { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
 .docform label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--soft); }
 .docform label.w2 { grid-column: span 2; }
@@ -47,3 +49,6 @@
 .docform .chips input { border: 0; flex: 1; min-width: 10em; outline: none; background: transparent; }
 .docform .chips .pill button { padding: 0 2px; min-height: 0; margin-left: 2px; border: 0; }
 .kb.resbrief { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+.overdue { border-left: 3px solid var(--amber); }
+.overdue .items { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.overdue .items > div { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--head); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }

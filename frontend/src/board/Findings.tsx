@@ -26,6 +26,7 @@ function Item({ c }: { c: Check }) {
           {c.names.slice(0, MAX_NAMES).map((n) => `${n.name} ${n.value > 0 ? "+" : ""}${n.value.toFixed(1)}`).join("、")}{more > 0 && ` 等 ${c.names.length} 个`}
         </div>
       )}
+      {c.pct != null && <div className="pbar" title={`历史分位 ${c.pct}%`}><i style={{ width: `${Math.max(1, Math.min(100, c.pct))}%` }} /></div>}
       <div className="fmeta">
         {c.title} <b>{c.value}</b>
         {c.pct != null && <> · 分位 {c.pct}%（{c.since?.slice(0, 7)} 起）</>}

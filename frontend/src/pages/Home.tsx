@@ -11,6 +11,7 @@ import { CoreTrack } from "../components/CoreTrack";
 import { obsidianUrl } from "../api/kb";
 import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
+import { usePeek } from "../store/peek";
 import { FindingsPanel } from "../board/Findings";
 import { SummaryCards, Thermo } from "../board/Summary";
 
@@ -31,23 +32,24 @@ export function Home() {
             {b && <span>{b.today}</span>}
             {asof ? <span>看板数据截至 {asof}</span> : <span>看板还没有生成</span>}
             {b?.coverage?.price_date && <span>现价截至 {b.coverage.price_date}</span>}
-            <Link to="/data">数据中心 · 本机运行信息 →</Link>
           </div>
         </div>
+        {b && <FreshPill items={b.freshness} />}
       </div>
       {s && !s.workspace && <div className="banner warn"><span>还没有打开工作区，请先完成首次启动向导。</span></div>}
       {brief.error && <div className="banner err"><span>{(brief.error as Error).message}</span></div>}
       {b && <StaleBanner items={b.freshness} />}
+      <div className="bento">
+      <div>
       <div className="card">
         <div className="ch">
-          <h3>看板核心结论</h3>
+          <h3>市场温度和核心结论</h3>
           <Link to="/board" style={{ fontSize: 13 }}>A股看板 →</Link>
         </div>
         {sig ? (
           <>
-            <FindingsPanel f={board.findings} error={board.findings_error} compact />
             <Thermo c={sig} />
-            <SummaryCards c={sig} link={false} />
+            <FindingsPanel f={board.findings} error={board.findings_error} compact />
           </>
         ) : (
           <p className="muted" style={{ margin: 0 }}>
@@ -56,16 +58,21 @@ export function Home() {
         )}
       </div>
       {s?.workspace && <CoreTrack />}
+      {b && !b.kb_reason && <SpaceBoard b={b} />}
+      </div>
+      <div>
       {b && b.kb_reason && (
         <div className="banner info"><span>研究知识库：{b.kb_reason}</span><span className="sp"><Link to="/kb">去研究知识库 →</Link></span></div>
       )}
       {b && !b.kb_reason && (
-        <div className="grid g2 fin kb">
-          <SpaceBoard b={b} />
+        <>
           <CatalystCard b={b} />
           <ChangeFeed b={b} />
-        </div>
+        </>
       )}
+      </div>
+      {sig && <div className="card wide"><h3>看板指标</h3><SummaryCards c={sig} link={false} /></div>}
+      </div>
     </>
   );
 }
@@ -73,24 +80,33 @@ export function Home() {
 // ---------------------------------------------------------------- 过期横幅
 function StaleBanner({ items }: { items: Freshness[] }) {
   const bad = items.filter((x) => x.status !== "ok" && x.level === "warn");
-  const info = items.filter((x) => x.status !== "ok" && x.level === "info");
-  const ok = items.filter((x) => x.status === "ok");
+  if (!bad.length) return null;
+  return (
+    <div className="banner warn" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+      <b>{bad.length} 项数据过期，下面的结论可能不是最新</b>
+      {bad.map((x) => (
+        <span key={x.key}><Link to={x.link}>{x.label}</Link>：{x.note}</span>
+      ))}
+    </div>
+  );
+}
+
+/** 都新鲜时只占一枚胶囊，点开看每项数据的日期。 */
+function FreshPill({ items }: { items: Freshness[] }) {
+  const late = items.filter((x) => x.status !== "ok");
   if (!items.length) return null;
   return (
-    <>
-      {bad.length > 0 && (
-        <div className="banner warn" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
-          <b>{bad.length} 项数据过期，下面的结论可能不是最新</b>
-          {bad.map((x) => (
-            <span key={x.key}><Link to={x.link}>{x.label}</Link>：{x.note}</span>
-          ))}
-        </div>
-      )}
-      <div className="meta" style={{ fontSize: 12 }}>
-        {ok.map((x) => <span key={x.key} title={`应有 ${x.expected ?? "-"}`}><span className="pill t">{x.label}</span> {x.latest}</span>)}
-        {info.map((x) => <span key={x.key} title={x.note}><span className="pill b">{x.label}</span> {x.latest ?? "-"}（滞后）</span>)}
+    <details className="freshbox">
+      <summary className={`fresh ${late.length ? "w" : ""}`}>{late.length ? `${late.length} 项数据不是最新` : "数据已同步 ✓"}</summary>
+      <div>
+        {items.map((x) => (
+          <span key={x.key} title={x.expected ? `应有 ${x.expected}` : undefined}>
+            <span className={`dot ${x.status === "ok" ? "ok" : "w"}`} /><Link to={x.link}>{x.label}</Link><b>{x.latest ?? "-"}</b>
+            {x.status !== "ok" && <small>{x.note}</small>}
+          </span>
+        ))}
       </div>
-    </>
+    </details>
   );
 }
 
@@ -118,7 +134,7 @@ function SpaceBoard({ b }: { b: Brief }) {
     nav(`/stock/${encodeURIComponent(r.code ?? "")}`);
   };
   return (
-    <div className="card" style={{ gridColumn: "1 / -1" }}>
+    <div className="card fin kb">
       <div className="ch">
         <h3>{cov.levels.join("/")} 核心覆盖 · 空间榜</h3>
         <div className="seg">
@@ -141,8 +157,8 @@ function SpaceBoard({ b }: { b: Brief }) {
             </thead>
             <tbody>
               {shown.slice(0, 15).map((r) => (
-                <tr key={`${r.vault}/${r.code}`}>
-                  <td className="l"><a onClick={() => open(r)}>{r.company}</a><small>{r.code}</small></td>
+                <tr key={`${r.vault}/${r.code}`} className="go" title="点一下看快览" onClick={() => usePeek.getState().setDrawer(r.code ?? null)}>
+                  <td className="l"><a onClick={(e) => { e.stopPropagation(); open(r); }}>{r.company}</a><small>{r.code}</small></td>
                   <td><span className={`pill ${ratingClass(r.rating)}`}>{r.rating || r.rating_raw || "未评级"}</span></td>
                   <td>{r.target_raw ? `${targetText(r)} ${r.currency}` : "-"}</td>
                   <td title={r.price_date ?? ""}>{priceText(r.price, r.price_currency)}</td>
@@ -180,7 +196,7 @@ function CatRow({ c }: { c: BriefCatalyst }) {
 function CatalystCard({ b }: { b: Brief }) {
   const c = b.catalysts!;
   return (
-    <div className="card">
+    <div className="card kb">
       <div className="ch">
         <h3>催化剂 · 近 {c.days} 天</h3>
         <Link to="/kb?tab=catalysts" style={{ fontSize: 13 }}>催化剂日历 →</Link>
@@ -206,7 +222,7 @@ function ChangeFeed({ b }: { b: Brief }) {
   const ch = b.changes!;
   const n = (d: string) => ch.rows.filter((r) => r.direction === d).length;
   return (
-    <div className="card">
+    <div className="card kb">
       <div className="ch">
         <h3>边际变化 · 近 {ch.days} 天</h3>
         <small>正面 {n("正面")} · 负面 {n("负面")} · 共 {ch.rows.length}</small>

@@ -7,9 +7,17 @@ export const LIST_LIMIT = 600;
 interface PeekState {
   code: string | null;
   select: (code: string) => void;
+  /** 从首页、评级表点一行弹出的快览；null 是关着 */
+  drawer: string | null;
+  setDrawer: (code: string | null) => void;
 }
 
-export const usePeek = create<PeekState>((set) => ({ code: null, select: (code) => set({ code }) }));
+export const usePeek = create<PeekState>((set) => ({
+  code: null,
+  select: (code) => set({ code }),
+  drawer: null,
+  setDrawer: (drawer) => set({ drawer }),
+}));
 
 /** 实际预览哪一只：选中的还在名单里就用它，否则用名单第一只；空名单返回 null。 */
 export function peekCode(codes: string[], selected: string | null): string | null {

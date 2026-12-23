@@ -132,7 +132,7 @@ function GroupRow(p: { g: DataGroup; asking: boolean; busy: boolean; onAsk: () =
     return last[0].versions[i + 1]?.created_at;
   })() : undefined;
   return (
-    <details className="dgroup" style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
+    <details className="dgroup">
       <summary className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <b style={{ minWidth: "8em" }}>{g.label}</b>
         <span className={`pill ${g.where === "local" ? "b" : "t"}`}>{g.where === "local" ? "本机 · 不随工作区复制" : "工作区 · 随工作区复制"}</span>

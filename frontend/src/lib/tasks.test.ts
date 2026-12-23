@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunInfo } from "../api/types";
-import { appendLog, busyText, duration, mergeRun, shortTime } from "./tasks";
+import type { LogLine, RunInfo } from "../api/types";
+import { appendLog, busyText, duration, filterLog, mergeRun, shortTime, splitChanges } from "./tasks";
 
 function run(id: string, created_at: string, extra: Partial<RunInfo> = {}): RunInfo {
   return {
@@ -69,4 +69,21 @@ it("按钮分清排队和运行，运行时带已用时间", () => {
   expect(busyText(run("a", "2026-12-23T13:22:00+08:00", { status: "queued" }))).toBe("排队中");
   const r = run("b", "2026-12-23T13:22:00+08:00", { started_at: "2026-12-23T13:22:00+08:00", progress: 10 });
   expect(busyText(r, Date.parse("2026-12-23T13:23:38+08:00"))).toBe("处理中 10% · 1 分 38 秒");
+});
+
+describe("任务中心的显示", () => {
+  it("突出旧值 → 新值和变化百分比，其余文字原样", () => {
+    expect(splitChanges("行情日倒退：2026-12-20 → 2026-12-18").filter((x) => x.hit).map((x) => x.text)).toEqual(["2026-12-20 → 2026-12-18"]);
+    const s = "个股主表 80 只，比上次 100 只变化 -20.0%，请确认";
+    expect(splitChanges(s).filter((x) => x.hit).map((x) => x.text)).toEqual(["-20.0%"]);
+    expect(splitChanges(s).map((x) => x.text).join("")).toBe(s);
+  });
+
+  it("日志过滤：看警告时错误也在", () => {
+    const l = (level: string) => ({ ts: "", level, text: level }) as LogLine;
+    const all = [l("info"), l("warn"), l("error")];
+    expect(filterLog(all, "warn").map((x) => x.level)).toEqual(["warn", "error"]);
+    expect(filterLog(all, "error")).toHaveLength(1);
+    expect(filterLog(all, "all")).toHaveLength(3);
+  });
 });

@@ -3,18 +3,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
-import { usePull, useQuote, useWatch, type QuotePayload } from "../api/mkt";
+import { usePull, useQuote, type QuotePayload } from "../api/mkt";
 import { useTasks } from "../api/hooks";
 import { GroupSelect } from "./Watch";
 import { Chart } from "../board/Chart";
+import { areaUnder, css, grid, tip } from "../lib/chartStyle";
 import { fmt as fmt0, type Fmt } from "../lib/fin";
 import { sourceName } from "../lib/provenance";
 
 const fmt = (v: number | null | undefined, f: Fmt) => fmt0(v ?? null, f);
-
-function css(name: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
-}
 
 const ccyText = (c: string | null | undefined) => (c === "HKD" ? "港元" : c === "USD" ? "美元" : "元");
 
@@ -30,7 +27,6 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
   const [years, setYears] = useState(1);
   const q = useQuote(code, years);
   const pull = usePull();
-  const watch = useWatch();
   const tasks = useTasks();
   const running = tasks.data?.runs.some((r) => r.task === "mkt.fetch" && (r.status === "queued" || r.status === "running"));
   const d = q.data;
@@ -57,16 +53,14 @@ export function QuoteCard({ code, overlay }: { code: string; overlay?: PriceOver
         <span className="row" style={{ gap: 8 }}>
           {last && <small>收盘 {last.date} · {last.source}</small>}
           {d.watched && <GroupSelect code={code} group={d.watch_group ?? ""} />}
-          <button disabled={watch.isPending} onClick={() => watch.mutate({ code, on: !d.watched })} title="自选池里的股票每天收盘后自动取数">{d.watched ? "移出自选" : "加入自选"}</button>
           {pullBtn}
         </span>
       </div>
-      {watch.error && <div className="banner err"><span>{(watch.error as Error).message}</span></div>}
       {pull.error && <div className="banner err"><span>{(pull.error as Error).message}</span></div>}
       {!last ? (
         <div className="banner info">
           <span>
-            还没有这只股票的行情。{d.fetched.in_universe ? "它在每日取数范围里，等下一次取数。" : "它不在自选池和覆盖池里：点“临时拉取”取一次，或点“加入自选”以后每天自动取。"}
+            还没有这只股票的行情。{d.fetched.in_universe ? "它在每日取数范围里，等下一次取数。" : "它不在自选池和覆盖池里：点“临时拉取”取一次，或点页面顶上的“加自选”以后每天自动取。"}
             {d.fetched.failed ? ` 上次取数失败：${d.fetched.failed}` : ""}
           </span>
         </div>
@@ -152,7 +146,7 @@ function HkConversion({ h }: { h: NonNullable<QuotePayload["hk"]> }) {
 }
 
 export function priceOption(d: QuotePayload, ov?: PriceOverlay) {
-  const soft = css("--soft"), line = css("--line");
+  const soft = css("--soft");
   const dates = d.bars.map((b) => b[0]);
   const closes = d.bars.map((b) => b[4]);
   const at = (day: string) => dates.find((x) => x >= day);
@@ -187,7 +181,7 @@ export function priceOption(d: QuotePayload, ov?: PriceOverlay) {
   return {
     grid: { left: 48, right: 12, top: rd || d.ex_rights?.length || d.corp_actions?.length ? 26 : 16, bottom: 24 },
     tooltip: {
-      trigger: "axis",
+      ...tip(), trigger: "axis",
       formatter: (ps: any[]) => {
         const p = ps.find((x) => x.seriesName === "收盘");
         const e = ps.filter((x) => x.seriesName === "边际变化");
@@ -195,9 +189,9 @@ export function priceOption(d: QuotePayload, ov?: PriceOverlay) {
       },
     },
     xAxis: { type: "category", data: dates, axisLabel: { color: soft } },
-    yAxis: { type: "value", min: +(lo - pad).toFixed(2), max: +(hi + pad).toFixed(2), axisLabel: { color: soft, showMinLabel: false, showMaxLabel: false }, splitLine: { lineStyle: { color: line, type: "dashed" } } },
+    yAxis: { type: "value", min: +(lo - pad).toFixed(2), max: +(hi + pad).toFixed(2), axisLabel: { color: soft, showMinLabel: false, showMaxLabel: false }, splitLine: grid() },
     series: [
-      { type: "line", name: "收盘", data: closes, showSymbol: false, lineStyle: { color: css("--c1"), width: 1.4 },
+      { type: "line", name: "收盘", data: closes, showSymbol: false, lineStyle: { color: css("--c1"), width: 1.6 }, areaStyle: areaUnder(css("--c1")),
         markLine: marks.length ? { silent: true, symbol: "none", data: marks } : undefined },
       ...(pts.length ? [{ type: "scatter", name: "边际变化", data: pts, symbolSize: 9, z: 5 }] : []),
     ],

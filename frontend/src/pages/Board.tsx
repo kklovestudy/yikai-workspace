@@ -10,9 +10,9 @@ import { buildOption, esc, f2, f2s, hogLead, lastNotNull, setSkin, type PanelSta
 import { toLegacy, type Legacy } from "../board/legacy";
 import { Card, Thermo, SummaryCards } from "../board/Summary";
 import { FindingsPanel } from "../board/Findings";
+import { focusPanel } from "../board/focus";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DegradeBanner } from "../components/Status";
-import { useUi } from "../store/ui";
 
 const TABS: { key: PageKey; label: string }[] = [
   { key: "overview", label: "总览与大势" },
@@ -316,13 +316,13 @@ function PageBody({ page, sig, themeKey }: { page: BoardPage; sig?: Signals; the
   const loc = useLocation();
   const target = (loc.state as { panel?: string } | null)?.panel;
   useEffect(() => {
-    if (target) document.getElementById(target)?.scrollIntoView({ behavior: "smooth" });
+    if (target) focusPanel(target);
   }, [target, loc.key]);
   return (
     <>
       <nav className="anchors">
         {panels.filter((p) => p.kind !== "cards").map((p) => (
-          <a key={p.id} href={`#${p.id}`} onClick={(e) => { e.preventDefault(); document.getElementById(p.id)?.scrollIntoView({ behavior: "smooth" }); }}>{p.nav}</a>
+          <a key={p.id} href={`#${p.id}`} onClick={(e) => { e.preventDefault(); focusPanel(p.id); }}>{p.nav}</a>
         ))}
       </nav>
       {out}
@@ -338,7 +338,8 @@ export function Board() {
   const idx = useBoardIndex();
   const valid = TABS.some((t) => t.key === key);
   const q = useBoardPage(key, valid);
-  const dark = useUi((s) => s.theme) === "dark";
+  // 换配色时外壳先改 data-theme 再整页重挂，这里直接读实际生效的那套
+  const dark = document.documentElement.dataset.theme !== "light";
   setSkin(dark);
   if (!valid) return <Navigate to="/board/overview" replace />;
   const info = idx.data?.pages.find((p) => p.key === key);

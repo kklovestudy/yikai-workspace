@@ -4,6 +4,7 @@ import { useTrack, type TrackRow } from "../api/mkt";
 import { fmt, signClass } from "../lib/fin";
 import { priceText } from "../lib/kb";
 import { useListCtx } from "../store/listctx";
+import { usePeek } from "../store/peek";
 
 const amber = { color: "var(--amber)" };
 
@@ -40,8 +41,8 @@ function TrackTable({ rows, open }: { rows: TrackRow[]; open: (r: TrackRow) => v
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.code}>
-                <td className="l"><a onClick={() => open(r)}>{r.name || r.code}</a><small>{r.code}</small></td>
+              <tr key={r.code} className="go" title="点一下看快览" onClick={() => usePeek.getState().setDrawer(r.code)}>
+                <td className="l"><a onClick={(e) => { e.stopPropagation(); open(r); }}>{r.name || r.code}</a><small>{r.code}</small></td>
                 <td>{priceText(r.close, r.currency)}</td>
                 <td className={signClass(r.change, "spct")} title={r.change_note || undefined}>
                   {fmt(r.change, "spct")}{r.change_note && <small style={amber}>{r.change_note.split(/[，：]/)[0]}</small>}

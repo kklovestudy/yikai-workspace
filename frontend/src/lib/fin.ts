@@ -39,6 +39,17 @@ export function fmt(v: Cell, f: Fmt): string {
   }
 }
 
+/** 行内数据条占满一格对应的数值。刻度固定，不随筛选变：分位和占比满格是 100%，合理PB÷PB 满格是 2 倍。 */
+const BAR_FULL: Record<string, number> = {
+  PB分位: 1, ROE分位: 1, "净现金/总市值": 1, 合理比实际: 2, 完成度: 1, 去年同期完成度: 1, 主导占比: 1,
+};
+
+/** 数据条长度 0~1；没有数据条的列、空值和负数返回 null。 */
+export function barWidth(key: string, v: Cell): number | null {
+  const full = BAR_FULL[key];
+  return full && isNum(v) && v > 0 ? Math.min(1, v / full) : null;
+}
+
 /** 涨跌色只用于同比、变化类（红涨绿跌，A 股习惯） */
 export function signClass(v: Cell, f: Fmt): string {
   if (!isNum(v) || (f !== "spct" && f !== "pp")) return "";

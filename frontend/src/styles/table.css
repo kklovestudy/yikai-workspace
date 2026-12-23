@@ -1,26 +1,32 @@
 /* 财务筛选、个股一页通、全局搜索：只作用于 .fin 容器内，不影响其他页面 */
 .fin .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.fin .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 3px 11px; white-space: nowrap; min-height: 30px; color: var(--soft); }
+.fin .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 3px 11px; white-space: nowrap; min-height: 32px; color: var(--soft); }
 .fin .tabs button:hover { color: var(--ink); background: transparent; }
 .fin .tabs button.on { border-bottom-color: var(--teal); color: var(--ink); font-weight: 600; }
 .fin .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.fin .fbar .sp { margin-left: auto; }
+.fin .fbar .sp, .fin .fbar .tools { margin-left: auto; }
+.fin .fbar .tools { display: flex; align-items: center; gap: 6px; }
+.fin .fbar select { max-width: 150px; }
 .fin .fbar input[type="search"] { width: 170px; }
 .fin .note { font-size: 12px; color: var(--soft); }
-.fin .tw { max-height: 600px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+.fin .tw { max-height: 600px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-card); }
 /* 主名单：填满窗口剩下的高度，页面本身不用滚 */
-.fin .tw.tall { max-height: max(360px, calc(100vh - 280px)); }
-.fin table.ft { border-collapse: collapse; width: 100%; font-size: 13px; }
-.fin table.ft th, .fin table.ft td { padding: 2px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; height: 27px; }
+.fin .tw.tall { max-height: max(360px, calc(100vh - 322px)); }
+.fin table.ft { border-collapse: collapse; width: 100%; font-size: var(--row-fs); }
+.fin table.ft th, .fin table.ft td { padding: 2px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; height: var(--row-h); }
 .fin table.ft th { font-weight: 600; color: var(--soft); font-size: 12px; position: sticky; top: 0; background: var(--head); cursor: pointer; user-select: none; z-index: 1; }
 .fin table.ft th.nos { cursor: default; }
 .fin table.ft td.l, .fin table.ft th.l { text-align: left; }
-.fin table.ft tr:hover td { background: var(--row-hover); }
+.fin table.ft tr:hover td { background-color: var(--row-hover); }
 .fin table.ft td:first-child, .fin table.ft th:first-child { position: sticky; left: 0; text-align: left; }
 .fin table.ft td:first-child { background: var(--panel); }
+.fin .tw.tall td:first-child, .fin .tw.tall th:first-child { box-shadow: 6px 0 10px -8px rgba(0, 0, 0, 0.5); }
+/* 行内数据条：--w 是占满宽度的比例 */
+.fin table.ft td.db { background-image: linear-gradient(var(--databar), var(--databar)); background-repeat: no-repeat; background-position: left 3px center; background-size: calc((100% - 6px) * var(--w)) calc(100% - 8px); }
 .fin table.ft th:first-child { z-index: 2; }
-.fin table.ft tr:hover td:first-child { background: var(--row-hover); }
-.fin table.ft tr[aria-selected="true"] td { background: var(--row-sel); }
+.fin table.ft tr:hover td:first-child { background-color: var(--row-hover); }
+.fin table.ft tr[aria-selected="true"] td { background-color: var(--row-sel); }
+.fin table.ft th.sorted { color: var(--teal); }
 .fin table.ft th:hover:not(.nos) { color: var(--ink); }
 .fin table.ft td:first-child a { color: var(--ink); font-weight: 600; }
 .fin table.ft td:first-child a:hover { color: var(--link); }
@@ -32,7 +38,7 @@
 /* 名单 + 右侧预览 */
 .withpeek { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 10px; align-items: start; }
 .withpeek > .main, .withpeek > .aside { display: flex; flex-direction: column; gap: 10px; }
-.withpeek > .aside.stick { position: sticky; top: 54px; max-height: calc(100vh - 92px); overflow: auto; }
+.withpeek > .aside.stick { position: sticky; top: 0; max-height: calc(100vh - 94px); overflow: auto; }
 .withpeek.off { grid-template-columns: minmax(0, 1fr); }
 .fin .peek h2 { font-size: 16px; }
 .fin .peek .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; }
@@ -48,15 +54,13 @@
 .fin .f1 { color: var(--ink); font-weight: 700; }
 .fin .kpis { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: flex-end; }
 .fin .kpi { display: flex; flex-direction: column; gap: 2px; }
-.fin .kpi b { font-size: 18px; font-weight: 600; line-height: 1.25; font-family: var(--font-num); }
+.fin .kpi b { font-size: 20px; letter-spacing: -0.02em; font-weight: 600; line-height: 1.25; font-family: var(--font-num); }
 .fin .kpi span { font-size: 12px; color: var(--soft); }
 .fin .kpi small { font-size: 11px; }
 .datadates { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; }
 .datadates small { color: var(--soft); }
 .fin .qhead h1 small { font-size: 15px; font-weight: 400; color: var(--soft); margin-left: 6px; }
 .fin .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--soft); }
-.fin .navbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
-.fin .navbar .sp { margin-left: auto; }
 .fin .funnel > div { display: grid; grid-template-columns: 8em 1fr 3.5em; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
 .fin .funnel.long > div { grid-template-columns: minmax(8em, 24em) minmax(4em, 1fr) 3.5em; }
 .fin .funnel .bar { height: 10px; background: var(--chip); border-radius: 2px; }
@@ -73,14 +77,18 @@
 .fin dl.kv2 dd { margin: 0; font-family: var(--font-num); }
 
 /* 全局搜索弹窗 */
-.search-modal { width: min(640px, 100%); align-self: flex-start; margin-top: 10vh; }
+.search-modal { width: min(860px, 100%); padding: 12px; align-self: flex-start; margin-top: 10vh; }
 .search-modal input { width: 100%; font-size: 15px; min-height: 38px; }
+.search-modal .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.search-modal .split.two { grid-template-columns: minmax(0, 1fr) 300px; }
+.search-modal .split.two > aside { border-left: 1px solid var(--line); padding-left: 12px; }
+.search-modal .split .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+@media (max-width: 760px) { .search-modal .split.two { grid-template-columns: minmax(0, 1fr); } .search-modal .split.two > aside { display: none; } }
 .search-modal .res { display: flex; flex-direction: column; max-height: 60vh; overflow: auto; }
 .search-modal .res h4 { font-size: 12px; color: var(--soft); margin: 10px 0 4px; }
-.search-modal .res button { border: 0; border-radius: 0; text-align: left; display: flex; gap: 10px; align-items: center; background: transparent; width: 100%; min-height: 34px; }
+.search-modal .res button { border: 0; text-align: left; display: flex; gap: 10px; align-items: center; background: transparent; width: 100%; min-height: 34px; }
 .search-modal .res button.on, .search-modal .res button:hover { background: var(--row-hover); }
 .search-modal .res small { color: var(--soft); }
-.sbox { cursor: pointer; justify-content: flex-start; text-align: left; }
 .fin .pickbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .fin .pickbar .names { display: flex; flex-wrap: wrap; gap: 4px; }
 .fin .pickbar .names button { padding: 2px 6px; font-size: 12px; }
@@ -98,3 +106,27 @@
 .fin details.dates > summary b { color: var(--ink); font-weight: 600; }
 .fin details.dates > summary .gap { color: var(--amber); margin-left: 10px; }
 .fin details.dates[open] > summary { margin-bottom: 6px; }
+
+/* 个股页固定顶栏：滚动时一直看得到是哪只、现价多少 */
+.fin .stockbar { position: sticky; top: 0; z-index: 12; margin: -12px -14px 0; padding: 0 14px; min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.fin .stockbar h1 { white-space: nowrap; }
+.fin .stockbar h1 small { font-size: 12.5px; font-weight: 400; color: var(--soft); margin-left: 6px; }
+.fin .stockbar .sp { margin-left: auto; }
+.fin .stockbar .px { font-size: 18px; font-weight: 600; }
+.fin .stockbar .pair { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.fin .dual { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.fin .dual > div { display: flex; flex-direction: column; gap: 10px; }
+.fin .dual > .right { position: sticky; top: 66px; max-height: calc(100vh - 150px); overflow: auto; }
+.fin .dual .ov { grid-template-columns: minmax(0, 1fr); }
+
+/* “列”菜单 */
+.colpick { position: relative; }
+.colpick > summary { list-style: none; cursor: pointer; border: 1px solid var(--ctl); background: var(--head); border-radius: var(--r-ctl); padding: 3px 12px; min-height: 30px; font-size: 13px; white-space: nowrap; }
+.colpick > summary::-webkit-details-marker { display: none; }
+.colpick > summary:hover, .colpick[open] > summary { background: var(--chip); border-color: var(--soft); }
+.colpick > div { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 340px; max-height: 60vh; overflow: auto; padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; background: var(--fly); border: 1px solid var(--ctl); border-radius: var(--r-card); box-shadow: var(--shadow); }
+.colpick label { display: flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 3px 0; overflow: hidden; white-space: nowrap; }
+.colpick button { grid-column: 1 / -1; margin-top: 6px; }
+.fin .fold > summary { cursor: pointer; }
+.fin .fold[open] > summary { margin-bottom: 8px; }
+.fin table.ft tr.go { cursor: pointer; }

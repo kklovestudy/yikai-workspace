@@ -139,3 +139,69 @@ test("默认深色，切换后刷新仍是浅色；量化策略在菜单里单�
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "light");
 });
+
+test("侧栏可以收成图标，收起后链接还有名字，刷新后保持", async ({ page }) => {
+  await page.goto("/#/tasks");
+  const nav = page.getByRole("navigation", { name: "主导航" });
+  const width = () => nav.evaluate((el) => el.getBoundingClientRect().width);
+  expect(await width()).toBeGreaterThan(150);
+  await page.getByRole("button", { name: "收起侧栏" }).click();
+  await expect.poll(width).toBeLessThan(60);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "展开侧栏" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "数据中心" })).toBeVisible();
+});
+
+test("命令棒：选中任务只看说明，不会自己运行；页面命令能跳转", async ({ page }) => {
+  const runs: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST") runs.push(r.url()); });
+  await page.goto("/#/");
+  await expect(page.getByText("今天要看什么")).toBeVisible();
+  const box = page.getByRole("dialog");
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(">行情与汇率");
+  await expect(box.getByRole("button", { name: /^运行/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  expect(runs).toEqual([]);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type(">数据中心");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/data/);
+  await expect(box).toHaveCount(0);
+});
+
+test("评级表点一行打开快览，Esc 关掉，还在原来的页面", async ({ page }) => {
+  await page.goto("/#/kb?tab=ratings");
+  await page.locator("tr.go").filter({ hasText: "600519" }).locator("td").nth(2).click();
+  const drawer = page.getByLabel("个股快览");
+  await expect(drawer).toContainText("600519.SH");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/kb\?tab=ratings/);
+});
+
+test("个股页：往下滚名字和现价还在；宽窗口能并排看研究", async ({ page }) => {
+  await page.goto("/#/stock/600519.SH");
+  await expect(page.getByText("行情与当日估值")).toBeVisible();
+  await page.getByRole("button", { name: "数据 + 研究" }).click();
+  await expect(page.getByText("行情与当日估值")).toBeVisible();
+  await expect(page.getByText("资料范围与日期").first()).toBeVisible();
+  await page.locator("main.page").hover();
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator(".stockbar")).toBeInViewport();
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect(page.getByRole("button", { name: /双栏|数据 \+ 研究/ })).toHaveCount(0);
+});
+
+test("名单的列可以隐藏，刷新后保持", async ({ page }) => {
+  await page.goto("/#/screen?tab=low");
+  const head = page.locator("main.page table.ft thead");
+  await expect(head).toContainText("申万一级");
+  await page.locator(".colpick summary").click();
+  await page.locator(".colpick").getByLabel("申万一级").uncheck();
+  await expect(head).not.toContainText("申万一级");
+  await page.reload();
+  await expect(head).toContainText("总市值");
+  await expect(head).not.toContainText("申万一级");
+});

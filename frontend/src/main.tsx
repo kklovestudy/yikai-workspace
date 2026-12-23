@@ -3,10 +3,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import "./styles/theme.css";
-import "./styles/base.css";
+import "./styles/tokens.css";
+import "./styles/primitives.css";
+import "./styles/shell.css";
 import "./styles/board.css";
-import "./styles/fin.css";
+import "./styles/table.css";
 import "./styles/kb.css";
 
 const queryClient = new QueryClient({

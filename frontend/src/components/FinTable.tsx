@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Row } from "../api/fin";
-import { fmt, signClass, type Col } from "../lib/fin";
+import { barWidth, fmt, signClass, type Col } from "../lib/fin";
 import type { Pick } from "./Watch";
 import { NO_GROUP } from "../lib/watch";
 import { useListCtx } from "../store/listctx";
@@ -88,7 +88,8 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
           <thead>
             <tr>
               {cols.map((c) => (
-                <th key={c.key} className={c.fmt === "text" ? "l" : ""} title={c.tip}
+                <th key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${sort.key === c.key ? "sorted" : ""}`} title={c.tip}
+                  aria-sort={sort.key === c.key ? (sort.dir > 0 ? "ascending" : "descending") : undefined}
                   onClick={() => onSort(nextSort(sort, c.key))}>
                   {c.label}
                   {sort.key === c.key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}
@@ -113,8 +114,10 @@ export function FinTable({ rows, cols, sort, onSort, ctxLabel, ctxPath, limit = 
                       </td>
                     );
                   }
+                  const w = barWidth(c.key, v);
                   return (
-                    <td key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${signClass(v, c.fmt)} ${c.fmt === "flag" ? "f1" : ""}`}>
+                    <td key={c.key} className={`${c.fmt === "text" ? "l" : ""} ${signClass(v, c.fmt)} ${c.fmt === "flag" ? "f1" : ""} ${w == null ? "" : "db"}`}
+                      style={w == null ? undefined : { "--w": w } as React.CSSProperties}>
                       {fmt(v, c.fmt)}
                     </td>
                   );
