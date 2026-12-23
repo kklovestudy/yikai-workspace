@@ -1,0 +1,38 @@
+"""工作台目录约定。
+
+财务工作台/
+├─ 启动工作台.bat      唯一入口（菜单）
+├─ 工作台.xlsx         看结果
+├─ Wind取数表.xlsx     在 Wind 插件里刷新
+├─ 报告/  导出/  收件箱/
+├─ 使用说明.md
+└─ _系统/              程序、数据库、参数、日志、已入库（平时不用打开）
+"""
+import os
+from pathlib import Path
+
+# 唯一和原程序不同的地方：文件夹由投研工作台传入，不再按本文件的位置推算；没传就报错，不猜
+ROOT = Path(os.environ["WB_ROOT"])
+SYS = ROOT / "_系统"
+
+# 日常会用到的（根目录）
+WORKBENCH = ROOT / "工作台.xlsx"
+TEMPLATE_FILE = ROOT / "Wind取数表.xlsx"
+REPORTS = ROOT / "报告"
+EXPORTS = ROOT / "导出"
+INBOX = ROOT / "收件箱"            # 放 Wind 导出 Excel，更新时自动识别导入
+OUTPUT = ROOT                     # 工作台被占用时另存的位置
+
+# 系统内部（_系统/）
+PROGRAM = SYS / "程序"
+CONFIG = SYS / "配置"
+PARAM_FILE = CONFIG / "参数设置.xlsx"
+DATA = SYS / "数据"
+DB_FILE = DATA / "finance.duckdb"
+ARCHIVE = SYS / "已入库"           # 导入成功后自动移入，文件名加日期前缀
+LOGS = SYS / "更新日志"
+
+
+def ensure_dirs():
+    for p in (INBOX, REPORTS, EXPORTS, CONFIG, DATA, ARCHIVE, LOGS):
+        p.mkdir(parents=True, exist_ok=True)

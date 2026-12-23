@@ -1,0 +1,278 @@
+"""财务数据更新（modules/wb）：在副本上算、备份后替换、失败和断电后恢复、只有数据库也能生成。"""
+
+import datetime as dt
+import json
+import os
+import shutil
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from wb_sample import make_root, refresh
+
+from workbench.modules.fin import dbguard
+from workbench.modules.wb import files, pipeline
+from workbench.modules.wb.watch import DbWatcher
+from workbench.server import create_app
+
+PORT = 18797
+TOKEN = "test-token"
+H = {"X-Workbench-Token": TOKEN}
+OLD, NEW = "2026-12-04", "2026-12-21"
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    root = make_root(tmp_path_factory.mktemp("wb") / "财务工作台")
+    refresh(root / pipeline.WIND, dt.date(2026, 12, 21), 1.1)
+    return root
+
+
+@pytest.fixture
+def root(sample, tmp_path):
+    return shutil.copytree(sample, tmp_path / "财务工作台")
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    d = tmp_path / "dist"
+    d.mkdir()
+    (d / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
+    monkeypatch.setenv("WORKBENCH_FRONTEND_DIST", str(d))
+    app = create_app(port=PORT, token=TOKEN, kb_watch=False)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}", headers=H) as c:
+        r = c.post("/api/wizard/workspace", json={"mode": "create", "path": str(tmp_path / "ws"), "name": "测试"})
+        assert r.status_code == 200, r.text
+        yield c
+
+
+def _sources(client, **paths):
+    assert client.put("/api/env/sources", json={k: str(v) for k, v in paths.items()}).status_code == 200
+
+
+def _wait(client, rid, timeout=120):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        info = client.get(f"/api/tasks/runs/{rid}").json()
+        if info["status"] not in ("queued", "running"):
+            return info
+        time.sleep(0.05)
+    raise AssertionError("任务超时")
+
+
+def _run(client, task, **params):
+    r = client.post(f"/api/tasks/{task}/run", json={"params": params})
+    assert r.status_code == 202, r.text
+    return _wait(client, r.json()["id"])
+
+
+def _tree(root):
+    """文件夹里全部文件的内容，用来确认一个字节都没动。"""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _date(client):
+    r = client.get("/api/fin/meta")
+    return r.json()["meta"]["数据日期"]["行情快照日"] if r.status_code == 200 else None
+
+
+# ---------------------------------------------------------------- 真实跑 core
+def test_update_end_to_end(client, root):
+    import duckdb
+
+    db = root / pipeline.DB
+    before = db.read_bytes()
+    _sources(client, finance_db=db)  # 取数表在财务工作台文件夹里，不用登记
+    info = _run(client, "fin.update")
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert _date(client) == NEW and NEW in info["summary"]
+    con = duckdb.connect(str(db), read_only=True)
+    assert str(con.execute("select max(trade_date) from mkt_snap").fetchone()[0]) == NEW
+    con.close()
+    meta = json.loads((root / pipeline.RESULTS / "meta.json").read_text(encoding="utf-8"))
+    assert meta["workbook"] == str(root / pipeline.BOOK) and (root / pipeline.BOOK).is_file()
+    assert list((root / "_系统" / "更新日志").glob("*.md")) and list((root / "_系统" / "已入库").glob("*.xlsx"))
+    base = files.base_dir(db)
+    backup = next((base / "备份").iterdir())
+    assert next(backup.glob("*_finance.duckdb")).read_bytes() == before
+    assert not list((base / "进行中").iterdir())
+    assert not list(root.rglob("*.tmp"))
+
+
+def test_build_from_database_only(client, root, tmp_path):
+    db = tmp_path / "U盘" / "finance.duckdb"
+    db.parent.mkdir()
+    shutil.copy2(root / pipeline.DB, db)
+    before = db.read_bytes()
+    _sources(client, finance_db=db)
+    watcher = DbWatcher(client.app.state.wb, client.app.state.tasks)
+    assert watcher.check_once() == "settling"  # 刚复制完，可能还没写完
+    os.utime(db, (time.time() - 3600,) * 2)
+    assert watcher.check_once() == "started"
+    info = _wait(client, client.app.state.tasks.runs()[0].id)
+    assert info["status"] == "succeeded", (info["error"], info["details"])
+    assert _date(client) == OLD
+    assert db.read_bytes() == before and [p.name for p in db.parent.iterdir()] == [db.name]
+    assert watcher.check_once() == "unchanged"
+    assert DbWatcher(client.app.state.wb, client.app.state.tasks).check_once() == "unchanged"
+
+
+# ---------------------------------------------------------------- 失败时原文件不动
+def _fake(monkeypatch, code):
+    monkeypatch.setattr(pipeline, "_command", lambda root, mode: [sys.executable, "-c", code, str(root), mode])
+
+
+@pytest.mark.parametrize("code", [
+    "print('① 读取'); raise SystemExit(1)",
+    "print('   ⚠ PB-ROE选股月度 PB 写入失败（不影响工作台）：x')",
+    "print('取数表里还没有数值——请先在 Wind 插件中刷新')",
+    "print('完成')",  # 说完成了，但没有写出结果
+])
+def test_failure_changes_nothing(client, root, monkeypatch, code):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    _fake(monkeypatch, code)
+    info = _run(client, "fin.update")
+    assert info["status"] == "failed" and "没有" in info["error"] + "".join(info["details"])
+    assert _tree(root) == before and _date(client) is None
+
+
+def test_cancel_kills_process(client, root, monkeypatch):
+    _sources(client, finance_db=root / pipeline.DB)
+    before = _tree(root)
+    _fake(monkeypatch, "import time; print('① 读取', flush=True); time.sleep(60)")
+    rid = client.post("/api/tasks/fin.update/run", json={"params": {}}).json()["id"]
+    end = time.monotonic() + 30
+    while "①" not in client.get(f"/api/tasks/runs/{rid}").json()["message"] and time.monotonic() < end:
+        time.sleep(0.05)
+    client.post(f"/api/tasks/runs/{rid}/cancel")
+    t0 = time.monotonic()
+    assert _wait(client, rid)["status"] == "cancelled" and time.monotonic() - t0 < 20
+    assert _tree(root) == before
+
+
+def test_blocked_before_start(client, root, tmp_path):
+    db = tmp_path / "finance.duckdb"
+    shutil.copy2(root / pipeline.DB, db)
+    _sources(client, finance_db=db)
+    assert "没有找到 Wind 取数表" in _run(client, "fin.update")["error"]
+    # 手上的库比上次看到的旧
+    ws = client.app.state.wb.current_workspace()[0]
+    dbguard._save(ws, {"latest_period": "2099-12-31", "fingerprint": "x"})
+    assert "以手上这份为准" in _run(client, "fin.build")["error"]
+
+
+def test_params_copy_follows_workspace(client, root, tmp_path):
+    ws = client.app.state.wb.current_workspace()[0]
+
+    class Ctx:
+        workspace = ws
+
+        def log(self, text, level="info"):
+            pass
+
+    pipeline._copy_params(Ctx(), pipeline.layout_of(root / pipeline.DB), tmp_path / "a")
+    assert (ws / pipeline.WS_PARAMS).read_bytes() == (root / pipeline.PARAMS).read_bytes()
+    lone = tmp_path / "x" / "finance.duckdb"
+    pipeline._copy_params(Ctx(), pipeline.layout_of(lone), tmp_path / "b")
+    assert (tmp_path / "b" / pipeline.PARAMS).read_bytes() == (root / pipeline.PARAMS).read_bytes()
+
+
+# ---------------------------------------------------------------- 替换和恢复
+@pytest.fixture
+def trio(tmp_path):
+    live, new = tmp_path / "live", tmp_path / "new"
+    live.mkdir()
+    new.mkdir()
+    db = live / "finance.duckdb"
+    for n in ("finance.duckdb", "b.xlsx", "meta.json"):
+        (live / n).write_text("旧" + n, encoding="utf-8")
+        (new / n).write_text("新的" + n, encoding="utf-8")
+    items = [
+        files.Item(db, new / "finance.duckdb"),
+        files.Item(live / "b.xlsx", new / "b.xlsx"),
+        files.Item(live / "meta.json", None),
+        files.Item(live / "日志.md", new / "日志.md"),
+        files.Item(live / "meta.json", new / "meta.json"),
+    ]
+    (new / "日志.md").write_text("新增", encoding="utf-8")
+    return db, items
+
+
+def _live(db):
+    return {p.name: p.read_text(encoding="utf-8") for p in db.parent.iterdir() if p.is_file()}
+
+
+def test_publish_rolls_back(trio, monkeypatch):
+    db, items = trio
+    before = _live(db)
+    real = files._replace
+
+    def fail(src, dst, wait):
+        if dst.name == "日志.md":
+            raise PermissionError("被占用")
+        real(src, dst, wait)
+
+    monkeypatch.setattr(files, "_replace", fail)
+    with pytest.raises(PermissionError):
+        files.publish(items, files.base_dir(db) / "备份" / "1", wait=0)
+    assert _live(db) == before
+
+
+@pytest.mark.parametrize("steps", [1, 3, 5])
+def test_recover_after_power_loss(trio, monkeypatch, steps):
+    """替换到第 steps 步时断电：下次启动恢复成旧的；五步都做完了就只补记完成。"""
+    db, items = trio
+    before = _live(db)
+    n = 0
+
+    class PowerLoss(BaseException):
+        pass
+
+    def step(real):
+        def f(*a):
+            nonlocal n
+            if n == steps:
+                raise PowerLoss
+            n += 1
+            real(*a)
+        return f
+
+    monkeypatch.setattr(files, "_replace", step(files._replace))
+    monkeypatch.setattr(files, "_unlink", step(files._unlink))
+    monkeypatch.setattr(files, "_restore", lambda *a: None)  # 断电时来不及恢复
+    real_save = files._save
+    monkeypatch.setattr(files, "_save", lambda d, doc: None if doc["state"] == "done" else real_save(d, doc))
+    try:
+        files.publish(items, files.base_dir(db) / "备份" / "1", wait=0)
+    except PowerLoss:
+        pass
+    monkeypatch.undo()
+    assert files.recover(db, lambda t: None) is (steps < 5)
+    assert (_live(db) == before) is (steps < 5)
+    assert files.recover(db, lambda t: None) is False
+
+
+def test_recover_refuses_when_changed(trio, monkeypatch):
+    db, items = trio
+    folder = files.base_dir(db) / "备份" / "1"
+    files.publish(items, folder)
+    doc = json.loads((folder / files.JOURNAL).read_text(encoding="utf-8"))
+    doc["state"] = "publishing"
+    files._save(folder, doc)
+    db.write_text("别的程序后来写的内容", encoding="utf-8")
+    with pytest.raises(files.RecoveryError):
+        files.recover(db, lambda t: None)
+    assert db.read_text(encoding="utf-8") == "别的程序后来写的内容"
+
+
+def test_prune_keeps_two(trio):
+    db, _ = trio
+    base = files.base_dir(db) / "备份"
+    for i in range(4):
+        (base / str(i)).mkdir(parents=True)
+        files._save(base / str(i), {"state": "done", "items": []})
+    (base / "0-我自己放的").mkdir()
+    files.prune(db)
+    assert sorted(p.name for p in base.iterdir()) == ["0-我自己放的", "2", "3"]

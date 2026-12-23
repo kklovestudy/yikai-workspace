@@ -15,6 +15,11 @@ import pandas as pd
 COLUMNS = ("code", "name", "market", "sw_l1", "company_id", "a_code", "hk_code", "py", "py_full")
 
 
+def _text(v: object) -> str:
+    """新股当天只有代码，简称和行业是空值（读出来是 NaN），按空字符串处理。"""
+    return v if isinstance(v, str) else ""
+
+
 def _pinyin(name: str) -> tuple[str, str]:
     try:
         from pypinyin import Style, lazy_pinyin
@@ -39,9 +44,9 @@ def build_master(stock_main: pd.DataFrame, chip_main: pd.DataFrame | None) -> pd
     for r in stock_main[["code", "name", "sw_l1"]].itertuples(index=False):
         rows[r.code] = {
             "code": r.code,
-            "name": r.name or "",
+            "name": _text(r.name),
             "market": "A",
-            "sw_l1": r.sw_l1 or "",
+            "sw_l1": _text(r.sw_l1),
             "company_id": r.code,
             "a_code": r.code,
             "hk_code": hk_of.get(r.code, ""),
@@ -54,9 +59,9 @@ def build_master(stock_main: pd.DataFrame, chip_main: pd.DataFrame | None) -> pd
                     code,
                     {
                         "code": code,
-                        "name": name or "",
+                        "name": _text(name),
                         "market": "HK",
-                        "sw_l1": r.sw_l1 or "",
+                        "sw_l1": _text(r.sw_l1),
                         "company_id": code,
                         "a_code": "",
                         "hk_code": code,
@@ -65,9 +70,9 @@ def build_master(stock_main: pd.DataFrame, chip_main: pd.DataFrame | None) -> pd
             elif isinstance(hk, str) and hk and hk not in rows:  # A+H 的 H 股
                 rows[hk] = {
                     "code": hk,
-                    "name": name or "",
+                    "name": _text(name),
                     "market": "HK",
-                    "sw_l1": r.sw_l1 or "",
+                    "sw_l1": _text(r.sw_l1),
                     "company_id": code,
                     "a_code": code,
                     "hk_code": hk,

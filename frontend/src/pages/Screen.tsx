@@ -89,11 +89,14 @@ export function Screen() {
         <div className="fbar">
           {quant
             ? <ImportButton key="quant" task="quant.compute" label="计算名单" tip="用财务数据库按各策略的规则重新选股。不是调仓日时持仓不动，只提示会换谁" />
-            : <ImportButton key="fin" task="fin.import" label="读取财务结果" tip="读取 wb 导出的 Parquet 结果表（导出/工作台结果）" />}
+            : <>
+              <ImportButton key="build" task="fin.build" label="从数据库生成" tip="只用财务数据库重新计算网页数据，不改数据库；换了新的数据库会自动运行" plain />
+              <ImportButton key="fin" task="fin.update" label="更新财务数据" tip="先在 Excel 里刷新并保存、关闭 Wind 取数表。写入数据库前会自动备份" />
+            </>}
         </div>
       </div>
       {!quant && <DegradeBanner app={app} />}
-      <LastRunNote task={quant ? "quant.compute" : "fin.import"} />
+      {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import"]} />}
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
@@ -102,9 +105,9 @@ export function Screen() {
       </div>
       {quant ? <QuantTab /> : noData ? (
         <div className="card">
-          <h3>还没有读取财务结果</h3>
+          <h3>还没有财务数据</h3>
           <p className="muted" style={{ margin: 0 }}>
-            wb 生成工作台时会另外写出 <code>财务工作台\导出\工作台结果\</code>。在数据中心把这个目录登记为“财务工作台结果表”，再点右上角“读取财务结果”。
+            在数据中心登记财务数据库 <code>finance.duckdb</code>，会自动算出这里的数据，也可以点右上角“从数据库生成”。
           </p>
         </div>
       ) : (

@@ -25,7 +25,7 @@ class Group:
 
 GROUPS: tuple[Group, ...] = (
     Group("board", "A股看板", "看板生成", ("board.",)),
-    Group("fin", "财务筛选结果", "财务结果读取", ("fin.", "ref.")),
+    Group("fin", "财务筛选结果", "财务数据更新", ("fin.", "ref.")),
     Group("quant", "量化策略名单", "策略结果读取", ("quant.",)),
     Group("kb", "研究知识库编目", "知识库扫描", ("kb.",)),
     Group("mkt", "行情与汇率", "行情取数", ("mkt.",), "local"),

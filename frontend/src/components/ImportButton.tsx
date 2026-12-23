@@ -2,7 +2,7 @@
 import { Link } from "react-router-dom";
 import { useTaskAction, useTasks } from "../api/hooks";
 
-export function ImportButton({ task, label, tip }: { task: string; label: string; tip: string }) {
+export function ImportButton({ task, label, tip, plain }: { task: string; label: string; tip: string; plain?: boolean }) {
   const { data: tasks } = useTasks();
   const action = useTaskAction();
   const t = tasks?.types.find((x) => x.type === task);
@@ -11,7 +11,7 @@ export function ImportButton({ task, label, tip }: { task: string; label: string
   const reason = t?.disabled_reason ?? (run ? "上一次还没结束" : null);
   return (
     <span className="row">
-      <button className="pri" disabled={!t || !!reason || action.isPending}
+      <button className={plain ? undefined : "pri"} disabled={!t || !!reason || action.isPending}
         title={reason ?? tip}
         onClick={() => action.mutate({ kind: "run", task })}>
         {busy ? `处理中 ${Math.round(run!.progress)}%` : label}
@@ -22,13 +22,13 @@ export function ImportButton({ task, label, tip }: { task: string; label: string
   );
 }
 
-export function LastRunNote({ task }: { task: string }) {
+export function LastRunNote({ tasks: names }: { tasks: string[] }) {
   const { data: tasks } = useTasks();
-  const last = tasks?.runs.find((r) => r.task === task);
+  const last = tasks?.runs.find((r) => names.includes(r.task));
   if (!last || last.status !== "failed") return null;
   return (
     <div className="banner err">
-      <b>上次没有完成</b>
+      <b>「{last.label}」没有完成</b>
       <span>{last.message}{last.details.length ? `：${last.details.slice(0, 2).join("；")}` : ""}。当前数据仍是上一份。</span>
       <span className="sp"><Link to="/tasks">看日志 →</Link></span>
     </div>

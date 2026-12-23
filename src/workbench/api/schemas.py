@@ -58,6 +58,10 @@ class FinMetaPbroe(Base):
     最近调仓日: NotRequired[str | None]
     本期变动: NotRequired[str | None]
     相对上期: NotRequired[str | None]
+    实时监测快照: NotRequired[str | None]
+    分组规则: NotRequired[str | None]
+    调仓月份: NotRequired[list[int]]
+    错误: NotRequired[str | None]
     参数: NotRequired[dict[str, Any]]
 
 
@@ -71,6 +75,9 @@ FinMetaBody = TypedDict("FinMetaBody", {
     "tables": dict[str, int],
     "generated_at": str,
     "host": NotRequired[str],
+    "workbook": NotRequired[str | None],
+    "notes": NotRequired[list[str]],
+    "一致预期折扣": NotRequired[float | None],
     "数据日期": FinDates,
     "基准年": int,
     "E1~E3年份": list[int],

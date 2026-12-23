@@ -32,7 +32,7 @@ def test_create_workspace_layout(tmp_path, isolated_env):
         assert (ws / sub).exists(), sub
     gi = (ws / ".gitignore").read_text(encoding="utf-8")
     assert "files/" in gi and "snapshots/" in gi
-    assert set(res.config.sources) == {"board_xlsx", "wb_results", "finance_db", "quant_strategies"}
+    assert set(res.config.sources) == {"board_xlsx", "wind_xlsx", "wb_results", "finance_db", "quant_strategies"}
     # 本机环境目录按 workspace_id 隔离
     rt = isolated_env / "workspaces" / res.config.workspace_id
     assert (rt / "cache").is_dir() and (rt / "logs").is_dir()
