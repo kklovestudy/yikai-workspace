@@ -41,7 +41,8 @@ REPORTS, EXPORTS = "reports", "exports"
 EXPORT_KINDS = ("个股", "财务截面", "一致预期", "行情", "全部指标", "筹码结构")
 # 补历史一次最多跑这么久：到时间先存下已经补到的，再点一次接着补
 FETCH_SECONDS = 20 * 60
-STEPS = {"①": 15, "②": 45, "③": 48, "④": 52}
+STEPS = {"①": 15, "②": 45, "③": 48, "④": 52, "PB-ROE选股": 55, "投研工作台结果表": 80}  # 日志行的开头 → 进度
+NO_WIND = "没有找到 Wind 取数表，请把《Wind取数表.xlsx》复制到这台电脑，在数据中心登记"
 
 
 @dataclass(frozen=True)
@@ -84,12 +85,21 @@ def _database(ctx) -> Layout:
     return layout_of(db)
 
 
+def _find_wind(source_path, lay: Layout) -> Path | None:
+    p = source_path("wind_xlsx") or (lay.root / WIND if lay.root else None)
+    return p if p and p.is_file() else None
+
+
+def lack_wind(source_path) -> str | None:
+    """点“更新财务数据”时先查取数表在不在。"""
+    db = source_path("finance_db")
+    return NO_WIND if db and not _find_wind(source_path, layout_of(db)) else None
+
+
 def _wind(ctx, lay: Layout) -> Path:
-    p = ctx.source_path("wind_xlsx")
-    if not p and lay.root:
-        p = lay.root / WIND
-    if not p or not p.is_file():
-        raise _blocked("没有找到 Wind 取数表，请在数据中心登记")
+    p = _find_wind(ctx.source_path, lay)
+    if not p:
+        raise _blocked(NO_WIND)
     return p
 
 
@@ -179,8 +189,9 @@ def _run_core(ctx, root: Path, mode: str, args: dict | None = None, db: Path | N
             text = line.strip().replace(str(root), "").strip()
             lines.append(text)
             ctx.log(text, "warn" if "⚠" in text else "info")
-            if text[0] in STEPS:
-                ctx.progress(STEPS[text[0]], text)
+            step = next((v for k, v in STEPS.items() if text.startswith(k)), None)
+            if step:
+                ctx.progress(step, text)
         code = proc.wait()
     finally:
         if proc.poll() is None:
@@ -241,7 +252,7 @@ def fin_build(ctx) -> None:
         _copy_db(lay, root)
         _copy_params(ctx, lay, root)
         fp = dbguard.fingerprint(root / DB)
-        ctx.progress(10, "计算")
+        ctx.progress(10, "计算，通常两三分钟，配置低的电脑更久")
         lines = _run_core(ctx, root, "build")
         if any("新一期调仓已建档" in t for t in lines):
             ctx.log("新一期 PB-ROE 调仓只算进了网页，没有写回数据库；点“更新财务数据”才会正式存档", "warn")

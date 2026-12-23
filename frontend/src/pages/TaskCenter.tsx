@@ -3,6 +3,7 @@ import { useLive } from "../api/events";
 import { useRunLog, useTaskAction, useTasks } from "../api/hooks";
 import type { RunInfo, TaskTypeInfo } from "../api/types";
 import { duration, isActive, shortTime, STATUS_TEXT } from "../lib/tasks";
+import { useNow } from "../lib/useNow";
 
 export function TaskCenter() {
   const { data, error, isLoading } = useTasks();
@@ -42,7 +43,7 @@ export function TaskCenter() {
         </div>
         <div className="list">
           {data.types.map((t) => (
-            <TaskRow
+            <TaskRow queued={data.runs.some((r) => r.id === t.active_run && r.status === "queued")}
               key={t.type}
               t={t}
               busy={action.isPending}
@@ -90,7 +91,7 @@ export function TaskCenter() {
   );
 }
 
-function TaskRow({ t, busy, onRun }: { t: TaskTypeInfo; busy: boolean; onRun: (p?: Record<string, unknown>) => void }) {
+function TaskRow({ t, queued, busy, onRun }: { t: TaskTypeInfo; queued: boolean; busy: boolean; onRun: (p?: Record<string, unknown>) => void }) {
   const disabled = busy || !!t.disabled_reason || !!t.active_run;
   const why = t.disabled_reason ?? (t.active_run ? "上一次运行还没结束（或在等待确认）" : undefined);
   return (
@@ -99,7 +100,7 @@ function TaskRow({ t, busy, onRun }: { t: TaskTypeInfo; busy: boolean; onRun: (p
         <div className="row" style={{ gap: 8 }}>
           <b>{t.label}</b>
           <span className="pill b">互斥组 {t.group}</span>
-          {t.active_run && <span className="pill a">进行中</span>}
+          {t.active_run && <span className={queued ? "pill b" : "pill a"}>{queued ? "排队中" : "进行中"}</span>}
         </div>
         <small>{t.description}</small>
         {t.disabled_reason && <div className="err-text">{t.disabled_reason}</div>}
@@ -242,12 +243,3 @@ function RunDetail({ r }: { r: RunInfo }) {
 }
 
 /** 运行中每秒刷新一次耗时。 */
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [active]);
-  return now;
-}

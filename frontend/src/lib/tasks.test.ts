@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunInfo } from "../api/types";
-import { appendLog, duration, mergeRun, shortTime } from "./tasks";
+import { appendLog, busyText, duration, mergeRun, shortTime } from "./tasks";
 
 function run(id: string, created_at: string, extra: Partial<RunInfo> = {}): RunInfo {
   return {
@@ -63,4 +63,10 @@ describe("工具", () => {
     expect(duration(run("b", "x"))).toBe("");
     expect(shortTime("2026-12-20T09:01:02.123+08:00")).toBe("12-20 09:01:02");
   });
+});
+
+it("按钮分清排队和运行，运行时带已用时间", () => {
+  expect(busyText(run("a", "2026-12-23T13:22:00+08:00", { status: "queued" }))).toBe("排队中");
+  const r = run("b", "2026-12-23T13:22:00+08:00", { started_at: "2026-12-23T13:22:00+08:00", progress: 10 });
+  expect(busyText(r, Date.parse("2026-12-23T13:23:38+08:00"))).toBe("处理中 10% · 1 分 38 秒");
 });
