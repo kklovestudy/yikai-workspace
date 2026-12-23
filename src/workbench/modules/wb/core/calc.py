@@ -187,12 +187,13 @@ def business_type(con, p: Params) -> pd.DataFrame:
 
     杜邦类型：净利率、资产周转率、权益乘数各取近几年中位数，看在全部非金融公司里哪一项的百分位最高。只作标签。
     ROE 的净资产减去永续债等其他权益工具，净利减去按 OTHER_RATE 估的利息，和量化策略一致。
-    折现率档只看稳定性和盈利能力：low = 每年 ROE 都高且波动小；high = 有过亏损、净资产为负或 ROE 大起大落；其余 mid。
+    折现率档：low = 每年 ROE 都高且波动小，负债率不高，利润收得回现金（用报表原数，缺数不算达标）；high = 有过亏损、净资产为负或 ROE 大起大落；其余 mid。
     """
     n = int(p["rate_years"])
-    items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity"]
+    items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity", "total_liabilities", "operating_cash_flow"]
     a = fin_wide(con, items)
     a = a[a["q"] == 4].reindex(columns=["code", "year", *items])
+    a["负债率"], a["报表净利"] = a["total_liabilities"] / positive(a["total_assets"]), a["net_profit_parent"]
     a = common_equity(a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"]), n)
     prev = a[["code", "year", "total_assets", "equity_parent"]].assign(year=a["year"] + 1)
     a = a.merge(prev, on=["code", "year"], how="left", suffixes=("", "_0"))
@@ -206,6 +207,9 @@ def business_type(con, p: Params) -> pd.DataFrame:
     g = a.groupby("code")
     d = g[["净利率", "资产周转率", "权益乘数", "ROE"]].median()
     d["最差"], d["波动"], d["坏年份"] = g["ROE"].min(), g["ROE"].std() / positive(d["ROE"]), g["坏年份"].any()
+    d["负债率"] = a.sort_values("year").drop_duplicates("code", keep="last").set_index("code")["负债率"]
+    last3 = a[a["year"] > a.groupby("code")["year"].transform("max") - 3].groupby("code")[["operating_cash_flow", "报表净利"]].sum(min_count=3)
+    d["现金流比"] = last3["operating_cash_flow"] / positive(last3["报表净利"])
     enough = (g["ROE"].count() >= n - 1) | (d["坏年份"] & (g.size() >= n - 1))
     ind = con.execute("select code, sw_l1 from security").df().set_index("code")["sw_l1"].reindex(d.index)
     fin = ind.isin(p.financial_industries)
@@ -214,6 +218,7 @@ def business_type(con, p: Params) -> pd.DataFrame:
     d["杜邦类型"] = rank.idxmax(axis=1).map(names) if len(rank) else None
     d.loc[fin, "杜邦类型"] = "金融"
     low = (d["最差"] >= float(p["rate_low_roe"])) & (d["波动"] <= float(p["rate_low_cv"])) & ~d["坏年份"]
+    low &= (d["负债率"] <= float(p["rate_low_debt"])) & (d["现金流比"] >= float(p["rate_low_cash"]))
     high = d["坏年份"] | (d["波动"] > float(p["rate_high_cv"]))
     d["折现率档"] = np.where(enough & ~fin & low, "low", np.where(enough & ~fin & high, "high", "mid"))
     return d[["杜邦类型", "折现率档"]].reset_index()

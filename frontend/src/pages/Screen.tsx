@@ -55,7 +55,7 @@ function paramNote(view: FinView, m: FinMeta["meta"]): string {
     case "real":
       return `我的规则：L/E3（按各公司适用的折现率）∈ [${p.my_le3_min}, ${p.my_le3_max}]，近 ${p.my_years} 年兑现率中位数 ≥ ${pct(p.my_real_med_min)} 且最差 ≥ ${pct(p.my_real_worst_min)}（至少 ${p.my_min_years} 年样本），业绩波动率 ≤ ${p.my_vol_max}。模板规则：动态PE ${p.tpl_pe_min}~${p.tpl_pe_max}、L/E3 ${p.tpl_le3_min}~${p.tpl_le3_max}、E1 ≥ ${p.tpl_e1e0_min}×E0、分歧度 ≤ ${pct(p.tpl_div_max)}`;
     case "narrative":
-      return `市值反推终局利润 L：E1~E3 一致预期 → ${p.N} 年等比过渡 → 永续（g=${p.g}）；折现率：近 ${p.rate_years ?? 5} 年 ROE 稳定且较高的 ${pct(p.r_low)}，有过亏损或大起大落的 ${pct(p.r_high)}，其余和金融 ${pct(p.r_mid)}；求解为空的不参与（含 ST）`;
+      return `市值反推终局利润 L：E1~E3 一致预期 → ${p.N} 年等比过渡 → 永续（g=${p.g}）；折现率：近 ${p.rate_years ?? 5} 年 ROE 稳定且较高、负债率和现金流也达标的 ${pct(p.r_low)}，有过亏损或大起大落的 ${pct(p.r_high)}，其余和金融 ${pct(p.r_mid)}；求解为空的不参与（含 ST）`;
     case "quarterly":
       return `最新报告期；外推全年 = 今年累计 + 去年剩余季度利润 × √今年累计同比倍数；与一致预期的差距超过这家公司往年的外推误差，才记为超预期或不及预期。完成度 = YTD 归母 ÷ 当年一致预期`;
     case "pbroe": {
