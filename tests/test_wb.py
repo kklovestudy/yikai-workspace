@@ -102,8 +102,12 @@ put(2024, 12, 31, net_profit_parent=352)
 con.execute("insert into fin_fact by name select * replace (date '2026-12-31' as period) from fin_fact "
             "where code='600519.SH' and item='net_profit_parent' and period=date '2025-12-31'")
 after = calc.earnings_volatility(con, p).set_index("code"), calc.realisation(con, p)[1].set_index("code")
+import pandas as pd
+x = pd.DataFrame({"E0": [100, 10, 100, -5], "dy_ttm": [2, 5, None, 1], "close": [10.0] * 4, "total_shares": [250.0] * 4,
+                  "payout_ratio_2025": [16, 1950, 30, None], "dps_pretax_2025": [None] * 4})
+pay = [calc.payout_ratio(d, 2025).round(6).astype(object).where(lambda s: s.notna(), None).tolist() for d in (x, x.assign(dy_ttm=None))]
 print(json.dumps({
-    "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
+    "pay": pay, "net": m.at[code, "净现金"], "bank_blank": bool(m["净现金"].isna()["601398.SH"]), "series": s,
     "vol_years": [int(x[0].at[code, "波动率样本年数"]) for x in (before, after)],
     "real_years": [int(x[1].at[code, "兑现率_样本年数"]) for x in (before, after)],
 }, ensure_ascii=False))
@@ -116,6 +120,8 @@ def test_fixed_formulas(root):
     assert r.returncode == 0, r.stderr
     d = json.loads(r.stdout.splitlines()[-1])
     assert d["net"] == 100 + 50 - 60 - 20 - 10 - 5 and d["bank_blank"]  # 短期借款、一年内到期的也要扣
+    # 含中期分红；封顶 100%；没有派息按 0；亏损不算。整列没有股息率时退回年报口径
+    assert d["pay"] == [[0.5, 1, 0, None], [0.16, 1, 0.3, None]]
     assert "资产负债率" in d["series"]
     assert not {"经营现金流/归母", "ROE(期末)"} & set(d["series"])  # 负数除以负数不显示
     assert d["vol_years"] == [6, 6] and d["real_years"] == [1, 1]  # 别家先发年报，不影响这家的窗口

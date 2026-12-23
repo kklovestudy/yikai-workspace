@@ -137,7 +137,7 @@ function colsFor(view: FinView, meta: FinMeta["meta"], data: ViewPayload): Col[]
         { key: "PB", label: "PB", fmt: "x", tip: "总市值 ÷ 最新归母净资产" },
         { key: "净现金/总市值", label: "净现金/市值", fmt: "pct", tip: "货币资金+交易性金融资产−短期借款−一年内到期的非流动负债−长期借款−应付债券；金融行业留空" },
         { key: "预测PE", label: `预测PE(${y1}E)`, fmt: "x", tip: "总市值 ÷ E1" },
-        { key: "预测股息率", label: "预测股息率", fmt: "pct", tip: `E1 × ${base} 年分红率 ÷ 总市值` },
+        { key: "预测股息率", label: "预测股息率", fmt: "pct", tip: `E1 × 分红率 ÷ 总市值；分红率 = 近 12 个月派息 ÷ ${base} 年归母净利，最高 100%` },
         { key: "股息率TTM", label: "股息率TTM", fmt: "pct" },
         { key: "命中_PB", label: "PB", fmt: "flag" }, { key: "命中_净现金", label: "净现金", fmt: "flag" },
         { key: "命中_预测股息率", label: "股息率", fmt: "flag" }, { key: "命中_预测PE", label: "预测PE", fmt: "flag" },

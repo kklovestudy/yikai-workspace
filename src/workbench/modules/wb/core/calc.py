@@ -136,6 +136,20 @@ def earnings_volatility(con, p: Params) -> pd.DataFrame:
     return a.groupby("code")[["y", "np"]].apply(one).reset_index()
 
 
+def payout_ratio(m: pd.DataFrame, base: int) -> pd.Series:
+    """分红率 = 近 12 个月派息总额 ÷ E0，最高按 100%。
+
+    不用年报的现金分红比例：它不含中期分红。派息总额 = 股息率TTM × 收盘价 × 总股本；不用总市值，A+H 公司两地股价不同。
+    取数表刷新过股息率时，空着就是近 12 个月没有派息，按 0；整列都没有时才退回年报口径。
+    """
+    profit = m["E0"].where(m["E0"] > 0)
+    if m["dy_ttm"].notna().any() and m["close"].notna().any():
+        r = m["dy_ttm"].fillna(0) / 100 * m["close"] * m["total_shares"] / profit
+    else:
+        r = (m[f"payout_ratio_{base}"] / 100).fillna(m[f"dps_pretax_{base}"] * m["total_shares"] / profit)
+    return r.clip(upper=1)
+
+
 # ================================================================ 主表：估值 + 叙事 + 筛选
 def master(con, p: Params) -> dict:
     sec = con.execute("select code, name, sw_l1, is_st, list_date from security where coalesce(active, true)").df()
@@ -164,7 +178,7 @@ def master(con, p: Params) -> dict:
         .merge(annw, on="code", how="left").merge(cons, on="code", how="left")
     for c in [f"np_mean_{y}" for y in (y1, y2, y3)] + [f"np_std_{y3}", f"net_profit_parent_{base}",
                                                         f"payout_ratio_{base}", f"dps_pretax_{base}",
-                                                        "market_cap", "total_shares", "dy_ttm"] + bs_items:
+                                                        "market_cap", "total_shares", "close", "dy_ttm"] + bs_items:
         if c not in m:
             m[c] = np.nan
 
@@ -201,10 +215,7 @@ def master(con, p: Params) -> dict:
     m.loc[m["cash"].isna() | is_fin, "净现金"] = np.nan
     m["净现金/总市值"] = m["净现金"] / V
     m["预测PE"] = m["动态PE"]
-    payout = m[f"payout_ratio_{base}"] / 100
-    alt = m[f"dps_pretax_{base}"] * m["total_shares"] / m["E0"]
-    payout = payout.where(payout.notna(), alt.where(m["E0"] > 0))
-    m["分红率"] = payout
+    m["分红率"] = payout = payout_ratio(m, base)
     m["预测股息率"] = np.where((E1 > 0) & (payout >= 0), E1 * payout / V, np.nan)
     m["股息率TTM"] = m["dy_ttm"] / 100
 
