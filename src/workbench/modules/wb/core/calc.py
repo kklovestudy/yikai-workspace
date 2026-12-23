@@ -155,7 +155,8 @@ def first_period(p: Params, mkt_date: dt.date | None, y1: int) -> float:
     if not p.yes("t1_auto") or mkt_date is None:
         return float(p["t1"])
     lag = float(p["pay_lag"])
-    return min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0) + lag
+    # pay_lag 填 0 时，1–4 月的行情日已经过了 E1 那年的年底：折现年数不能是负的，否则利润被反向放大
+    return max(min(max((dt.date(y1, 12, 31) - mkt_date).days / 365.25, -1 / 3), 1.0) + lag, 0.0)
 
 
 def unpaid_dividend(m: pd.DataFrame, p: Params, mkt_date: dt.date | None, base: int) -> pd.Series:
@@ -173,13 +174,19 @@ OTHER_RATE = 0.04  # 永续债、优先股没有逐只的利率，统一按 4% �
 
 def common_equity(a: pd.DataFrame, n: int) -> pd.DataFrame:
     """年报的归母净资产、净利剔除其他权益工具。没发过的公司是空的，所以按年判断有没有取过数：
-    近 n+1 年里有一年没取过就都不剔除，不然前后几年口径不同，ROE 的波动是假的。"""
+    近 n+1 年里有一年没取过就都不剔除，不然前后几年口径不同，ROE 的波动是假的。
+    这 n+1 年从多数公司已经披露到的年份往前数：年报季里少数公司先发新一年的，不能把最早一年挤出检查。
+    利息按年初、年末的平均余额算，和量化策略一致；没有上年数的按年末。"""
     years = a[a["equity_parent"].notna()].groupby("year").size()
-    used = years[(years.index >= a["year"].max() - n) & (years >= years.max() / 2)].index
+    full = years[years >= years.max() / 2]
+    used = full[full.index >= full.index.max() - n].index
     if a[a["other_equity"].notna()].groupby("year").size().reindex(used).fillna(0).lt(30).any():
         return a
     other = a["other_equity"].fillna(0)
-    return a.assign(equity_parent=a["equity_parent"] - other, net_profit_parent=a["net_profit_parent"] - other * OTHER_RATE)
+    known = a.assign(other=other)[a["year"] >= used.min()].set_index(["code", "year"])["other"]
+    prev = known.reindex(pd.MultiIndex.from_arrays([a["code"], a["year"] - 1])).to_numpy()
+    average = (other + np.where(np.isnan(prev), other, prev)) / 2
+    return a.assign(equity_parent=a["equity_parent"] - other, net_profit_parent=a["net_profit_parent"] - average * OTHER_RATE)
 
 
 def cash_ratio(w: pd.DataFrame) -> pd.Series:
@@ -211,7 +218,9 @@ def business_type(con, p: Params) -> pd.DataFrame:
     """
     n = int(p["rate_years"])
     items = ["revenue", "net_profit_parent", "total_assets", "equity_parent", "other_equity", "total_liabilities"]
-    w = fin_wide(con, [*items, "operating_cash_flow"])
+    latest = con.execute("select max(year(period)) from fin_latest where item='net_profit_parent' and month(period)=12").fetchone()[0]
+    # 统计年数调大时跟着多读几年（多读一年作年初数），不然全市场都凑不够年数、被当成中档
+    w = fin_wide(con, [*items, "operating_cash_flow"], since=min(2018, (latest or 2018) - n - 1))
     a = w[w["q"] == 4].reindex(columns=["code", "year", *items])
     a["负债率"] = a["total_liabilities"] / positive(a["total_assets"])
     a = common_equity(a.dropna(subset=["net_profit_parent"]).sort_values(["code", "year"]), n)
@@ -435,9 +444,10 @@ def quarterly_tracking(con, p: Params, w: pd.DataFrame | None = None) -> pd.Data
     return t
 
 
-def industry_summary(m: pd.DataFrame) -> pd.DataFrame:
+def industry_summary(m: pd.DataFrame, haircut: float = 1.0) -> pd.DataFrame:
+    """haircut：一致预期统一折扣。L_mid 是按打折后的 E 反算的，合计 E3 要用同一口径。"""
     x = m[m["纳入筛选"] & m["sw_l1"].notna()].copy()
-    x["E3_pos"] = x["E3"].where(x["mode_mid"] == "geo")
+    x["E3_pos"] = (x["E3"] * haircut).where(x["mode_mid"] == "geo")
     x["L_pos"] = x["L_mid"].where(x["mode_mid"] == "geo")
     g = x.groupby("sw_l1")
     out = pd.DataFrame({

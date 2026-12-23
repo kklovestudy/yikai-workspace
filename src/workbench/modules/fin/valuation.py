@@ -7,8 +7,10 @@
 
 所以：月度点数 ≥ 12 的用 `pbroe_pb` 月度序列；否则用季末总市值 ÷ 当时已披露的最新归母净资产
 （按法定披露截止日对齐：一季报 4/30、半年报 8/31、三季报 10/31、年报次年 4/30，避免用到未来数据），
-净资产减去其他权益工具，口径与 wb 的 PB 一致；没取过这个科目的报告期用最近一次取到的数。
-2026 年 12 月以前的总市值来自 iFinD，A+H、A+B 公司按各地股价分别计价，和 Wind 的“A 股价 × 总股本”差得多的不用。当前值用 wb 个股主表的 PB（最近一次行情快照）。
+净资产减去其他权益工具，口径与 wb 的 PB 一致；没取过这个科目的报告期用之前最近一次取到的数，
+第一次取到之前的报告期，发过的公司不算（不知道当时的余额，不拿后来的顶）。
+2026 年 12 月以前的总市值来自 iFinD，A+H、A+B 公司按各地股价分别计价，和 Wind 的“A 股价 × 总股本”不是一个口径：
+筹码标的里的 A+H 公司只用 Wind 的；其他公司同一天两个来源差 2% 以上的也只用 Wind 的。当前值用 wb 个股主表的 PB（最近一次行情快照）。
 
 分位 = 窗口内（含当前值）≤ 当前值的比例。默认近 5 年，可切全部；样本不足（月度 < 12、季度 < 4）不显示分位。
 结果按文件大小和修改时间缓存，库一更新就重读。更新途中打不开时先给上次读到的结果，并在来源里写明。
@@ -18,6 +20,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import statistics
 import threading
 from pathlib import Path
 from typing import Any
@@ -56,18 +59,28 @@ def quarterly_pb(
 
 
 def common_equity(equity: list[tuple[dt.date, float]], other: dict[dt.date, float]) -> list[tuple[dt.date, float]]:
-    """归母净资产减去其他权益工具。other：取过这个科目的报告期 → 这家公司的数（没发过是 0）。"""
+    """归母净资产减去其他权益工具。other：取过这个科目的报告期 → 这家公司的数（没发过是 0）。
+
+    第一次取到之前的报告期：那次是 0 的当没发过，照用；不是 0 的不知道当时余额，这一期不要。"""
     days = sorted(other)
     if not days:
         return equity
-    return [(p, v - other[max((d for d in days if d <= p), default=days[0])]) for p, v in equity]
+    out = []
+    for p, v in equity:
+        known = [d for d in days if d <= p]
+        if known:
+            out.append((p, v - other[max(known)]))
+        elif not other[days[0]]:
+            out.append((p, v))
+    return out
 
 
-def same_basis(mcap: list[tuple[dt.date, float, str]]) -> tuple[list[tuple[dt.date, float]], bool]:
-    """每天一个总市值，优先 Wind。同一天两个来源差 2% 以上的公司只留 Wind 的。返回（序列，有没有舍弃）。"""
+def same_basis(mcap: list[tuple[dt.date, float, str]], dual: bool = False) -> tuple[list[tuple[dt.date, float]], bool]:
+    """每天一个总市值，优先 Wind。A+H 公司（dual），或同一天两个来源差 2% 以上的公司，只留 Wind 的。
+    返回（序列，有没有舍弃）。"""
     wind = {d: v for d, v, s in mcap if s == "wind"}
     rest = {d: v for d, v, s in mcap if s != "wind"}
-    drop = any(abs(rest[d] / wind[d] - 1) > 0.02 for d in wind.keys() & rest.keys() if wind[d])
+    drop = dual or any(abs(rest[d] / wind[d] - 1) > 0.02 for d in wind.keys() & rest.keys() if wind[d])
     return sorted((wind if drop else {**rest, **wind}).items()), drop and bool(rest)
 
 
@@ -100,7 +113,7 @@ def summarize(
         "percentile": None,
         "min": min(vals) if vals else None,
         "max": max(vals) if vals else None,
-        "median": sorted(vals)[len(vals) // 2] if vals else None,
+        "median": statistics.median(vals) if vals else None,
     }
     if len(pts) >= MIN_POINTS[freq] and cur is not None:
         out["percentile"] = percentile(vals, cur)
@@ -164,6 +177,9 @@ def pb_history(
             "select period, coalesce(max(value) filter (where code = ?), 0) from fin_latest where item = 'other_equity' "
             "and value is not null group by period having count(*) >= 30", [code]
         ).fetchall()
+        # A+H 名单来自筹码标的；库里还没有这张表的按“两个来源同一天比”判断
+        dual = bool(con.execute("select 1 from information_schema.tables where table_name = 'chip_universe'").fetchone()) and bool(
+            con.execute("select 1 from chip_universe where code = ? and code not like '%.HK' and coalesce(hk_code, '') <> ''", [code]).fetchone())
     except Exception as e:  # noqa: BLE001
         return failed(f"查询财务数据库失败：{str(e)[:160]}")
     finally:
@@ -173,7 +189,7 @@ def pb_history(
         src = "pbroe_pb 月末 PB（iFinD 补数 + 行情快照）"
     else:
         freq = "Q"
-        caps, dropped = same_basis([(d, float(v), s) for d, v, s in mcap])
+        caps, dropped = same_basis([(d, float(v), s) for d, v, s in mcap], dual)
         series = quarterly_pb(caps, common_equity([(p, float(v)) for p, v in equity], {p: float(v) for p, v in other}))
         src = "季末总市值 ÷ 当时已披露的归母净资产（按法定披露截止日对齐）"
         if dropped:

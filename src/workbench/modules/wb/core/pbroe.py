@@ -203,7 +203,7 @@ def _pct_hist(X: pd.DataFrame, minp: int) -> pd.DataFrame:
 
 def _panels(con, codes: list[str] | None = None):
     pb = con.execute(f"""
-        select code, month_end, pb, mv from (
+        select code, month_end, case when pb > 0 then pb end as pb, mv from (  -- 负 PB 不进历史分位，市值照用
           select *, row_number() over (partition by code, month_end order by (pb is null), {PB_RANK}, snap_date desc) rn
           from pbroe_pb) where rn = 1""").df()
     if codes is not None:
@@ -494,7 +494,7 @@ def compute(con, p) -> dict:
                              "sw_l1": u.at[c, "sw_l1"], "总市值": mv[c], "PB": pbv[c], "PB分位": pp[c],
                              "ROE_TTM": roe[c], "上期ROE": roe_prev.get(c, np.nan), "ROE变化": d_roe.get(c, np.nan),
                              "ROE分位": rp[c], "TTM归母净利": TTM.at[e, c],
-                             "报告期": period_for_month(t).date(), "外部权益变动": EXT.at[e, c],
+                             "报告期": period_for_month(e).date(), "外部权益变动": EXT.at[e, c],
                              "资产扩张率": ag.get(c, np.nan), "行业": icyc.get(c, ("",))[0],
                              "行业资本开支同比": (icyc[c][1][0] if c in icyc else np.nan),
                              "行业资本开支同比_前1年": (icyc[c][1][1] if c in icyc and k_years > 1 else np.nan),
