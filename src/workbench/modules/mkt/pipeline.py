@@ -12,7 +12,7 @@ A+H 两个代码都取）；“临时拉取”只取传入的代码。
 4. 除权事件：东方财富数据中心，每次整份重取（方案会更正）；取不到的证券保留旧事件，核对日期不前进；
 5. 汇率：外汇交易中心中间价补到今天；整段取不到时用新浪即期价兜底并打标；
 6. 新旧数据按 (代码, 日期) 合并后整份写新版本；取数失败的证券保留旧数据，摘要里列出，
-   并记在日线 manifest 的 extra.failed，由定时检查补取（schedule.py）。
+   并记在日线 manifest 的 extra.failed（中间价没取到记 extra.fx_failed），由定时检查补取（schedule.py）。
    抽几只和另一家来源交叉核对，多数对不上就停下等确认，见 xcheck.py；
    全部来源都失败、一行新数据都没有时任务失败（旧数据不动）。
 """
@@ -384,6 +384,11 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
     prev_failed = (pm.extra.get("failed") if pm else None) or {}
     owed = {**{c: e for c, e in prev_failed.items() if c not in want}, **failed} if pull else failed
     owed_changed = set(owed) != set(prev_failed) or gaps_changed
+    # 中间价没取到也记一笔，行情齐了定时检查照样补取。这次没取汇率就沿用上次的
+    prev_fx_failed = str((pm.extra.get("fx_failed") if pm else "") or "")
+    fx_failed = fx_note if do_fx else prev_fx_failed
+    if bool(fx_failed) != bool(prev_fx_failed) and (want or len(q_old)):
+        owed_changed = True
 
     if not new_bars and not new_vals and not new_fx:
         if failed or val_fail or fx_note:
@@ -410,7 +415,7 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
         ctx.finish(sv, rows=len(q), data_date=q["date"].max() if len(q) else None,
                    summary=f"{q['code'].nunique()} 只证券日线，本次新增 {len(new_bars):,} 行",
                    extra={"label": DATASETS[QUOTE], **source_extra, "failed": owed, "gaps": left, "no_bar": no_bar, "sources": used,
-                          "columns": QUOTE_COLS})
+                          "fx_failed": fx_failed, "columns": QUOTE_COLS})
     if new_vals:
         v_old = read_table(store, VALUATION, VAL_COLS)
         v = _merge_valuation(v_old, new_vals)
