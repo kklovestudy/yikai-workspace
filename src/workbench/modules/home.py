@@ -54,6 +54,7 @@ def _freshness(store, kb_settings) -> list[dict]:
                                         "、".join(f"{c}（{d or '无'}）" for c, d in list(lag.items())[:6]) +
                                         ("等" if len(lag) > 6 else "") + "；这些股票的现价、空间和估值不是最新的")
                 out.append(item)
+    out += _fx_freshness(mkt, has_quotes=q is not None and len(q) > 0)
     x = last_check(mkt)
     if x and x["bad"]:
         out.append({"key": "mkt_xcheck", "label": "行情源核对", "level": "warn", "link": "/data", "status": "stale",
@@ -75,6 +76,18 @@ def _freshness(store, kb_settings) -> list[dict]:
         out.append({"key": "pbroe", "label": "PB-ROE 调仓", "level": "warn", "link": "/screen?tab=pbroe",
                     **fr.check_rebalance(pb)})
     return out
+
+
+def _fx_freshness(mkt, has_quotes: bool) -> list[dict]:
+    """汇率单独判：行情照常更新时汇率也可能停住。两个币种取旧的那个。"""
+    fx = mkt.table("mkt.fx")
+    have = fx is not None and len(fx) > 0
+    if not have and not has_quotes:
+        return []
+    latest = fx.groupby("pair")["date"].max().min() if have else None
+    item = {"key": "mkt_fx", "label": "汇率", "level": "warn", "link": "/data",
+            **fr.check_daily(latest, "A")}
+    return [item]
 
 
 def _lagging(failed: dict, last_by, market: str, expected: str) -> dict[str, str | None]:

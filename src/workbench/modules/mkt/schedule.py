@@ -1,9 +1,10 @@
 """行情取数的自动运行（技术设计 6.5、7）：启动时补跑，之后每 10 分钟看一次是否到了新的应取数日。
 
 判断：日线数据集记录的应取数日（manifest.extra.targets）落后于现在的应取数日，就触发 mkt.fetch。
-同一个应取数日失败后 30 分钟再试，一天最多试 3 次，避免接口出问题时反复请求。
+同一个应取数日失败后 30 分钟再试，一天最多试 3 次，避免接口出问题时反复请求；隔天重新计数。
 同一个应取数日已经成功跑过一次（哪怕没有新数据、日线没有新版本）就不再触发，除非取数范围变大，
-或者其中有证券取数失败（日线 manifest 的 extra.failed），这时同样按 30 分钟、最多 3 次补取。
+或者其中有证券取数失败（日线 manifest 的 extra.failed）、汇率中间价没取到（extra.fx_failed），
+这时同样按 30 分钟、最多 3 次补取。
 工作区 mkt.auto 关掉时不自动运行。新电脑首次运行会回补最近 3 年日线。
 """
 
@@ -48,10 +49,12 @@ class MktScheduler:
         uni = universe(store, ws[0])
         # 上次任务虽然成功、但其中几只没取到：还欠着，不算最新
         owed = set((m.extra.get("failed") or {}) if m else {}) & set(uni)
-        if (m and not owed and all(have.get(k, "") >= v for k, v in want.items())
+        fx_owed = bool(m and m.extra.get("fx_failed"))
+        behind = bool(owed) or fx_owed
+        if (m and not behind and all(have.get(k, "") >= v for k, v in want.items())
                 and set(uni) <= set(m.extra.get("universe") or {})):
             return "up-to-date"
-        if not uni and m:
+        if not uni and m and not fx_owed:
             return "up-to-date"
         key = f"{want['A']}|{want['HK']}"
         # 这个应取数日自己触发过的运行：成功了就算取过（没有新数据时日线不出新版本，
@@ -69,11 +72,12 @@ class MktScheduler:
                 return "busy"
             else:
                 del self._started[key]
-        if not owed and key in self._done and set(uni) <= self._done[key]:
+        if not behind and key in self._done and set(uni) <= self._done[key]:
             return "up-to-date"
         self._done = {k: v for k, v in self._done.items() if k == key}
-        self._tries = {k: v for k, v in self._tries.items() if k == key}
-        tries = self._tries.setdefault(key, [])
+        today = f"{key}|{now.date()}"  # 次数按天算：周五没取全，周末接着试
+        self._tries = {k: v for k, v in self._tries.items() if k == today}
+        tries = self._tries.setdefault(today, [])
         t = time.monotonic()
         if len(tries) >= MAX_TRIES or (tries and t - tries[-1] < RETRY_AFTER):
             return "waiting"

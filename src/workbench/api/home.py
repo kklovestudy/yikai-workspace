@@ -15,6 +15,7 @@ from workbench.api import schemas as s
 from workbench.api.deps import StateDep, TasksDep
 from workbench.modules import home
 from workbench.modules.fin import dbguard
+from workbench.modules.mkt.pipeline import TASK_TYPE
 from workbench.workspace import KbConfig
 
 router = APIRouter(prefix="/api")
@@ -35,10 +36,26 @@ def _guard(state) -> dict:
         return {"status": "unknown", "message": f"检查财务数据库失败：{e}"}
 
 
+def _fetch_trouble(tasks) -> str:
+    """行情停更时补一句原因。只看日常取数，个股页的临时拉取不算。"""
+    for r in tasks.runs():
+        if r.task != TASK_TYPE or r.params.get("codes") or r.status in ("queued", "running"):
+            continue
+        if r.status == "awaiting_confirm":
+            return "有一次取数在等你到任务中心确认，确认或放弃之前不会再自动取"
+        return f"最近一次取数没成功：{r.message}" if r.status == "failed" else ""
+    return ""
+
+
 @router.get("/home/brief", responses=s.doc(s.Brief))
 def home_brief(tasks: TasksDep, state: StateDep) -> dict:
     kb = state.workspace.config.kb if state.workspace else KbConfig()
     out = home.brief(tasks.store(), _db(state), kb)
+    late = [x for x in out["freshness"]
+            if x["key"] in ("mkt_A", "mkt_HK", "mkt_fx") and x["status"] != "ok"]
+    if late and (why := _fetch_trouble(tasks)):
+        for x in late:
+            x["note"] += f"。{why}"
     g = _guard(state)
     out["finance_db"] = g
     if g.get("status") == "older":

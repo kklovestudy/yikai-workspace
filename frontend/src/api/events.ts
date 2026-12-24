@@ -7,6 +7,7 @@ import { ALL_ROOTS, createBatcher, createReadyGate, rootsForDataset } from "../l
 import { appendLog, mergeRun } from "../lib/tasks";
 import { DOCS_KEY } from "./docs";
 import { FIN_KEY } from "./fin";
+import { HOME_KEY } from "./home";
 import { runLogKey, TASKS_KEY } from "./hooks";
 import type { LogLine, RunInfo, TasksOverview } from "./types";
 
@@ -48,6 +49,10 @@ export function useEventStream() {
         // 这几个任务写的是文件，不一定有新的数据集版本
         if (["fin.report", "fin.export", "fin.params"].includes(run.task) && !["queued", "running"].includes(run.status)) {
           void qc.invalidateQueries({ queryKey: FIN_KEY });
+        }
+        // 取数失败没有新数据版本，首页的过期横幅和原因要靠这里重取
+        if (run.task === "mkt.fetch" && !["queued", "running"].includes(run.status)) {
+          void qc.invalidateQueries({ queryKey: HOME_KEY });
         }
       }
     });
