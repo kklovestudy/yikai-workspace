@@ -160,7 +160,10 @@ begin
     begin
       Result := False;
       exit;
-    end;
+    end
+    else
+      { AI 工具可能刚在后台拉起了工作台（serve --headless），重试时再请它退出一次 }
+      StopWorkbench;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

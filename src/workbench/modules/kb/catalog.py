@@ -43,7 +43,7 @@ from workbench.modules.kb.parse import (
 PROFILE_FILE = "公司主页.md"
 MARGINAL_FILE = "边际变化.md"
 DEFAULT_EXCLUDE = ("99_系统", "90_模板", "00_收件箱", "行业_*", "主题_*", ".*")
-PARSER_VERSION = 4  # 解析规则变了就加一，旧缓存作废
+PARSER_VERSION = 5  # 解析规则变了就加一，旧缓存作废
 
 GROUP_L1 = "L1 待补"
 GROUP_NO_PROFILE = "待确认（缺主页）"
@@ -73,6 +73,7 @@ class CatalogResult:
     cache: dict[str, Any]
     parsed: int = 0
     reused: int = 0
+    files: list[dict] = field(default_factory=list)  # 读过的笔记文件和它们的大小、修改时间
 
 
 # ---------------------------------------------------------------- 目录
@@ -200,6 +201,7 @@ def scan(
     catalysts: list[dict] = []
     pending: list[dict] = []
     vault_summ: list[dict] = []
+    files: list[dict] = []
 
     def add_pending(rec: dict, group: str, item: str, detail: str = "") -> None:
         pending.append({
@@ -238,6 +240,14 @@ def scan(
             pf, mf = _find(folder, PROFILE_FILE), _find(folder, MARGINAL_FILE)
             base = {"vault": v.lib, "folder": name, "company": fname, "code": fcode,
                     "path_profile": _rel(pf, v.root), "path_marginal": _rel(mf, v.root)}
+            for kind, f in (("公司主页", pf), ("边际变化", mf)):
+                if f:
+                    try:
+                        size, mt = _stat(f)
+                    except OSError:
+                        continue
+                    files.append({"vault": v.lib, "folder": name, "company": fname, "code": fcode or "",
+                                  "kind": kind, "path": _rel(f, v.root), "size": size, "mtime_ns": mt})
             try:
                 prof = _parse_cached(pf, "profile", cache, new_cache, counter) if pf else None
                 marg = _parse_cached(mf, "marginal", cache, new_cache, counter) if mf else None
@@ -306,7 +316,7 @@ def scan(
         "parsed": counter[0],
         "reused": counter[1],
     }
-    return CatalogResult(comp_df, chg_df, cat_df, pen_df, summary, new_cache, counter[0], counter[1])
+    return CatalogResult(comp_df, chg_df, cat_df, pen_df, summary, new_cache, counter[0], counter[1], files)
 
 
 def counts(comp: pd.DataFrame, chg: pd.DataFrame, cat: pd.DataFrame, pen: pd.DataFrame) -> dict[str, int]:

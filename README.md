@@ -73,7 +73,7 @@ yikai-workspace/
 
 ### 让 AI 工具查询工作台（投研助手）
 
-Codex、WorkBuddy、Pi、Claude 等支持 MCP 的工具可以只读查询你的研究笔记和公告原文，默认关闭。
+Codex、WorkBuddy、Pi、Claude 等支持 MCP 的工具可以只读查询你的研究笔记和公告原文；另有单独的开关让它们触发行情取数和笔记库扫描（可配合那些工具的定时任务）。默认都关闭。
 在数据中心的“连接 AI 工具”里勾选开放的内容，再复制对应工具的配置。发送范围和外发记录见 [docs/tech/投研助手.md](docs/tech/投研助手.md)。
 
 ### 开发机

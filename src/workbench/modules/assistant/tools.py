@@ -18,6 +18,7 @@ from workbench.modules.assistant.scope import AssistantError
 from workbench.modules.assistant.text import read_pages
 from workbench.modules.docs import library
 from workbench.modules.kb.parse import is_overdue
+from workbench.modules.kb.pipeline import current_files
 from workbench.modules.kb.views import KbData, NoKb, records
 from workbench.modules.mkt.codes import CodeError, normalize
 from workbench.state import AppState
@@ -28,6 +29,7 @@ MAX_CHARS = 40_000
 WHEN = ("overdue", "upcoming", "broad", "undated", "resolved", "all")
 EARLY_DAYS = 14  # 实际发生常比预计早几天，找证据时从预计开始日往前多看两周
 BROAD_DAYS = 14  # 日期跨度超过两周（“2026H2”“2027 年”）算宽泛，和首页一致
+UPDATE_DAYS = 7  # 查笔记改动时不给起点就看最近一周
 
 RATING_FIELDS = [
     "vault", "company", "code", "secondary_code", "industry", "coverage_level", "rating", "rating_raw",
@@ -76,6 +78,9 @@ def _kb_source(data: KbData) -> tuple[list[str], list[str]]:
     except (NoKb, OSError) as e:
         raise AssistantError("知识库扫描摘要读不到，请在工作台里重新扫描") from e
     warn = [f"{v['lib']}库这次没读到，内容可能是旧的" for v in m.get("vaults", []) if v.get("error")]
+    # 库删了或没挂载时不会再扫描，上次的结果会一直留着，不说就像是最新的
+    warn += [f"{v['lib']}库在本机找不到了，内容是上次扫描时的"
+             for v in m.get("vaults", []) if not v.get("error") and v.get("root") and not Path(v["root"]).is_dir()]
     return [f"研究知识库，{str(m.get('scanned_at') or '时间未知')[:16].replace('T', ' ')} 扫描"], warn
 
 
@@ -118,6 +123,7 @@ def status() -> dict[str, Any]:
     return _out({"open": [f"{k}：{v}" for k, v in scope.SCOPES.items() if k in on],
                  "closed": [f"{k}：{v}" for k, v in scope.SCOPES.items() if k not in on],
                  "never": "行情、财务筛选结果、券商研报、调研纪要不提供给助手",
+                 "update": "可以触发更新" if scope.update_allowed() else "不能触发更新",
                  "today": today().isoformat()}, ["工作台本机设置"])
 
 
@@ -170,6 +176,54 @@ def get_research(code: str, changes: int = 10) -> dict[str, Any]:
     if len(profiles) > 1:
         warn.append("这家公司在多个库里都有主页，评级可能不同，请分别引用")
     return _out({"code": code, "profiles": profiles, "changes": _cut(timeline, changes)}, src, warn)
+
+
+def _since(since: str) -> dt.datetime:
+    text = since.strip()
+    if not text:
+        return dt.datetime.now().astimezone() - dt.timedelta(days=UPDATE_DAYS)
+    try:
+        return dt.datetime.fromisoformat(text).astimezone()  # 只给日期就是当天零点
+    except ValueError as e:
+        raise AssistantError(f"since 写成 YYYY-MM-DD，或用上次返回的 scanned_at：{since}") from e
+
+
+def _changed_at(f: dict) -> dt.datetime:
+    # 取整到秒，和 scanned_at 一个精度：同一秒里刚扫过的文件不重复报。漏不掉，下次扫描会记 seen_at
+    at = dt.datetime.fromtimestamp(f["mtime_ns"] // 1_000_000_000).astimezone()
+    return max(at, dt.datetime.fromisoformat(f["seen_at"])) if f.get("seen_at") else at
+
+
+def list_note_updates(since: str = "", limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """since 之后改过或新增的公司主页、边际变化。只看扫描结果，要最新的先触发一次扫描。"""
+    scope.require("notes")
+    after = _since(since)
+    data = _kb()
+    src, warn = _kb_source(data)
+    files = current_files(data.store)
+    if files is None:
+        raise AssistantError("；".join([*warn, "现有扫描结果没有记录文件时间，请先重新扫描研究知识库"]))
+    ch = _kb_table(data, "kb.marginal_change")
+    rows: dict[tuple[str, str], dict] = {}
+    for f in files:
+        at = _changed_at(f)
+        if at <= after:
+            continue
+        row = rows.setdefault((f["vault"], f["folder"]), {
+            "vault": f["vault"], "company": f["company"], "code": f["code"], "updated_at": "", "files": [],
+            "recent_changes": []})
+        stamp = at.isoformat(timespec="seconds")
+        row["files"].append({"file": f["kind"], "path": f["path"], "updated_at": stamp})
+        row["updated_at"] = max(row["updated_at"], stamp)
+        if f["kind"] == "边际变化":
+            mine = ch[(ch["vault"] == f["vault"]) & (ch["folder"] == f["folder"])]
+            latest = sorted(records(mine, ["date", "title", "direction", "seq"]),
+                            key=lambda r: (r["date"] or "", -r["seq"]), reverse=True)[:3]
+            row["recent_changes"] = [{k: r[k] for k in ("date", "title", "direction")} for r in latest]
+    out = sorted(rows.values(), key=lambda r: r["updated_at"], reverse=True)
+    scanned = data.meta().get("scanned_at")
+    return _out({"since": after.isoformat(timespec="seconds"), "scanned_at": scanned, **_cut(out, limit, offset)},
+                src, warn)
 
 
 def _state(c: dict, now: dt.date) -> str:

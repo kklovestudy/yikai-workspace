@@ -1,6 +1,7 @@
 """标准 MCP 服务（stdio）：Codex、WorkBuddy、Pi、Claude 等 AI 工具在本机拉起它，通过标准输入输出查询，不监听端口。
 
-全部工具只读。返回的内容会由客户端发给云端模型，范围由 scope.py 控制。
+查询工具只读。唯一会动数据的是 start_update（触发行情取数和知识库扫描，单独开关、默认关，见 update.py）。
+返回的内容会由客户端发给云端模型，范围由 scope.py 控制。
 """
 
 from __future__ import annotations
@@ -16,11 +17,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from workbench import app_version
-from workbench.modules.assistant import scope, tools, workflows
+from workbench.modules.assistant import scope, tools, update, workflows
 
 # 有的客户端只看开头一段，所以控制在 512 个字符以内；第一行会被当成简介
 INSTRUCTIONS = """\
-用户本人的投研工作台，只读：查研究笔记、评级、催化剂和公告原文。
+用户本人的投研工作台：查研究笔记、评级、催化剂和公告原文；用户打开开关后可用 start_update 更新本机数据。
 1. 核查到期催化剂、从公告起草边际变化、摘要新公告时，先用 get_workflow 取步骤，照着做。
 2. 每条事实写明来源：笔记写库名、路径和日期，公告写标题和页码。查不到就说没有，不要估计或补全。
 3. 区分“公告原文”“用户自己的判断”和“你的推断”。目标价要带币种和评级日期，不要自己配现价算空间。
@@ -47,6 +48,13 @@ DESCRIPTIONS: dict[Callable, str] = {
                         "只列这天起导入的。read_on 是最近一次读到它末页的日期，空表示没读到过。",
     tools.read_filing: "按页读一份公告或财报的文字。doc_id 来自 list_filings；没读完时按返回的 next 里的 "
                        "page 和 offset 接着读。",
+    tools.list_note_updates: "Obsidian 库从某个时间以来改过或新增了哪些公司主页、边际变化。since 写 YYYY-MM-DD 或"
+                             "上次返回的 scanned_at，不填是最近 7 天。看的是最近一次扫描的结果，要最新的先"
+                             "start_update(target=\"notes\")。库里其他文件不在内。",
+    update.update_status: "行情取数和笔记库扫描最近一次运行的状态、时间和上次成功时间。只查不运行。",
+    update.start_update: "让工作台在本机更新数据。target：notes 扫描 Obsidian 库，market 取行情和汇率，all 都做。"
+                         "state：done 有更新，no_new_data 没有新数据，running 还在跑（继续用 update_status 查到结束再收尾，过早结束可能中断更新），"
+                         "awaiting_confirm 等用户确认，failed 失败（原因见 note）。只返回状态和时间，不返回数据。",
 }
 
 
@@ -76,8 +84,11 @@ def build() -> MCPServer:
     server = MCPServer("workbench", title="个人投研工作台", instructions=INSTRUCTIONS, version=app_version(),
                        log_level="WARNING")
     ro = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+    # 会联网取数、写工作台数据，不能标成只读；不删东西，重复调用不会跑两份
+    run = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
     for fn, desc in DESCRIPTIONS.items():
-        server.add_tool(_tool(fn), name=fn.__name__, description=desc, annotations=ro, structured_output=False)
+        server.add_tool(_tool(fn), name=fn.__name__, description=desc,
+                        annotations=run if fn is update.start_update else ro, structured_output=False)
 
     @server.prompt(name="review_catalysts", title="核查到期催化剂", description="列出到期催化剂的实际结果和预期差，写成草稿")
     def review_catalysts(code: str = "") -> str:

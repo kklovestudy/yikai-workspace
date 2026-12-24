@@ -91,6 +91,14 @@ Start-Workbench $app
 & "$app\.venv\Scripts\python.exe" -m workbench stop
 Assert-UserData "更新动了用户数据"
 
+Write-Host "== AI 工具在后台拉起的工作台开着时覆盖更新"
+$headless = Start-Process "$app\.venv\Scripts\pythonw.exe" -PassThru -ArgumentList "-m", "workbench", "serve", "--headless"
+for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:WORKBENCH_HOME\workbench.lock"); $i++) { Start-Sleep 1 }
+Assert ((Get-Health).app -eq "invest-workbench") "后台实例没有起来"
+Assert ((Invoke-Setup "headless") -eq 0) "后台实例开着时更新失败"
+Assert ($headless.WaitForExit(30000)) "后台实例没有退出"
+Assert (-not (Test-Path "$env:WORKBENCH_HOME\workbench.lock")) "后台实例的锁还在"
+
 Write-Host "== 运行环境坏了，再装一遍能修好"
 Remove-Item "$app\.venv\Lib\site-packages\workbench.pth"
 Assert ((Invoke-Setup "repair") -eq 0) "环境坏了之后装不回去"
@@ -102,9 +110,9 @@ $busy = Start-Process "$app\.venv\Scripts\python.exe" -PassThru -WindowStyle Hid
 try {
     Start-Sleep 3
     Set-Content "$app\src\workbench\marker.py" "x = 1"
-    # 8 是动手之前就停下；5 是复制到一半失败再回滚，那样已经删过旧文件了
+    # 7 是动手之前就停下；5 是复制到一半失败再回滚，那样已经删过旧文件了
     $code = Invoke-Setup "busy"
-    Assert ($code -eq 8) "文件被占用时安装没有在动手前停下，退出码 $code"
+    Assert ($code -eq 7) "文件被占用时安装没有在动手前停下，退出码 $code"
     Assert (Test-Path "$app\src\workbench\marker.py") "停下之前已经删了文件"
     Invoke-Uninstall
     Assert ((Test-Path "$app\src\workbench\marker.py") -and (Test-Path "$app\.venv\installed.txt") -and (Test-Path "$app\unins000.exe")) "文件被占用时卸载没有停下"
