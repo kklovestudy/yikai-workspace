@@ -159,3 +159,20 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content "${{ runner.temp }}\wbhome\logs\startup.log" -ErrorAction SilentlyContinue
+
+  # 安装程序：从压缩包版换过来、覆盖更新、文件被占用、卸载，都在干净的机器上实测
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build release package and installer
+        run: uv run python scripts/package_release.py --version v0.0.1 --installer
+      - name: Install, upgrade, uninstall
+        shell: pwsh
+        run: ./scripts/installer/test_installer.ps1 -Setup output/InvestWorkbench-Setup-0.0.1.exe -Zip output/invest-workbench-v0.0.1.zip

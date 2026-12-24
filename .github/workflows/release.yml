@@ -16,7 +16,8 @@ concurrency:
 jobs:
   release:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    runs-on: ubuntu-latest
+    # 安装程序要用 Inno Setup 编译，只能在 Windows 上做；zip 在哪边打都一样
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +33,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Build and publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -40,6 +42,6 @@ jobs:
             exit 0
           fi
           tag=$(python scripts/package_release.py --next-tag)
-          python scripts/package_release.py --version "$tag"
-          gh release create "$tag" "output/invest-workbench-$tag.zip" \
+          python scripts/package_release.py --version "$tag" --installer
+          gh release create "$tag" "output/InvestWorkbench-Setup-${tag#v}.exe" "output/invest-workbench-$tag.zip" \
             --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes

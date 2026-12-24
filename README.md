@@ -46,21 +46,26 @@ yikai-workspace/
 
 ### 使用机（含第二台电脑）
 
-1. 把发行包 `invest-workbench-<版本>.zip` 整个解压到任意目录（不要在压缩包里直接双击）。包里自带 `uv.exe`、Python 和全部依赖，只支持 64 位 Windows。
-2. 双击 `start.bat`。第一次会用包里的文件装好运行环境，不联网，之后几秒就能打开。
-   启动成功后桌面会多一个“投研工作台”图标，以后双击它直接打开，不出现命令行窗口。
+1. 在 [Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载最新的 `InvestWorkbench-Setup-<版本>.exe`。
+2. 双击运行，点“安装”。自带 Python 和全部依赖，安装不联网、不要管理员权限，只支持 64 位 Windows。
+   装在 `%LOCALAPPDATA%\Programs\InvestWorkbench\`，桌面和开始菜单会多一个“投研工作台”图标，双击打开。
+   程序没有代码签名：浏览器可能提示“不常下载”（选保留），运行时可能提示“Windows 已保护你的电脑”（点“更多信息”→“仍要运行”）。
+   公司电脑如果不让运行 exe，用下面的压缩包。
 3. 按首次启动向导选择或新建工作区，再逐个“浏览…”登记看板取数表、Wind 取数表、财务数据库、Obsidian 库。没有的可以跳过，对应应用会显示不可用。
 
 第二台电脑按计时验收的完整步骤见 [docs/部署验收-第二台电脑.md](docs/部署验收-第二台电脑.md)。
 
 退出请点网页右上角“退出工作台”，或在程序目录运行 `.venv\Scripts\python.exe -m workbench stop`。
-**更新程序（解压新包或 `git pull`）前先退出工作台**，否则 Windows 会占用依赖文件，导致安装失败。新包建议解压到新目录，旧目录确认不用后再删。
 
-**下载和退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`），在
-[Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载对应的 zip。新版有问题时：先退出工作台，把旧版 zip 解压到
-另一个目录，双击里面的 `start.bat`。工作区和本机设置不在程序目录里，退回版本不会动它们。窗口右下角显示当前版本号。
+**更新**：下载新版安装程序，直接双击覆盖安装。工作台开着时它会提示并让它退出；Codex、WorkBuddy、Claude 等连着工作台的 AI 工具占着文件时，它会请你先退出这些工具，不会装到一半。工作区、本机设置和笔记都不在程序目录里，安装、更新、卸载（系统的“已安装的应用”里）都不动它们。
 
-直接关窗口后台服务会继续运行，再双击桌面图标或 `start.bat` 会直接打开窗口。更新程序后第一次请用 `start.bat` 启动，它会装好新的依赖，并把桌面图标指向新目录。
+**从压缩包版换过来**：直接运行安装程序，原来的工作区和数据源设置会自动接上。如果接过 AI 工具，到数据中心的“连接 AI 工具”重新复制一次配置（程序换了位置，之后更新不用再复制）。确认能用后，旧的解压目录可以删掉；删之前先看一眼工作区是不是建在它里面。
+
+**退回版本**：每次合并到 `main` 且检查通过后，会自动生成一个按日期编号的版本（如 `v2026.12.22`）。新版有问题时，下载旧版安装程序直接装上即可。窗口右下角显示当前版本号。
+
+**压缩包（备用）**：每个版本同时附有 `invest-workbench-<版本>.zip`。整个解压到任意目录（不要在压缩包里直接双击），双击 `start.bat`，第一次会用包里的文件装好运行环境。更新时先退出工作台，把新包解压到新目录。
+
+直接关窗口后台服务会继续运行，再双击桌面图标会直接打开窗口。用压缩包更新后第一次请用 `start.bat` 启动，它会装好新的依赖，并把桌面图标指向新目录。
 启动失败时，从桌面图标打开的会弹窗说明原因，`start.bat` 会停住并打印启动日志最后 20 行，完整日志在 `%LOCALAPPDATA%\InvestWorkbench\logs\`。
 
 > 从 git 仓库启动（开发机）时要联网装依赖，下载 PyPI 或 Python 慢可以在命令行里先设置镜像，再在同一个窗口运行 `start.bat`：
@@ -98,6 +103,7 @@ uv run pytest; uv run ruff check .; uv run mypy  # 后端
 cd frontend; npm run lint; npm test; cd ..  # 前端
 cd frontend; npm run build; npm run e2e; cd ..  # 页面冒烟测试（第一次先 npx playwright install chromium）
 uv run python scripts/package_release.py  # 生成 output/invest-workbench-<版本>.zip（要联网下载随包的 Python 和依赖）
+# 加 --installer 同时生成安装程序（要装 Inno Setup；脚本和实测脚本在 scripts/installer/）
 ```
 
 研究脚本和 Notebook 需要的 matplotlib、jupyterlab 放在 `research` 依赖组：`uv sync --group research`。

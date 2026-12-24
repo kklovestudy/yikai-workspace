@@ -4,9 +4,11 @@ rem 1) Release package (has wheels\): install offline from the bundled uv.exe, p
 rem    Git clone: uv sync in the foreground (first run downloads Python 3.12 + locked deps).
 rem 2) python -m workbench start: single-instance check, start backend with pythonw (no console),
 rem    poll /api/health, then open an Edge --app window. On failure it prints startup.log and we pause here.
+rem "start.bat --install-only" (used by the Windows installer): set up the environment and stop.
 rem This file stays ASCII-only on purpose: cmd.exe misparses UTF-8 Chinese text in some Windows builds.
 setlocal
 cd /d "%~dp0"
+if "%~1"=="--install-only" set "WORKBENCH_NO_PAUSE=1"
 
 if not exist "pyproject.toml" (
   echo.
@@ -78,6 +80,7 @@ if not "%WORKBENCH_NO_PAUSE%"=="1" pause
 exit /b 1
 
 :run
+if "%~1"=="--install-only" exit /b 0
 ".venv\Scripts\python.exe" -m workbench start %*
 if errorlevel 1 (
   if not "%WORKBENCH_NO_PAUSE%"=="1" pause
