@@ -124,3 +124,15 @@ def test_required_roe():
     assert v.fair_pb(k, roe, d, g, 0.10, 0.05, BAND)[:4].tolist() == pytest.approx([2.0, 1.2, 0.6, 1.5], rel=1e-6)
     roe = v.required_roe(pb, k, d, g, 0.10, 0.05, BAND, 0.08)
     assert v.fair_pb(k, roe, d, g, 0.10, 0.05, BAND, 0.08)[:4].tolist() == pytest.approx([2.0, 1.2, 0.6, 1.5], rel=1e-6)
+
+
+def test_domain_guards():
+    """分母不为正、ROE 或 PB 不为正时给空值，不能翻号或给出荒唐的数。"""
+    assert v.start_roe(s(2.5, 0.2), s(0.0, 0.0)).isna().tolist() == [True, False]
+    assert v.hold_years(s(1.0, 1.0, -1.0), s(-3.0, -2.0, 0.2), s(0.0, 0.0, 0.5), 0.1).isna().all()
+    # 再投资回报率为 0：等于它趋近 0 时的值
+    zero, tiny = (v.steady(s(0.15), s(0.4), 0.1, reinvest=q).iloc[0] for q in (0.0, 1e-9))
+    assert zero == pytest.approx(tiny)
+    # 要求回报率低到分母不为正
+    assert v.flat(s(0.15), s(0.0), 0.02, s(0.0)).isna().all()
+    assert v.steady(s(0.15), s(0.4), 0.02).isna().all()

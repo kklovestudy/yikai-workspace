@@ -2,6 +2,7 @@
 
 import datetime as dt
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -395,7 +396,8 @@ def test_fcf_extra_files(tmp_path):
     op[["code", "period", "op_cum"]].to_csv(tmp_path / "营业利润_2026Q3.csv", index=False)
     pd.DataFrame({"code": [CODES[0]]}).to_csv(tmp_path / "剔除_20261204.csv", index=False)
     data = _load(fcf, tmp_path, amount=False, profit=False)
-    assert data["ratio"] == pytest.approx(1.2 / 1.3) and len(data["guess"]) == 540
+    assert data["ratio"] == pytest.approx(1.2 / 1.3)
+    assert fcf.fundamentals(data["fin"], D(2026, 12, 21), fcf.Config())["op_guess"].sum() == 540
     pos = full["op_cum"] > 0
     assert np.allclose(data["fin"]["op_cum"][pos], full["op_cum"][pos])
     assert data["sec"].at[CODES[0], "excluded"] == 1 and data["checked"] == D(2026, 12, 4)
@@ -525,3 +527,135 @@ def test_old_workspace_gets_new_source(tmp_path):
     assert src["quant_strategies"].kind == "dir"
     assert src["finance_db"].label == "我改过的名字"
     assert [src[k].label for k in ("wind_xlsx", "wind_fin_xlsx")] == ["Wind 取数表（日常）", "Wind 取数表（财报）"]
+
+
+# ---------------------------------------------------------------- 缺数据和极端值
+def test_pbroe_extreme_values_still_priced(tmp_path):
+    """ROE 或 PB 超出回归样本范围的不进回归，但用同一组系数算行业内偏离，不能悄悄淘汰。"""
+    data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
+    fund = pbroe.fundamentals(data["f"], day)
+    high, lonely = CODES[7], CODES[8]
+    fund.loc[[high, lonely], ["roe_ttm", *pbroe.YEARS]] = 80.0
+    m = data["m"].set_index("code")
+    m.loc[[high, lonely], ["pb", "is_st"]] = [5.0, 0]
+    m.loc[lonely, "industry"] = "独一行业"
+    d = pbroe.score(m.reset_index(), fund, cfg).set_index("code")
+    assert d.at[high, "roe_c"] > 50 and pd.notna(d.at[high, "resid"]) and d.at[high, "ok_price"]
+    # 同行业没有一只进回归的，没法对照：留空，并说明原因
+    assert pd.isna(d.at[lonely, "resid"]) and not d.at[lonely, "eligible"]
+    d.loc[lonely, ["watch", "cfo_ni", "debt_ratio"]] = [False, 1.0, 30.0]  # 其余门槛都过
+    assert "算不出行业内偏离" in pbroe.why_drop(lonely, d, cfg)
+
+
+def test_other_equity_undisclosed_is_not_zero():
+    """别的公司先发了新一期财报：还没披露的公司不能当成永续债归零，中间没取的季度也不能被拉低。"""
+    codes = [f"{600000 + i}.SH" for i in range(pbroe.OTHER_MIN + 1)]
+    late = codes[-1]
+    periods = pd.date_range("2020-12-31", "2026-09-30", freq="QE")
+    idx = pd.MultiIndex.from_product([codes, periods], names=["code", "period"])
+    out = pd.DataFrame({"equity": 100 * source.YI, "ni_cum": 10 * source.YI}, index=idx)
+    out.loc[(late, periods[-1]), :] = np.nan
+    fetched = [*[p for p in periods if p.month == 12], periods[-1]]
+    other = pd.Series({(c, p): 10.0 for c in codes for p in fetched if (c, p) != (late, periods[-1])})
+    other.index.names = ["code", "period"]
+    got, missing = pbroe.common_equity(out, other, pd.Index(codes), Path("没有补充数据"))
+    assert missing == []
+    for p in ("2026-03-31", "2026-06-30"):
+        assert got.at[(late, pd.Timestamp(p)), "equity"] == pytest.approx(90 * source.YI)
+
+
+def test_fcf_missing_values_do_not_pass(tmp_path):
+    data, day, cfg = _load(fcf, tmp_path), D(2026, 12, 21), fcf.Config()
+    fund = fcf.fundamentals(data["fin"], day, cfg)
+    base = fcf.screen(data["sec"], fund, day, cfg)
+    a, b, c, e = base.index[base["rank"].notna()][:4]
+    fund.loc[a, "equity"] = np.nan
+    fund.loc[b, "ni"] = np.nan
+    fund.loc[c, ["ni", "equity_1y"]] = [-1.0, np.nan]  # 亏损，但没法判断是否重大
+    fund.loc[e, "equity_1y"] = np.nan  # 盈利的不受影响
+    d = fcf.screen(data["sec"], fund, day, cfg)
+    assert d.loc[[a, b, c], "out"].eq("净资产或净利缺数据").all() and d.at[e, "out"] != "净资产或净利缺数据"
+    assert fcf.funnel(d)[-1]["count"] == d["rank"].notna().sum()
+
+
+def test_fcf_flags_estimate_by_ttm_periods(tmp_path):
+    """“用了估算数”只看滚动 12 个月用到的几期：缺别的期不算，缺其中一期就算，数值仍用实际数加估算数。"""
+    used, unused, day = CODES[7], CODES[8], D(2026, 12, 21)
+
+    def change(prices, facts, security):
+        op = facts["item"] == "operating_profit"
+        facts.loc[op & (facts["code"] == used), "value"] *= 3  # 实际数和估算数差得远，看得出用了哪个
+        gone = ((facts["code"] == used) & (facts["period"] == D(2025, 9, 30))
+                | (facts["code"] == unused) & (facts["period"] == D(2023, 9, 30)))
+        facts.drop(facts.index[op & gone], inplace=True)
+
+    data = _load(fcf, tmp_path, change=change)
+    o = fcf.fundamentals(data["fin"], day, fcf.Config())
+    assert o.index[o["op_guess"]].tolist() == [used]
+    z = data["fin"][data["fin"]["code"] == used].set_index("period")["op_cum"]
+    want = z[pd.Timestamp("2026-09-30")] + z[pd.Timestamp("2025-12-31")] - z[pd.Timestamp("2025-09-30")]
+    assert o.at[used, "op"] == pytest.approx(want)
+
+
+def test_extra_codes_are_normalised(tmp_path):
+    p = tmp_path / "剔除_20261204.csv"
+    p.write_text("code\n 600000.sh \n000001.Sz\n", encoding="utf-8-sig")
+    assert list(source.read_extra(p, ["code"])["code"]) == ["600000.SH", "000001.SZ"]
+
+
+@pytest.mark.parametrize("item", ["equity_parent", "operating_cash_flow", "revenue", "capex"])
+def test_check_reports_needs_every_item(tmp_path, item):
+    def change(prices, facts, security):
+        gone = (facts["item"] == item) & (facts["period"] == D(2027, 3, 31)) & facts["code"].isin(CODES[:100])
+        facts.drop(facts.index[gone], inplace=True)
+
+    with source.connect(write_market(tmp_path / "f.duckdb", day=D(2027, 4, 30), last="2027-03-31", change=change)) as con, pytest.raises(source.DataMissing, match="2027Q1 财报只有 500 只"):
+        source.check_reports(con, D(2027, 4, 30))
+
+
+def test_check_reports_empty_market(tmp_path):
+    def change(prices, facts, security):
+        security["active"] = False
+
+    with source.connect(write_market(tmp_path / "f.duckdb", change=change)) as con, pytest.raises(source.DataMissing, match="没有在市股票"):
+        source.check_reports(con, D(2026, 10, 30))
+
+
+@pytest.mark.parametrize("held", [
+    cadence.empty_held(),
+    pd.DataFrame({"code": ["600000.SH"], "name": "甲", "weight": np.nan, "rank": 1.0}).set_index("code"),
+    pd.DataFrame({"code": ["600000.SH"] * 2, "name": "甲", "weight": 0.5, "rank": 1.0}).set_index("code"),
+])
+def test_ledger_refuses_bad_holdings(tmp_path, held):
+    x = cadence.Ledger(tmp_path, "pbroe")
+    with pytest.raises(ValueError, match="内容不对"):
+        x.save(D(2026, 12, 4), held)
+    assert x.dates() == []
+
+
+def test_rebalance_with_nothing_selected_stops(tmp_path):
+    def change(prices, facts, security):
+        security["is_st"] = True
+
+    x = cadence.Ledger(tmp_path / "ws", "pbroe")
+    with source.connect(write_market(tmp_path / "f.duckdb", change=change)) as con, pytest.raises(source.DataMissing, match="一只股票都没选出来"):
+        run_one(pbroe, con, x, NOW)
+
+
+def test_adopt_moves_other_equity_file(tmp_path):
+    src = tmp_path / "旧" / "PB-ROE基本面选股" / "数据"
+    src.mkdir(parents=True)
+    (src / "其他权益工具_补.csv").write_text("code,period,other_yi\n", encoding="utf-8")
+    x = cadence.Ledger(tmp_path / "ws", "pbroe")
+    assert adopt(tmp_path / "旧", x, "pbroe") == ["其他权益工具_补.csv"]
+
+
+def test_stability_ignores_holding_buffer(tmp_path):
+    """稳定性只看改参数带来的变化：老持仓缓冲换进换出的股票不能算进去。"""
+    data, day, cfg = _load(pbroe, tmp_path), D(2026, 12, 21), pbroe.Config()
+    d = pbroe.score(data["m"], pbroe.fundamentals(data["f"], day), cfg).set_index("code")
+    low = d[d["rank"].between(cfg.n_hold + 1, cfg.n_hold * cfg.buffer)].index
+    held = pd.DataFrame({"name": "甲", "weight": 1 / len(low), "rank": 1.0}, index=pd.Index(low, name="code"))
+    a, b = (pbroe.compute(data, day, x, None) for x in (cadence.empty_held(), held))
+    assert set(a["new"].index) != set(b["new"].index)  # 缓冲确实改变了名单
+    assert a["stability"] == b["stability"]
