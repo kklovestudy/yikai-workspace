@@ -52,10 +52,10 @@ def require(scope: str) -> None:
         )
 
 
-def record(tool: str, args: dict[str, Any], chars: int, sources: list[str]) -> None:
+def record(tool: str, args: dict[str, Any], chars: int, sources: list[str], **extra: Any) -> None:
     line = json.dumps(
         {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "tool": tool,
-         "args": args, "chars": chars, "sources": sources},
+         "args": args, "chars": chars, "sources": sources, **extra},
         ensure_ascii=False,
     )
     try:
@@ -65,3 +65,20 @@ def record(tool: str, args: dict[str, Any], chars: int, sources: list[str]) -> N
                 f.write(line + "\n")
     except OSError as e:
         raise AssistantError("外发记录写不进本机日志，这次没有返回内容") from e
+
+
+def read_dates() -> dict[str, str]:
+    """外发记录里读到过末页的公告：{编号: 最近一次的日期}。记录文件不存在算都没读过；读不了时抛 OSError。"""
+    out: dict[str, str] = {}
+    try:
+        with open(logs_dir() / LOG_FILE, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    if row["tool"] == "read_filing" and row.get("read_to_end"):
+                        out[row["args"]["doc_id"]] = row["at"][:10]
+                except (ValueError, KeyError, TypeError):
+                    continue  # 写到一半的行：当作没读过，最多重读一次
+    except FileNotFoundError:
+        pass
+    return out

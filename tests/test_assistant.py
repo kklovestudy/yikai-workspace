@@ -232,7 +232,7 @@ def test_workflows_are_tools_too(ws):
             return prompts, text, tool, bad
 
     prompts, text, tool, bad = asyncio.run(go())
-    assert prompts == {"review_catalysts", "draft_change"}
+    assert prompts == {"review_catalysts", "draft_change", "digest_filings"}
     assert json.loads(tool.content[0].text)["data"]["steps"] == text and "三季报" in text
     assert "公告标题或公司代码" in bad[0].content[0].text and "review_catalysts" in bad[1].content[0].text
     assert tools.get_workflow("review_catalysts")["data"]["steps"].startswith("请核查全部公司")
@@ -343,6 +343,90 @@ def test_docx_table_and_missing_original(ws):
     lib.doc_file(ws, lib.find(ws, a)).unlink()
     with pytest.raises(AssistantError, match="原文不在本机"):
         tools.read_filing(a)
+
+
+# ---------------------------------------------------------------- 新公告摘要
+def _imported(ws: Path, doc_id: str, at: str) -> None:
+    idx = lib.load_index(ws)
+    next(d for d in idx["docs"] if d["id"] == doc_id)["imported_at"] = at
+    lib.save_index(ws, idx)
+
+
+def test_list_filings_by_import_date(ws):
+    """“新公告”按导入日期算，不按公告日期：补导的旧公告也算新的。"""
+    scope.set_allowed(BOTH)
+    old = _add(ws, "旧导入.md", b"a", date="2026-12-19")
+    new = _add(ws, "补导的半年报.md", b"b", date="2026-08-28")
+    _imported(ws, old, "2026-11-01T09:00:00")
+    _imported(ws, new, "2026-12-01T00:00:00")
+    ids = lambda **k: [r["id"] for r in tools.list_filings(**k)["data"]["rows"]]
+    assert ids() == [old, new]
+    assert ids(imported_since="2026-12-01") == [new]  # 含当天
+    assert ids(imported_since="2026-12-02") == []
+    with pytest.raises(AssistantError, match="YYYY-MM-DD"):
+        tools.list_filings(imported_since="上周")
+
+
+def test_read_on_only_after_reading_to_the_end(ws):
+    """读到末页才算读过；读一半就断了的下次还当新的。清单本身不写任何东西。"""
+    scope.set_allowed(BOTH)
+    a = _add(ws, "年报.pdf", _pdf(["Revenue 100", "Profit 20"]))
+    b = _add(ws, "三季报.md", "营业收入".encode())
+    read_on = lambda: {r["id"]: r["read_on"] for r in tools.list_filings()["data"]["rows"]}
+    assert read_on() == {a: None, b: None}
+    _call([("read_filing", {"doc_id": a, "max_chars": 4}), ("list_filings", {})])
+    assert read_on() == {a: None, b: None}
+    _call([("read_filing", {"doc_id": a, "page": 2})])
+    today = dt.date.today().isoformat()
+    assert read_on() == {a: today, b: None}
+
+
+def test_damaged_log_line_is_skipped(ws):
+    scope.set_allowed(BOTH)
+    a = _add(ws, "三季报.md", b"a")
+    _call([("read_filing", {"doc_id": a})])
+    with open(logs_dir() / scope.LOG_FILE, "ab") as f:
+        f.write(b'[1]\n{"tool": "read_filing", "args": \n\xff\xfe\n')
+    assert tools.list_filings()["data"]["rows"][0]["read_on"]
+
+
+def test_unreadable_log_is_warned(ws):
+    """记录读不了时不能装作“全都没读过”。"""
+    scope.set_allowed(BOTH)
+    _add(ws, "三季报.md", b"a")
+    (logs_dir() / scope.LOG_FILE).mkdir(parents=True)
+    r = tools.list_filings()
+    assert r["data"]["rows"][0]["read_on"] is None and "读过" in r["warnings"][0]
+
+
+def test_digest_steps(ws):
+    steps = lambda target="": tools.get_workflow("digest_filings", target)["data"]["steps"]
+    assert 'imported_since="2026-11-20"' in steps() and "query=" not in steps()  # 默认往前 30 天
+    assert 'imported_since="2026-12-01"' in steps("2026-12-01") and "query=" not in steps("2026-12-01")
+    assert 'query="600001.SH"' in steps("600001.SH")
+    assert 'imported_since="2026-12-01", query="甲公司"' in steps("甲公司 2026-12-01")
+    for bad in ("2026-13-01", "2026/12/01", "12-01"):
+        with pytest.raises(AssistantError, match="YYYY-MM-DD"):
+            steps(bad)
+
+
+def test_digest_prompt_and_draft_format(ws):
+    """提示词和工具给的步骤一致；附带的边际变化草稿也要能被知识库读出来。"""
+    from mcp import Client
+
+    from workbench.modules.assistant.server import build
+    from workbench.modules.kb.parse import parse_marginal
+
+    async def go():
+        async with Client(build()) as c:
+            return [(await c.get_prompt("digest_filings", a)).messages[0].content.text for a in ({}, {"target": "甲公司"})]
+
+    text, one = asyncio.run(go())
+    assert text == tools.get_workflow("digest_filings")["data"]["steps"] and 'query="甲公司"' in one
+    start = text.index("## 2026")
+    draft = text[start:text.index("\n6. ")].replace("影响方向：**", "影响方向：** 正面")
+    _, entries, issues = parse_marginal("---\ntype: marginal-change\n---\n" + draft)
+    assert len(entries) == 1 and entries[0]["missing_fields"] == [] and issues == []
 
 
 # ---------------------------------------------------------------- 只读、记录、协议
