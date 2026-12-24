@@ -68,6 +68,7 @@ export function useEventStream() {
       }
     });
     es.addEventListener("dataset", () => {
+      void qc.invalidateQueries({ queryKey: TASKS_KEY }); // 等待确认的结果可能因此过时，或回滚后又能确认
       void qc.invalidateQueries({ queryKey: DATASETS_KEY });
       void qc.invalidateQueries({ queryKey: BOARD_KEY });
       void qc.invalidateQueries({ queryKey: FIN_KEY });

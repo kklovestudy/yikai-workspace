@@ -2070,6 +2070,8 @@ export interface components {
             cancel_requested: boolean;
             /** Expires At */
             expires_at?: string | null;
+            /** Stale */
+            stale?: string | null;
         };
         /** RunRequest */
         RunRequest: {
