@@ -456,8 +456,8 @@ def test_mcp_tools_read_only_and_logged(ws):
                         ("list_catalysts", {"when": "all"}), ("list_filings", {}), ("read_filing", {"doc_id": a}),
                         ("get_research", {"code": "600002.SH"})])
     assert set(names) == {"status", "list_ratings", "get_research", "list_catalysts", "list_filings", "read_filing",
-                          "catalyst_evidence", "get_workflow"}
-    assert all(t.annotations.read_only_hint for t in names.values())
+                          "catalyst_evidence", "get_workflow", "list_note_updates", "start_update", "update_status"}
+    assert [n for n, t in names.items() if not t.annotations.read_only_hint] == ["start_update"]
     assert names["get_research"].input_schema["required"] == ["code"]
     assert [r.is_error for r in res] == [False] * 6 + [True]
     assert json.loads(res[1].content[0].text)["data"]["rows"][0]["company"] == "甲公司"

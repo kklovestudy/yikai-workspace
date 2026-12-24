@@ -5,8 +5,10 @@
   进程退出或 60 秒内不通就把 startup.log 最后 20 行打出来，返回非 0，start.bat 会停住让人看到；
   从桌面图标打开时没有命令行窗口，改用弹窗显示。
 - serve：在当前进程里运行后端（开发时直接用：python -m workbench serve --dev）。
+  --headless 是投研助手触发更新时用的后台实例：不开窗口、不跑定时任务、用另一段端口，空闲 10 分钟自己退出；
+  这时用户打开工作台，会先请它退出，换成正常实例。
 - stop：结束锁文件里记录的后台进程（正常退出请用网页右上角“退出工作台”）。
-- mcp：投研助手的只读查询服务，由 Codex、WorkBuddy、Pi、Claude 等 AI 工具拉起，不用手动运行；
+- mcp：投研助手的查询和触发更新服务，由 Codex、WorkBuddy、Pi、Claude 等 AI 工具拉起，不用手动运行；
 - assistant：查看、打开、关闭投研助手可以外发的内容（docs/tech/投研助手.md）。
 """
 
@@ -25,12 +27,15 @@ import time
 import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import IO
 
 from workbench import PROGRAM_DIR, app_version, shortcut
 from workbench.env import EnvError, env_dir, load_env, logs_dir
 from workbench.runtime import (
     DRAIN_TIMEOUT,
+    PORT_SPAN,
     LockUnreadable,
+    acquire_instance_lock,
     clear_lock,
     local_opener,
     pick_port,
@@ -43,6 +48,8 @@ from workbench.runtime import (
 # 进程中途退出会立刻报错，所以这里可以放宽：第一次启动时杀毒软件扫描依赖可能要几十秒
 STARTUP_TIMEOUT = 60.0
 WINDOW_SIZE = "1440,900"
+ALREADY_RUNNING = 3  # serve 的退出码：别的实例在跑
+IDLE_EXIT = 600.0  # 后台实例没任务多久后退出
 
 
 def _truthy(name: str) -> bool:
@@ -91,7 +98,39 @@ def _setup_logging(interactive: bool) -> None:
         root.addHandler(err_h)
 
 
-def serve(port: int | None, dev: bool) -> int:
+def _is_headless(lock: dict | None) -> bool:
+    return bool(lock and lock.get("headless"))
+
+
+def _only_instance(replace_headless: bool) -> tuple[IO[bytes] | None, int | None]:
+    """(单实例锁, 已在运行的端口)，保证写数据的进程只有一个。
+
+    别的实例正在启动或收尾时等一等。replace_headless：正常启动遇到 AI 工具的后台实例，请它退出后接替
+    （它可能随 AI 工具一起被结束，不能把页面挂在它上面）。"""
+    deadline = time.monotonic() + DRAIN_TIMEOUT + 15
+    asked = False
+    while True:
+        held = acquire_instance_lock()
+        lock = read_lock()
+        port = int(lock["port"]) if lock and probe_health(int(lock["port"])) else None
+        if port and replace_headless and _is_headless(lock):
+            asked = asked or _request_shutdown(port, str((lock or {}).get("token")))
+        elif port:  # 旧版本的实例不拿单实例锁，仍按健康检查认
+            if held:
+                held.close()
+            return None, port
+        elif held:
+            if lock:
+                clear_lock()  # 拿到了单实例锁又没人应答：残留的
+            return held, None
+        if held:
+            held.close()
+        if time.monotonic() > deadline:
+            raise RuntimeError("另一个工作台进程还没退出，过一会儿再试")
+        time.sleep(0.5)
+
+
+def serve(port: int | None, dev: bool, headless: bool = False) -> int:
     import uvicorn
 
     from workbench.server import create_app
@@ -107,14 +146,16 @@ def serve(port: int | None, dev: bool) -> int:
     _setup_logging(interactive)
     log = logging.getLogger("workbench")
 
+    held = None
     try:
         if not dev:
-            other = running_instance_port()
+            held, other = _only_instance(replace_headless=not headless)
             if other:
                 print(f"工作台已在运行：http://127.0.0.1:{other}", file=sys.stderr)
-                return 3
+                return ALREADY_RUNNING
         if port is None:
-            port = pick_port(load_env().port)
+            # 后台实例让开默认端口那一段：正常实例换了端口会丢浏览器里的界面偏好
+            port = pick_port(load_env().port + (PORT_SPAN if headless else 0))
         token = secrets.token_urlsafe(32)
         server: uvicorn.Server | None = None
 
@@ -123,7 +164,8 @@ def serve(port: int | None, dev: bool) -> int:
             if server is not None:
                 server.should_exit = True
 
-        app = create_app(port=port, dev=dev, token=token, request_shutdown=request_shutdown)
+        app = create_app(port=port, dev=dev, token=token, request_shutdown=request_shutdown,
+                         kb_watch=not headless, idle_exit=IDLE_EXIT if headless else None)
     except (EnvError, RuntimeError) as e:
         print(f"启动失败：{e}", file=sys.stderr)
         return 2
@@ -138,17 +180,19 @@ def serve(port: int | None, dev: bool) -> int:
         date_header=False,
         timeout_graceful_shutdown=5,
     )
-    server = _make_server(config, port=port, token=token)
+    server = _make_server(config, port=port, token=token, headless=headless)
     log.info("工作台 %s 启动于 http://127.0.0.1:%s（开发模式=%s）", app_version(), port, dev)
     try:
         server.run()
     finally:
         clear_lock(only_pid=os.getpid())
         log.info("工作台已退出")
+        if held:
+            held.close()
     return 0
 
 
-def _make_server(config, port: int, token: str):
+def _make_server(config, port: int, token: str, headless: bool = False):
     """端口真正绑定成功后才写 workbench.lock，避免还没监听就被另一次启动当成残留锁。"""
     import uvicorn
 
@@ -156,12 +200,28 @@ def _make_server(config, port: int, token: str):
         async def startup(self, sockets=None):  # type: ignore[override]
             await super().startup(sockets=sockets)
             if self.started and not self.should_exit:
-                write_lock(port, token)
+                write_lock(port, token, headless)
 
     return LockingServer(config)
 
 
 # ---------------------------------------------------------------- start
+def spawn_server(args: list[str], log_path: Path, mode: str = "w") -> subprocess.Popen:
+    """在后台拉起 serve，脱离当前进程；标准输出写进 log_path，不占调用方的输入输出。"""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, mode, encoding="utf-8") as out:
+        return subprocess.Popen(
+            [_background_python(), "-m", "workbench", "serve", *args],
+            cwd=PROGRAM_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+            **_detach_kwargs(),
+        )
+
+
 def _find_edge() -> str | None:
     if os.name != "nt":
         return None
@@ -235,7 +295,7 @@ def start(no_browser: bool = False) -> int:
         running = running_instance_port()
     except LockUnreadable as e:
         return _fail(f"启动失败：{e}。过一会儿再试。")
-    if running:
+    if running and not _is_headless(read_lock()):
         print(f"工作台已在运行，打开窗口：http://127.0.0.1:{running}/")
         open_window(running)
         return 0
@@ -251,20 +311,9 @@ def start(no_browser: bool = False) -> int:
     if port != env.port:
         print(f"默认端口 {env.port} 被占用，本次改用 {port}（不影响下次）")
 
-    logs_dir().mkdir(parents=True, exist_ok=True)
     startup_log = logs_dir() / "startup.log"
     print(f"正在启动工作台 {app_version()} …")
-    with open(startup_log, "w", encoding="utf-8") as out:
-        proc = subprocess.Popen(
-            [_background_python(), "-m", "workbench", "serve", "--port", str(port)],
-            cwd=PROGRAM_DIR,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            close_fds=True,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
-            **_detach_kwargs(),
-        )
+    proc = spawn_server(["--port", str(port)], startup_log)
 
     deadline = time.monotonic() + STARTUP_TIMEOUT
     while time.monotonic() < deadline:
@@ -276,6 +325,10 @@ def start(no_browser: bool = False) -> int:
                 shortcut.ensure(_background_python())
             return 0
         if proc.poll() is not None:
+            # AI 工具刚好也在后台拉起了一个：打开它
+            if proc.returncode == ALREADY_RUNNING and (other := running_instance_port()):
+                open_window(other)
+                return 0
             break
         time.sleep(0.25)
 
@@ -394,7 +447,7 @@ def stop() -> int:
 
 
 # ---------------------------------------------------------------- 投研助手
-def assistant(action: str, only: list[str] | None) -> int:
+def assistant(action: str, only: list[str] | None, update: str | None = None) -> int:
     from workbench.modules.assistant import scope
 
     try:
@@ -403,13 +456,18 @@ def assistant(action: str, only: list[str] | None) -> int:
             scope.set_allowed(set(only or scope.SCOPES))
         elif action == "off":
             scope.set_allowed(set())
+            scope.set_update(False)
+        if update:
+            scope.set_update(update == "on")
         on = scope.allowed()
+        updating = scope.update_allowed()
     except EnvError as e:
         print(e)
         return 1
     print("投研助手可以把下列内容发给云端模型：" if on else "投研助手已关闭，不会发送任何内容。")
     for k, label in scope.SCOPES.items():
         print(f"  [{'开' if k in on else '关'}] {k}：{label}")
+    print(f"  [{'开' if updating else '关'}] 触发更新：{'开' if updating else '关'}（{scope.UPDATE_LABEL}）")
     print(f"每次查询的记录：{logs_dir() / scope.LOG_FILE}")
     return 0
 
@@ -428,11 +486,13 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("serve", help="在前台运行后端")
     v.add_argument("--port", type=int, default=None)
     v.add_argument("--dev", action="store_true", help="开发模式：放行 Vite 开发服务器")
+    v.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("stop", help="结束后台运行的工作台")
-    sub.add_parser("mcp", help="投研助手的只读查询服务（由 AI 工具拉起）")
+    sub.add_parser("mcp", help="投研助手的查询和触发更新服务（由 AI 工具拉起）")
     a = sub.add_parser("assistant", help="查看或开关投研助手可以外发的内容")
     a.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
     a.add_argument("--only", nargs="+", choices=["notes", "filings"], help="和 on 一起用：只开放这几类，其余关闭")
+    a.add_argument("--update", choices=["on", "off"], help="单独开关“让 AI 工具触发更新”")
     args = p.parse_args(argv)
 
     if args.cmd == "mcp":
@@ -441,9 +501,9 @@ def main(argv: list[str] | None = None) -> int:
         build().run("stdio")
         return 0
     if args.cmd == "assistant":
-        return assistant(args.action, args.only)
+        return assistant(args.action, args.only, args.update)
     if args.cmd == "serve":
-        return serve(args.port, dev=args.dev or _truthy("WORKBENCH_DEV"))
+        return serve(args.port, dev=args.dev or _truthy("WORKBENCH_DEV"), headless=args.headless)
     if args.cmd == "stop":
         return stop()
     return start(no_browser=getattr(args, "no_browser", False))

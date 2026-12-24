@@ -6,6 +6,8 @@ import html
 import logging
 import os
 import secrets
+import threading
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -48,6 +50,18 @@ _NOT_BUILT = """<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8">
 使用机：请用发行包，里面已带构建好的前端。</p></body></html>"""
 
 
+def _exit_when_idle(app: FastAPI, idle: float, stop: threading.Event) -> None:
+    """后台实例（serve --headless）：没有任务在跑超过 idle 秒就退出。"""
+    last = time.monotonic()
+    while not stop.wait(min(30.0, idle / 4)):
+        if app.state.tasks.busy():
+            last = time.monotonic()
+        elif time.monotonic() - last >= idle:
+            logging.getLogger(__name__).info("后台实例空闲，自动退出")
+            app.state.request_shutdown()
+            return
+
+
 def frontend_dist() -> Path:
     override = os.environ.get("WORKBENCH_FRONTEND_DIST")
     return Path(override) if override else PROGRAM_DIR / "frontend" / "dist"
@@ -61,6 +75,7 @@ def create_app(
     registry: dict[str, TaskDef] | None = None,
     kb_watch: bool = True,
     mkt_auto: bool | None = None,
+    idle_exit: float | None = None,
 ) -> FastAPI:
     mkt_auto = kb_watch if mkt_auto is None else mkt_auto
 
@@ -92,7 +107,12 @@ def create_app(
 
             sched = MktScheduler(state, app.state.tasks)
             sched.start()
+        stopping = threading.Event()
+        if idle_exit:
+            threading.Thread(target=_exit_when_idle, args=(app, idle_exit, stopping),
+                             name="idle-exit", daemon=True).start()
         yield
+        stopping.set()
         if watcher:
             watcher.stop()
         if db_watcher:

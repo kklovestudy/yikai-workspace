@@ -68,7 +68,9 @@ export interface components {
         /** AssistantPatch */
         AssistantPatch: {
             /** Open */
-            open: string[];
+            open?: string[] | null;
+            /** Update */
+            update?: boolean | null;
         };
         /** AssistantScope */
         AssistantScope: {
@@ -83,6 +85,7 @@ export interface components {
         AssistantView: {
             /** Scopes */
             scopes: components["schemas"]["AssistantScope"][];
+            update: components["schemas"]["AssistantScope"];
             /** Clients */
             clients: components["schemas"]["AssistantClient"][];
             /** Log */

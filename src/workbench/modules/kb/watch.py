@@ -23,8 +23,11 @@ INTERVAL = 600.0
 FIRST_DELAY = 3.0
 
 
-def check_once(state, tasks) -> str:
-    """比对一次；返回做了什么（给日志和测试看）。"""
+def check_once(state, tasks, tried: set[str] | None = None) -> str:
+    """比对一次；返回做了什么（给日志和测试看）。
+
+    tried 记着已经触发过的指纹：扫描失败（如库里删空了）时指纹不会进 kb.meta，不记下来会
+    每 10 分钟失败一次。文件有变化或换了一天指纹就变，会再试。"""
     if not state.source_usable("obsidian:*"):
         return "no-vault"
     ws = state.current_workspace()
@@ -38,7 +41,11 @@ def check_once(state, tasks) -> str:
     prev = current_meta(store)
     if prev and prev.get("fingerprint") == fp:
         return "unchanged"
+    if tried is not None and fp in tried:
+        return "waiting"
     tasks.start(TASK_TYPE, {})
+    if tried is not None:
+        tried.add(fp)
     return "started"
 
 
@@ -47,6 +54,7 @@ class KbWatcher:
         self.state, self.tasks, self.interval = state, tasks, interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._tried: set[str] = set()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="kb-watch", daemon=True)
@@ -60,7 +68,7 @@ class KbWatcher:
             return
         while not self._stop.is_set():
             try:
-                what = check_once(self.state, self.tasks)
+                what = check_once(self.state, self.tasks, self._tried)
                 if what == "started":
                     log.info("研究知识库有变化，已触发扫描")
             except Exception:
