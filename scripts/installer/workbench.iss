@@ -96,7 +96,35 @@ begin
   end;
 end;
 
-{ 目录里有程序在运行时 Windows 不许改名；改得动再改回来 }
+{ 正在运行的 exe 不许以写方式打开。只看改目录名不够：Windows 允许给正在运行程序的上级目录改名。
+  AI 工具拉起的接口服务一定在运行下面某个 exe（venv 的 python 只是外壳，真正的进程是 python\ 里那个） }
+function ExeRunning(const Folder: String): Boolean;
+var
+  Dir: String;
+  Found: TFindRec;
+  Stream: TFileStream;
+begin
+  Result := False;
+  Dir := ExpandConstant('{app}\') + Folder;
+  if not FindFirst(Dir + '*.exe', Found) then
+    exit;
+  try
+    repeat
+      if Pos('unins', Lowercase(Found.Name)) <> 1 then
+      try
+        Stream := TFileStream.Create(Dir + Found.Name, fmOpenReadWrite or fmShareDenyNone);
+        Stream.Free;
+      except
+        Log('正在运行：' + Dir + Found.Name);
+        Result := True;
+      end;
+    until Result or not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+{ 目录里有打开着的文件时 Windows 不许改名；改得动再改回来 }
 function CanRename(const Name: String): Boolean;
 var
   Dir: String;
@@ -118,7 +146,8 @@ end;
 
 function FilesInUse: Boolean;
 begin
-  Result := not (CanRename('python') and CanRename('.venv'));
+  Result := ExeRunning('') or ExeRunning('python\') or ExeRunning('.venv\Scripts\')
+    or not (CanRename('python') and CanRename('.venv'));
 end;
 
 { 反复检查直到没人占用；用户放弃（静默安装直接算放弃）返回 False }

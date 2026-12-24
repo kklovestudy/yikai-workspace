@@ -102,7 +102,9 @@ $busy = Start-Process "$app\.venv\Scripts\python.exe" -PassThru -WindowStyle Hid
 try {
     Start-Sleep 3
     Set-Content "$app\src\workbench\marker.py" "x = 1"
-    Assert ((Invoke-Setup "busy") -ne 0) "文件被占用时安装没有停下"
+    # 8 是动手之前就停下；5 是复制到一半失败再回滚，那样已经删过旧文件了
+    $code = Invoke-Setup "busy"
+    Assert ($code -eq 8) "文件被占用时安装没有在动手前停下，退出码 $code"
     Assert (Test-Path "$app\src\workbench\marker.py") "停下之前已经删了文件"
     Invoke-Uninstall
     Assert ((Test-Path "$app\src\workbench\marker.py") -and (Test-Path "$app\.venv\installed.txt") -and (Test-Path "$app\unins000.exe")) "文件被占用时卸载没有停下"
