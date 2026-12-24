@@ -14,11 +14,12 @@ from __future__ import annotations
 import calendar
 import math
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
 
+from workbench.calendar import is_trading_day
 from workbench.modules.board.pages import guess_freq
 from workbench.modules.board.signals import js_round
 
@@ -30,8 +31,9 @@ ORIGINAL = "看板原有"
 ADDED = "本次新增"
 TAIL_PCT = 5  # 没有参考线的指标：进入历史最高 / 最低 5% 才提示
 MIN_SAMPLES = 40  # 样本太少时分位没有意义
-# 最新值比看板里最新的日期旧这么多天就不下结论（按频率；季频数据公布本来就晚）
-STALE_DAYS = {"D": 10, "W": 14, "M": 75, "Q": 150}
+# 最新值比看板里最新的日期旧这么多就不下结论（按频率；季频数据公布本来就晚）。
+# 日频按 A 股交易日数，长假休市不算；其余按自然日。
+STALE_DAYS = {"D": 7, "W": 14, "M": 75, "Q": 150}
 UNIT = {"D": "个交易日", "W": "周", "M": "个月", "Q": "个季度"}
 
 
@@ -87,6 +89,14 @@ def _lag(asof: str, d: str) -> int:
     return (date.fromisoformat(_iso(asof)) - date.fromisoformat(_iso(d))).days
 
 
+def _stale(asof: str, d: str, freq: str) -> bool:
+    lag = _lag(asof, d)
+    if freq == "D":
+        start = date.fromisoformat(_iso(d))
+        lag = sum(is_trading_day(start + timedelta(days=k)) for k in range(1, lag + 1))
+    return lag > STALE_DAYS[freq]
+
+
 def _judge(
     base: Check,
     asof: str,
@@ -107,9 +117,8 @@ def _judge(
     base.date = dates[last]
     base.value = fmt(values[last])
     freq = guess_freq([_iso(dates[i]) for i in idx[-MIN_SAMPLES:]])
-    lag = _lag(asof, dates[last])
-    if lag > STALE_DAYS[freq]:
-        base.reason = f"最新值停在 {dates[last]}，比看板最新数据早 {lag} 天"
+    if _stale(asof, dates[last], freq):
+        base.reason = f"最新值停在 {dates[last]}，比看板最新数据早 {_lag(asof, dates[last])} 天"
         return base
     if len(idx) < min_samples:
         base.reason = f"只有 {len(idx)} 个样本，不到 {min_samples} 个"
@@ -261,16 +270,16 @@ def _dividend(d: dict, asof: str) -> Check:
         b2d, b1d, b1u, b2u = (v[k][i] for k in ("band2d", "band1d", "band1u", "band2u"))
         if None in (b2d, b1d, b1u, b2u) or b2u <= b2d:
             return None
-        if sp[i] < b1d:
-            strong = sp[i] < b2d
-            return "opportunity", "strong" if strong else "weak", f"红利资产偏便宜，低于 −{2 if strong else 1}σ"
-        if sp[i] >= b1u:
-            strong = sp[i] >= b2u
-            return "risk", "strong" if strong else "weak", f"红利资产偏贵，高于 +{2 if strong else 1}σ"
+        if sp[i] > b1u:
+            strong = sp[i] > b2u
+            return "opportunity", "strong" if strong else "weak", f"红利资产偏便宜，高于 +{2 if strong else 1}σ"
+        if sp[i] <= b1d:
+            strong = sp[i] <= b2d
+            return "risk", "strong" if strong else "weak", f"红利资产偏贵，低于 −{2 if strong else 1}σ"
         return None
 
     c = Check(id="dividend", title="红利股债收益差", page="style", panel="n5", source=ORIGINAL,
-              rule="10Y 国债收益率 − 中证红利股息率：低于 −1σ 机会（−2σ 强），高于 +1σ 风险（+2σ 强）")
+              rule="中证红利股息率 − 10Y 国债收益率：高于 +1σ 机会（+2σ 强），低于 −1σ 风险（−2σ 强）")
     return _judge(c, asof, v["dates"], sp, zone, lambda x: f"{_sgn(x)}%")
 
 
@@ -325,8 +334,8 @@ def _industries(d: dict, asof: str) -> list[Check]:
         c.date = day
         if not have or day is None:
             c.reason = "没有数值"
-        elif (lag := _lag(asof, day)) > STALE_DAYS["D"]:
-            c.reason = f"最新值停在 {day}，比看板最新数据早 {lag} 天"
+        elif _stale(asof, day, "D"):
+            c.reason = f"最新值停在 {day}，比看板最新数据早 {_lag(asof, day)} 天"
     if hot.reason:
         return out
     if len(order) < 2:

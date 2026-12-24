@@ -83,9 +83,9 @@ def test_quiet_board_has_no_findings():
         (("anchor", "close"), 80.0, "anchor", "opportunity", "strong"),
         (("anchor", "close"), 118.0, "anchor", "risk", "weak"),
         (("anchor", "close"), 121.0, "anchor", "risk", "strong"),
-        (("dividend", "spread"), -1.5, "dividend", "opportunity", "weak"),
-        (("dividend", "spread"), -2.5, "dividend", "opportunity", "strong"),
-        (("dividend", "spread"), 2.0, "dividend", "risk", "strong"),
+        (("dividend", "spread"), 1.5, "dividend", "opportunity", "weak"),
+        (("dividend", "spread"), 2.5, "dividend", "opportunity", "strong"),
+        (("dividend", "spread"), -2.0, "dividend", "risk", "strong"),
         (("sectors", 0, "dev"), 0.15, "sector_0", "risk", "strong"),
         (("sectors", 0, "dev"), -0.15, "sector_0", "opportunity", "strong"),
         (("macro", 0, "series", 0, "values"), 30.0, "erp", "opportunity", "strong"),
@@ -112,7 +112,7 @@ def test_line_crossed(path, value, id_, side, level):
         (("fund", "rolling3y"), 30.0),
         (("rsi_w", "rsi"), 69.99),
         (("anchor", "close"), 117.0),
-        (("dividend", "spread"), -1.0),
+        (("dividend", "spread"), 1.0),
         (("sectors", 0, "dev"), 0.1499),
     ],
 )
@@ -203,3 +203,33 @@ def test_same_result_from_stored_pages(tmp_path):
     # 指标名取自取数表表头，改了名字会全部变成“没有数值”
     macro = {"erp", "liquidity", "house_sales", "house_price", "us_real", "ratio_value", "ratio_growth", "ratio_micro"}
     assert not [c.id for c in f.unjudged if c.id in macro and c.reason == "没有数值"]
+
+
+def _shift(x, delta):
+    """把一份看板里的日期整体平移（月度的 YYYY-MM 不动）。"""
+    if isinstance(x, dict):
+        return {k: _shift(v, delta) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_shift(v, delta) for v in x]
+    if isinstance(x, str) and len(x) == 10 and x[:4] == "2026":
+        return (dt.date.fromisoformat(x) + delta).isoformat()
+    return x
+
+
+def _fund_ending(last: str, asof: str) -> dict:
+    """股债收益差只更新到 last，看板其余数据到 asof。"""
+    d = _shift(_quiet(), dt.date.fromisoformat(asof) - dt.date.fromisoformat(DAYS[-1]))
+    d["fund"]["dates"] = [x for x in d["fund"]["dates"] if x <= last]
+    d["fund"]["rolling3y"] = [5.0] * len(d["fund"]["dates"])
+    return d
+
+
+def test_long_holiday_does_not_make_daily_data_stale():
+    """春节休市：节后首个交易日，晚一天公布的指标停在节前倒数第二天，不算过旧。"""
+    f = compute(_fund_ending("2026-02-12", "2026-02-24"))
+    assert "fund" not in {c.id for c in f.unjudged}
+
+
+def test_daily_data_missing_many_trading_days_is_stale():
+    f = compute(_fund_ending("2026-02-02", "2026-02-24"))
+    assert "早 22 天" in {c.id: c.reason for c in f.unjudged}["fund"]

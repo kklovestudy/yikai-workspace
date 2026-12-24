@@ -62,7 +62,7 @@ target-version = "py312"
 # 原样搬来的 engine.py：计算代码逐字保留以便和原文件 diff，不按本仓库风格改
 # 财务工作台的程序同样逐字保留
 "src/workbench/modules/wb/core/*.py" = ["ALL"]
-"src/workbench/modules/board/engine.py" = ["B023", "BLE001", "F841", "RUF013", "RUF046", "S112"]
+"src/workbench/modules/board/engine.py" = ["B023", "BLE001", "C408", "F841", "PLR0124", "RUF013", "RUF046", "S112"]
 
 [tool.mypy]
 # 先只管行情、财务和量化策略三个模块（算错数影响最大），其余模块按需逐个加进来

@@ -281,10 +281,10 @@ def test_pb_same_basis():
     assert valuation.same_basis(same) == ([(old, 100.0), (new, 100.0)], False)
     ah = [(old, 65.0, "ifind"), (new, 65.0, "ifind"), (new, 100.0, "wind")]
     assert valuation.same_basis(ah) == ([(new, 100.0)], True)
-    # 永续债：没取过的报告期用最近一次的，最早那次之前用最早的
+    # 永续债：没取过的报告期用之前最近一次的；最早那次之前不知道余额，发过的公司这一期不要
     eq = [(D(2019, 12, 31), 100.0), (D(2020, 12, 31), 100.0), (D(2021, 3, 31), 100.0), (D(2021, 12, 31), 100.0)]
     got = valuation.common_equity(eq, {D(2020, 12, 31): 30.0, D(2021, 12, 31): 0.0})
-    assert [v for _, v in got] == [70, 70, 70, 100]
+    assert [v for _, v in got] == [70, 70, 100]
     assert valuation.common_equity(eq, {}) == eq
 
 

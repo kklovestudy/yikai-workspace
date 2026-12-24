@@ -5,7 +5,7 @@ import type { Res } from "./types";
 
 export const BOARD_KEY = ["board"] as const;
 
-export type PageKey = "overview" | "rotation" | "style" | "topic";
+export type PageKey = "overview" | "rotation" | "chips" | "style" | "topic";
 
 export type BoardPageInfo = Omit<Res<"PageInfo">, "key"> & { key: PageKey };
 
@@ -65,7 +65,7 @@ export interface BoardIndex {
 
 export interface Panel {
   id: string;
-  kind: "summary" | "chart" | "table" | "head" | "cards";
+  kind: "summary" | "chart" | "table" | "head" | "cards" | "custom";
   title: string;
   nav: string;
   desc?: string;
@@ -75,7 +75,10 @@ export interface Panel {
   ymodes?: [string, string][];
   leads?: number[];
   half?: boolean;
-  size?: "tall" | "xltall";
+  size?: "tall" | "xltall" | "huge";
+  ylabel?: string;
+  /** 筹码分页里挂到“风格与大类”下面的面板 */
+  tab?: "style";
 }
 
 export interface SeriesCol {

@@ -13,6 +13,8 @@ from workbench.modules.quant import cadence
 
 YI = 1e8
 MIN_COVER = 0.9  # 行情、当期财报至少覆盖在市股票的这个比例，否则多半是只刷新了一部分
+REPORT_ITEMS = {"net_profit_parent": "归母净利", "equity_parent": "归母净资产", "operating_cash_flow": "经营现金流",
+                "revenue": "营收", "capex": "资本开支"}  # 两套规则要用的财报科目
 
 
 class DataMissing(Exception):
@@ -105,12 +107,17 @@ def check_reports(con, date: dt.date) -> None:
     k = due_quarter(date)
     need = [k] + ([k - 1] if k % 4 == 0 else [])
     total = con.execute("select count(*) from security where active").fetchone()[0]
+    if not total:
+        raise DataMissing("财务数据库里没有在市股票，先更新财务数据")
     for q in need:
         end = (pd.Timestamp(q // 4, q % 4 * 3 + 3, 1) + pd.offsets.MonthEnd(0)).date()
-        n = con.execute("select count(distinct f.code) from fin_latest f join security s on s.code = f.code and s.active "
-                        "where f.period = ? and f.item = 'net_profit_parent'", [end]).fetchone()[0]
-        if n < MIN_COVER * total:
-            raise DataMissing(f"该正式调仓了，但 {quarter_text(q)} 财报只有 {n} 只，在市 {total} 只。"
+        n = dict(con.execute(
+            "select f.item, count(distinct f.code) from fin_latest f join security s on s.code = f.code and s.active "
+            "where f.period = ? and f.value is not null and f.item in (select unnest(?)) group by f.item",
+            [end, list(REPORT_ITEMS)]).fetchall())
+        if short := {name: n.get(k, 0) for k, name in REPORT_ITEMS.items() if n.get(k, 0) < MIN_COVER * total}:
+            raise DataMissing(f"该正式调仓了，但 {quarter_text(q)} 财报只有 {min(short.values())} 只"
+                              f"（不够的科目：{'、'.join(short)}），在市 {total} 只。"
                               f"先把取数表的报告期改成 {end} 刷新，更新财务数据后再算")
 
 
@@ -121,6 +128,8 @@ def read_extra(path: Path, need: list[str]) -> pd.DataFrame:
         raise DataMissing(f"补充数据 {path.name} 读不出来", [str(e)[:200]]) from e
     if not set(need) <= set(d.columns):
         raise DataMissing(f"补充数据 {path.name} 应有列：{'、'.join(need)}")
+    if "code" in d.columns:  # 带空格或小写的代码对不上行情，会让该剔除的公司漏掉
+        d["code"] = d["code"].map(lambda c: c.strip().upper() if isinstance(c, str) else c)
     if "period" in need:
         d["period"] = pd.to_datetime(d["period"])
     return d

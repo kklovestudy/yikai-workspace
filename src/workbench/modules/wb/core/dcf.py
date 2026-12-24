@@ -2,7 +2,7 @@
 
 市值 V = Σ_{t=1..3} E_t/(1+r)^(t1+t-1)                     （E1/E2/E3 = 一致预期）
        + Σ_{k=1..N} E_{3+k}/(1+r)^(t1+2+k)                （E3 → L 过渡 N 年）
-       + L/(r-g)/(1+r)^(t1+2+N)                           （稳态永续）
+       + L·(1+g)/(r-g)/(1+r)^(t1+2+N)                     （第 N 年的下一年起稳态永续）
 过渡路径：E3>0 且 V>PV(E1~E3) 时按等比 E_{3+k}=E3·(L/E3)^(k/N)，否则按线性 E3+(L-E3)·k/N（模板同规则）。
 等比情形模板用 7 次牛顿迭代；这里用二分法解到机器精度（收敛时两者一致）。
 """
@@ -28,18 +28,18 @@ def solve_L(V, E1, E2, E3, r, g=0.0, N=7, t1=1):
     L = np.full(V.shape, np.nan)
     # ---- 线性（闭式解）
     a = np.sum((1 - k / N)[None, :] / disc_k, axis=1)
-    b = np.sum((k / N)[None, :] / disc_k, axis=1) + 1 / (r - g) / disc_T
+    b = np.sum((k / N)[None, :] / disc_k, axis=1) + (1 + g) / (r - g) / disc_T
     with np.errstate(invalid="ignore", divide="ignore"):
         L_lin = (rem - E3 * a) / b
     L[lin] = L_lin[lin]
 
-    # ---- 等比：f(x) = E3·[Σ x^k/disc_k + x^N/(r-g)/disc_T] − rem = 0，x>0 单调递增
+    # ---- 等比：f(x) = E3·[Σ x^k/disc_k + x^N·(1+g)/(r-g)/disc_T] − rem = 0，x>0 单调递增
     if geo.any():
         idx = np.where(geo)[0]
         e3, rm, dk, dT, rr, gg = E3[idx], rem[idx], disc_k[idx], disc_T[idx], r[idx], g[idx]
 
         def f(x):
-            return e3 * (np.sum(x[:, None] ** k[None, :] / dk, axis=1) + x ** N / (rr - gg) / dT) - rm
+            return e3 * (np.sum(x[:, None] ** k[None, :] / dk, axis=1) + x ** N * (1 + gg) / (rr - gg) / dT) - rm
 
         lo = np.full(len(idx), 1e-9)
         hi = np.full(len(idx), 2.0)
@@ -73,7 +73,7 @@ def value_check(V, E1, E2, E3, L, mode, r, g=0.0, N=7, t1=1):
     p = path(E3, L, mode, N)
     pv = E1 / (1 + r) ** t1 + E2 / (1 + r) ** (t1 + 1) + E3 / (1 + r) ** (t1 + 2)
     pv += sum(p[i] / (1 + r) ** (t1 + 3 + i) for i in range(N))
-    pv += L / (r - g) / (1 + r) ** (t1 + 2 + N)
+    pv += L * (1 + g) / (r - g) / (1 + r) ** (t1 + 2 + N)
     return pv
 
 
@@ -90,7 +90,8 @@ def narrative(le3, e0, e1, mode, thresholds):
         return ""
     if mode == "lin" or le3 is None or not np.isfinite(le3):
         return "亏损/特殊（单独建模）"
-    if not (np.isfinite(e0) and e0 > 0) or not (np.isfinite(e1) and e1 > 0):
+    # e0 为空是还没有基准年年报（新股），不等于亏损
+    if (np.isfinite(e0) and e0 <= 0) or not (np.isfinite(e1) and e1 > 0):
         return "困境反转（当前亏损）"
     i = int(np.searchsorted(np.asarray(thresholds), le3, side="right"))
     return names[i]

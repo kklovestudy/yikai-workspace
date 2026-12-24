@@ -3,7 +3,7 @@
 // “研究”标签是研究知识库的公司档案（M3，Obsidian 一页纸 + 边际变化）。
 // 从名单进来时有“返回列表”和上一只 / 下一只（快捷键 [ ]）。行情与当日估值来自公网取数（mkt.*），
 // 港股按 HKD/CNY 把人民币 EPS 换成港元算 PE；“研究”标签下面列出文档库里这家公司的纪要与研报。股票池在后续版本接入。
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, useLayoutEffect } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useStock, type Pivot, type Row, type StockPayload } from "../api/fin";
@@ -51,7 +51,8 @@ export function Stock() {
     const n = inCtx.codes[idx + d];
     if (n) nav(`/stock/${encodeURIComponent(n)}`);
   };
-  useEffect(() => {
+  // 要和画面同一拍换监听：用 useEffect 会有一瞬间页面已是新股票、按键还按上一只算
+  useLayoutEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
