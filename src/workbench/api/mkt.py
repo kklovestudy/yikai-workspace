@@ -23,7 +23,7 @@ from workbench.modules.mkt.codes import CodeError, normalize
 from workbench.modules.mkt.pipeline import TASK_TYPE, universe
 from workbench.modules.mkt.views import MktData, status, stock_quote
 from workbench.tasks.manager import RunInfo, TaskConflict, TaskError
-from workbench.workspace import WATCH_GROUPS, MktConfig
+from workbench.workspace import WATCH_GROUPS, MktConfig, WorkspaceConfig
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -55,11 +55,12 @@ def get_settings(state: StateDep) -> MktConfig:
 def put_settings(body: MktConfig, tasks: TasksDep, state: StateDep) -> MktConfig:
     _ws(state)
     codes = list(dict.fromkeys(_codes(body.watchlist)))
-    # 分组以已存的为准：页面打开后可能又在别处改过，这里只清掉移出自选的
-    saved = state.workspace.config.mkt.groups
-    groups = {c: saved[c] for c in codes if c in saved}
-    cfg = state.workspace.config.model_copy(update={"mkt": body.model_copy(update={"watchlist": codes, "groups": groups})})
-    state.update_workspace(cfg)
+    def change(cur: WorkspaceConfig) -> WorkspaceConfig:
+        # 分组以已存的为准：页面打开后可能又在别处改过，这里只清掉移出自选的
+        groups = {c: cur.mkt.groups[c] for c in codes if c in cur.mkt.groups}
+        return cur.model_copy(update={"mkt": body.model_copy(update={"watchlist": codes, "groups": groups})})
+
+    cfg = state.patch_workspace(change)
     _export(tasks, state)
     return cfg.mkt
 

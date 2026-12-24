@@ -786,7 +786,6 @@ class Profile(RatingBase, PriceInfo):
     ticker_raw: str
     folder_code: str
     coverage_level_raw: str
-    sections_json: str
     target_low: float | None
     target_high: float | None
     path_marginal: str

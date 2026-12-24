@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 from dataclasses import asdict
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -58,6 +59,17 @@ def read_table(store, ds: str, cols: list[str]) -> pd.DataFrame:
     return pd.DataFrame(columns=cols)
 
 
+def read_snapshot(path: str) -> pd.DataFrame:
+    """读版本目录里的表，文件没变就用上次读的。调用方不要原地修改返回的表。"""
+    st = Path(path).stat()
+    return _read_cached(path, st.st_size, st.st_mtime_ns)
+
+
+@lru_cache(maxsize=8)
+def _read_cached(path: str, size: int, mtime_ns: int) -> pd.DataFrame:
+    return pd.read_parquet(path)
+
+
 def _mkt_config(workspace: Path | None):
     from workbench.workspace import MktConfig, load_workspace
 
@@ -77,7 +89,7 @@ def kb_coverage(store, workspace: Path | None) -> list[str]:
     if not p:
         return []
     try:
-        comp = pd.read_parquet(p / DATA_FILE)
+        comp = read_snapshot(str(p / DATA_FILE))
     except Exception:  # noqa: BLE001
         return []
     levels = set(settings_from(workspace).pending_levels)
@@ -86,7 +98,7 @@ def kb_coverage(store, workspace: Path | None) -> list[str]:
     mp = store.current_path("ref.security_master")
     if mp and codes:
         try:
-            m = pd.read_parquet(mp / DATA_FILE)
+            m = read_snapshot(str(mp / DATA_FILE))
             pairs = m[m["company_id"].isin(codes) | m["code"].isin(codes)]
             codes += [c for c in pairs["code"].tolist() if c]
             codes += [c for c in pairs["hk_code"].tolist() if isinstance(c, str) and c]
@@ -275,15 +287,21 @@ def mkt_fetch(ctx, sources: Sources | None = None) -> None:
             continue
         new_bars += [{**asdict(x), "currency": s.currency, "fetched_at": fetched_at} for x in bars]
         filled += len(bars)
-        if gaps.settled(b, now.date()):
-            got_days = {x.date for x in bars}
-            rest = gaps.find(s.code, sorted({*have[s.code], *got_days}), no_bar.get(s.code, []))
-            no_bar.setdefault(s.code, []).extend([x, y] for x, y in rest if a <= x and y <= b)
+        rest = [[x, y] for x, y in gaps.find(s.code, sorted({*have[s.code], *(x.date for x in bars)}),
+                                             no_bar.get(s.code, [])) if a <= x and y <= b]
+        if bars and errs and not all("没有返回" in e for e in errs):
+            # 前面的来源出错、备源只回了一部分：剩下的日子不能当成停牌记下来，下次再试
+            left.setdefault(s.code, []).extend(rest)
+            if rest:
+                ctx.log(f"{s.code} {a}～{b} 缺口只补回一部分（{bars[0].source}）：{'；'.join(errs)}", "warn")
+        elif gaps.settled(b, now.date()):
+            no_bar.setdefault(s.code, []).extend(rest)
     if todo:
         ctx.log(f"日线中间缺 {len(todo)} 段，补回 {filled} 行")
     if pull:  # 临时拉取只更新拉取的那几只
         left = {**{c: v for c, v in was_gaps.items() if c not in want}, **left}
     no_bar = {c: v for c, v in no_bar.items() if v}
+    left = {c: v for c, v in left.items() if v}
     gaps_changed = no_bar != was_no_bar or left != was_gaps
 
     # ---------------- 当日估值

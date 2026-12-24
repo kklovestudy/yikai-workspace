@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from workbench.calendar import is_trading_day
+from workbench.calendar import expiry_notice, is_trading_day
 from workbench.modules.board import engine
 from workbench.modules.board.pages import CHIPS_PAGE, PageOutput, split_payload
 from workbench.modules.board.signals import compute as compute_signals
@@ -88,6 +88,9 @@ def board_build(ctx) -> None:
         raise TaskBlocked("本机没有登记看板取数表，或文件不存在")
     today = dt.date.today()
     ctx.log(f"今天 {today}（{'交易日' if is_trading_day(today) else '非交易日'}）")
+    notice = expiry_notice(today)
+    if notice:
+        ctx.log(notice, "warn")
 
     ctx.progress(3, "检查文件是否被 Excel 占用")
     busy = check_excel_busy(path)
@@ -179,6 +182,7 @@ def board_build(ctx) -> None:
     ctx.set_summary(
         f"{len(pages)} 个分页已生成 · 数据截至 {asof}"
         + (f" · {len(warnings)} 条警告待确认" if warnings else "")
+        + (f" · {notice}" if notice else "")
     )
     ctx.progress(100, "完成")
 

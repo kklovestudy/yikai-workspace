@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from workbench.datasets.store import (
     StagedVersion,
     _switch_body,
 )
+from workbench.utils.fileio import atomic_write_text
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ class RoutedStore:
         self.staging_ttl = shared.staging_ttl
         self.root = shared.root
         self._seeded = False
+        self._seed_lock = threading.Lock()
 
     # ---------------------------------------------------------------- 分流
     def _for(self, dataset_id: str) -> DatasetStore:
@@ -52,21 +55,35 @@ class RoutedStore:
     def _seed(self) -> None:
         if self._seeded:
             return
-        self._seeded = True
-        for ds in self.shared.dataset_ids():
-            if not is_local(ds) or ds in self.local.dataset_ids():
-                continue
-            v = self.shared.current_version(ds)
-            if not v:
-                continue
-            try:
-                dst = self.local.root / ds
-                (dst / v).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(self.shared.root / ds / v, dst / v)
-                (dst / CURRENT).write_text(_switch_body(v, None, "migrate"), encoding="utf-8")
-                log.info("行情数据集 %s 从工作区迁到本机环境目录（版本 %s）", ds, v)
-            except OSError as e:
-                log.warning("迁移 %s 到本机环境目录失败，将重新取数：%s", ds, e)
+        with self._seed_lock:  # 后来的请求等复制完再读，不能把复制到一半当成“没有数据”
+            if self._seeded:
+                return
+            for ds in self.shared.dataset_ids():
+                if is_local(ds):
+                    self._migrate(ds)
+            self._seeded = True
+
+    def _migrate(self, ds: str) -> None:
+        """本机仓库里还没有这个数据集时，把工作区那份的当前版本复制过来。
+
+        先复制到临时目录再改名：复制到一半进程没了，下次重来，不会留下半个版本冒充完整的。"""
+        local = self.local
+        v = self.shared.current_version(ds)
+        if not v or local.current_version(ds) or local.versions(ds) or local.staged(ds):
+            return
+        dst = local.root / ds
+        tmp = dst / f".{v}.tmp"
+        try:
+            dst.mkdir(parents=True, exist_ok=True)
+            for p in (tmp, dst / v):  # 上次没复制完的
+                if p.exists():
+                    shutil.rmtree(p)
+            shutil.copytree(self.shared.root / ds / v, tmp)
+            tmp.rename(dst / v)
+            atomic_write_text(dst / CURRENT, _switch_body(v, None, "migrate"))
+            log.info("行情数据集 %s 从工作区迁到本机环境目录（版本 %s）", ds, v)
+        except OSError as e:
+            log.warning("迁移 %s 到本机环境目录失败，将重新取数：%s", ds, e)
 
     def legacy_shared(self) -> list[str]:
         """工作区里已不再读取的旧 mkt.* 目录。"""

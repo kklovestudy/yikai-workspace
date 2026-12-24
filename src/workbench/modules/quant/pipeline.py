@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from workbench.calendar import expiry_notice
 from workbench.modules.fin.contract import DATA_FILE
 from workbench.modules.quant import cadence, fcf, pbroe, source
 from workbench.modules.quant.contract import INFO_FILE, PREFIX, SCHEMA_VERSION, compare, validate
@@ -118,6 +119,9 @@ def quant_compute(ctx) -> None:
     from workbench.tasks import TaskBlocked
 
     now = dt.datetime.now().astimezone()
+    notice = expiry_notice(now.date())  # 调仓日按交易日历算，表快用完时要说
+    if notice:
+        ctx.log(notice, "warn")
     old_root = ctx.source_path(OLD_SOURCE)
     done, failed = [], []
     try:
@@ -159,7 +163,7 @@ def quant_compute(ctx) -> None:
                            + (f"，观察 {n} 只" if (n := s.count("观察")) else ""),
                    extra={"label": info["name"], "source": {"logical_name": "finance_db"}, "columns": columns})
     ctx.set_summary("；".join([*(f"{s.info['name']} 行情 {s.info['data_date']}（{s.info['kind']}），入选 {s.selected} 只"
-                                for s, _ in done), *failed]))
+                                for s, _ in done), *failed, *([notice] if notice else [])]))
     ctx.progress(100, "完成")
 
 
