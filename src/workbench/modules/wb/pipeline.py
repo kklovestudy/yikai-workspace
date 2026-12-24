@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,9 +105,8 @@ def _find_wind(source_path, lay: Layout) -> list[Path]:
 
 def _wind_name(p: Path, paired: bool) -> str:
     """按里面有哪些页认出是哪一份，改过文件名也认得。"""
-    book = openpyxl.load_workbook(p, read_only=True)
-    pages = set(book.sheetnames)
-    book.close()
+    with closing(openpyxl.load_workbook(p, read_only=True)) as book:
+        pages = set(book.sheetnames)
     fin, daily = bool(pages & {"财务", "财务-年报"}), bool(pages & {"一致预期", "行情"})
     if fin and not daily:
         return WIND_FIN

@@ -18,15 +18,17 @@ class Fake:
         self.calls: list[tuple[str, dict]] = []
         self.fail_after: int | None = None
         self.hk_down = False
+        self.glitches: list[tuple[int, str]] = []  # 依次顶替正常回答的（HTTP 状态码, 正文）
+        self.no_l2 = False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *a) -> None:
                 pass
 
-            def _send(self, body: str, kind: str) -> None:
+            def _send(self, body: str, kind: str, status: int = 0) -> None:
                 raw = body.encode()
-                self.send_response(500 if fake.hk_down and kind == "text/html" else 200)
+                self.send_response(status or (500 if fake.hk_down and kind == "text/html" else 200))
                 self.send_header("Content-Type", f"{kind}; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -40,6 +42,9 @@ class Fake:
                 if self.path == "/hk":
                     return self._send("" if fake.hk_down else fake.hk_page(raw), "text/html")
                 name = self.path.rsplit("/", 1)[-1]
+                if fake.glitches:
+                    status, text = fake.glitches.pop(0)
+                    return self._send(text, "application/json", status)
                 body = json.loads(raw) if raw else {}
                 self._send(json.dumps(fake.answer(name, body), ensure_ascii=False), "application/json")
 
@@ -71,6 +76,8 @@ class Fake:
             return {"errorcode": 0, "tables": [{"table": {"p03291_f002": list(STOCKS), "p03291_f004": [v[0] for v in STOCKS.values()]}}]}
         if name == "basic_data_service":
             codes = body["codes"].split(",")
+            if self.no_l2 and body["indipara"][0]["indiparams"][:1] == ["2"]:
+                return {"errorcode": 0, "tables": [{"thscode": c, "table": {"ths_the_sw_industry_stock": [None]}} for c in codes]}
             return {"errorcode": 0, "tables": [{"thscode": c, "table": {i["indicator"]: [self.value(c, i)] for i in body["indipara"]}} for c in codes]}
         assert name == "smart_stock_picking", name
         return {"errorcode": 0, "tables": [{"table": self.pick(body["searchstring"])}]}

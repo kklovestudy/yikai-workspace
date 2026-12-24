@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
+from contextlib import closing
 from pathlib import Path
 
 import openpyxl
@@ -99,9 +100,8 @@ def _hist_cols():
 def _amount_days(path: Path) -> int:
     """成交额的天数：重建时沿用旧表里填的，没有才用默认值。"""
     if path.exists():
-        wb = openpyxl.load_workbook(path, read_only=True)
-        rows = list(wb["行情"].iter_rows(min_row=2, max_row=5, values_only=True)) if "行情" in wb.sheetnames else []
-        wb.close()
+        with closing(openpyxl.load_workbook(path, read_only=True)) as wb:
+            rows = list(wb["行情"].iter_rows(min_row=2, max_row=5, values_only=True)) if "行情" in wb.sheetnames else []
         if len(rows) == 4 and "mkt:amount_nd" in rows[3]:
             n = rows[0][rows[3].index("mkt:amount_nd")]
             if isinstance(n, (int, float)) and n >= 1:
@@ -111,15 +111,14 @@ def _amount_days(path: Path) -> int:
 
 def missing_columns(path: Path, params) -> list[str]:
     """手上的取数表还没有的列（程序新增指标后靠它触发重建）。"""
-    wb = openpyxl.load_workbook(path, read_only=True)
     want = {"行情": _mkt_cols(getattr(params, "wind_override", {})), "财务": _fin_cols(),
             "财务-年报": _hist_cols()}
     out = []
-    for title, cols in want.items():
-        if title in wb.sheetnames:
-            row = next(wb[title].iter_rows(min_row=5, max_row=5, values_only=True), ())
-            out += [cn for key, cn, _, _ in cols if key not in row]
-    wb.close()
+    with closing(openpyxl.load_workbook(path, read_only=True)) as wb:
+        for title, cols in want.items():
+            if title in wb.sheetnames:
+                row = next(wb[title].iter_rows(min_row=5, max_row=5, values_only=True), ())
+                out += [cn for key, cn, _, _ in cols if key not in row]
     return out
 
 
@@ -320,7 +319,11 @@ def _auto_scale_money(s: pd.Series) -> pd.Series:
 
 def import_workbench_template(con, path: Path, source_file: str) -> dict:
     """导入《Wind取数表.xlsx》（任何一张表都可以单独导入；空表/未刷新的表自动跳过）。"""
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    with closing(openpyxl.load_workbook(path, data_only=True, read_only=True)) as wb:
+        return _import_template(con, wb, source_file)
+
+
+def _import_template(con, wb, source_file: str) -> dict:
     now = dt.datetime.now()
     out = {}
     for title in ("一致预期", "行情", "财务", "财务-年报"):
@@ -504,7 +507,11 @@ CN_TO_MKT = {"总市值": "market_cap", "总市值2": "market_cap", "股息率":
 def import_wind_export(con, path: Path, source_file: str) -> dict:
     """导入任意 Wind 导出/插件表：识别含“[报表年度]/[报告期]/[交易日期]/[截止日期]”参数的表头。
     支持：邹佩轩模板《全部A股-万得90天前瞻预测》、Wind 数据浏览器导出的财务/行情表。"""
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    with closing(openpyxl.load_workbook(path, data_only=True, read_only=True)) as wb:
+        return _import_export(con, wb, source_file)
+
+
+def _import_export(con, wb, source_file: str) -> dict:
     now = dt.datetime.now()
     out = {}
     for ws in wb.worksheets:

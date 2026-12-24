@@ -251,7 +251,10 @@ def cmd_chip(args):
     p = load_params()
     with db.connect() as con:
         _p("筹码结构：港交所南向持股 → 标的池 → 前十大流通股东（iFinD）→ 重算结构 …")
-        st = chip.update(con, p, progress=_p, periods=getattr(args, "quarters", 0) or None)
+        import time
+        limit = getattr(args, "max_seconds", 0)
+        st = chip.update(con, p, progress=_p, periods=getattr(args, "quarters", 0) or None,
+                         deadline=time.time() + limit if limit else None)
         _p(f"完成：{st}")
         if not getattr(args, "no_build", False):
             _p("刷新工作台 …")
@@ -291,6 +294,7 @@ def main(argv=None):
     ps.set_defaults(fn=cmd_pbroe_seed)
     ch = sub.add_parser("chip-update", help="筹码结构更新（iFinD + 港交所），可重复运行补缺")
     ch.add_argument("--quarters", type=int, default=0)
+    ch.add_argument("--max-seconds", type=int, default=0)
     ch.add_argument("--no-build", action="store_true")
     ch.set_defaults(fn=cmd_chip)
     r = sub.add_parser("report", help="个股/产业链 HTML 报告")

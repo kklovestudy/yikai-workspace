@@ -22,7 +22,7 @@ def main(argv: list[str]) -> int:
     if mode in ("report", "export", "params"):
         return {"report": _report, "export": _export, "params": _params}[mode](json.loads(rest[0]))
     if mode == "chip":
-        cli.main(["chip-update", "--no-build"])
+        cli.main(["chip-update", "--no-build", "--max-seconds", str(json.loads(rest[0])["seconds"])])
     elif mode == "pbroe":
         return _pbroe(json.loads(rest[0]))
     else:

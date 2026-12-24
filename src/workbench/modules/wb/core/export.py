@@ -34,7 +34,7 @@ def _resolve(con, target: str) -> str:
 
 
 def _write(sheets: dict, name: str):
-    out = paths.EXPORTS / f"{name}_{dt.datetime.now():%Y%m%d_%H%M}.xlsx"
+    out = paths.EXPORTS / f"{paths.file_name(name)}_{dt.datetime.now():%Y%m%d_%H%M}.xlsx"
     with pd.ExcelWriter(out, engine="openpyxl") as xw:
         for title, df in sheets.items():
             df.to_excel(xw, sheet_name=title[:31], index=False)

@@ -10,8 +10,8 @@ from pathlib import Path
 def reveal(path: Path) -> tuple[bool, str]:
     try:
         if sys.platform == "win32":
-            # explorer 定位成功时也常返回 1，不看返回码
-            subprocess.Popen(["explorer", f"/select,{path}"])
+            # explorer 按逗号拆参数，只给路径加引号（Windows 路径里不会有引号）；定位成功时也常返回 1，不看返回码
+            subprocess.Popen(f'explorer /select,"{path}"')
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(path)])
         else:

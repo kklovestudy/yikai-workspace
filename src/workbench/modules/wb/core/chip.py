@@ -124,12 +124,14 @@ def _clean_cols(x: pd.DataFrame) -> pd.DataFrame:
 
 def _wc(cl, q: str) -> pd.DataFrame | None:
     """智能选股；无数据返回空表，网络/接口异常返回 None（调用方重试）。"""
-    from .ifind_bootstrap import IFinDError
+    from .ifind_bootstrap import IFinDError, IFinDUnreachable
     for i in range(3):
         try:
             d = cl.post("smart_stock_picking", {"searchstring": q, "searchtype": "stock"})
             t = (d.get("tables") or [{}])[0].get("table", {})
             return _clean_cols(pd.DataFrame(t)) if t else pd.DataFrame()
+        except IFinDUnreachable:
+            return None
         except IFinDError as e:
             if "no data" in str(e).lower() or "-4001" in str(e):
                 return pd.DataFrame()
@@ -139,13 +141,21 @@ def _wc(cl, q: str) -> pd.DataFrame | None:
     return None
 
 
-def _cascade(cl, codes, make_q, sizes=(40, 10, 1), progress=None):
-    """按代码分批查询；缺失的代码逐层缩小批量重查（智能选股批量查询偶尔漏股）。"""
+def _cascade(cl, codes, make_q, sizes=(40, 10, 1), progress=None, failed: set | None = None):
+    """按代码分批查询；缺失的代码逐层缩小批量重查（智能选股批量查询偶尔漏股）。
+
+    failed：收集最后一次查询没成功的代码（断网、接口报错），它们不算“没有数据”。
+    """
+    errored: set = set()
     got, todo = [], list(codes)
     for bs in sizes:
         for i in range(0, len(todo), bs):
             b = todo[i:i + bs]
             x = _wc(cl, make_q(b))
+            if x is None:
+                errored.update(b)
+            else:
+                errored.difference_update(b)
             if x is not None and len(x) and "股票代码" in x:
                 got.append(x[x["股票代码"].isin(b)])
             time.sleep(0.12)
@@ -155,26 +165,33 @@ def _cascade(cl, codes, make_q, sizes=(40, 10, 1), progress=None):
             break
         if progress:
             progress(f"      · 补查 {len(todo)} 只")
+    if failed is not None:
+        failed.update(errored & set(todo))
     return (pd.concat(got, ignore_index=True) if got else pd.DataFrame()), todo
 
 
 def fetch_a_period(cl, con, period: dt.date, codes: list[str], progress=print) -> dict:
     D = period.strftime("%Y%m%d")
     tail = f" 十大流通股东名称[{D}] 十大流通股东持股比例[{D}] 十大流通股东类型[{D}]"
-    h, miss = _cascade(cl, codes, lambda b: " ".join(b) + tail, progress=progress)
+    bad, bad2 = set(), set()
+    h, miss = _cascade(cl, codes, lambda b: " ".join(b) + tail, progress=progress, failed=bad)
     a, miss2 = _cascade(cl, codes, lambda b: " ".join(b) + f" 陆股通持股占流通a股比[{D}] 基金持股占流通股比例[{D}] "
-                        f"保险持股占流通股比例[{D}] 总股本[{D}] 流通A股[{D}] 香港上市股[{D}]", sizes=(100, 25, 5))
-    return save_a_period(con, period, codes, h, miss, a, miss2)
+                        f"保险持股占流通股比例[{D}] 总股本[{D}] 流通A股[{D}] 香港上市股[{D}]", sizes=(100, 25, 5), failed=bad2)
+    if bad or bad2:
+        progress(f"   ⚠ {period} 有 {len(bad | bad2)} 只没查成，下次再查")
+    # 没查成的不记进缺失清单：记了以后，旧报告期就再也不查它们
+    return save_a_period(con, period, codes, h, miss, a, miss2, failed=bad, failed2=bad2)
 
 
-def save_a_period(con, period, codes, h, miss, a, miss2) -> dict:
+def save_a_period(con, period, codes, h, miss, a, miss2, failed=(), failed2=()) -> dict:
     now = dt.datetime.now()
     if len(h):
         h = h.rename(columns={"股票代码": "code", "流通股东排名": "rank", "流通股东名称": "holder", "流通股东类型": "holder_type",
                               "流通股东持股数量": "shares", "流通股东持股比例": "pct_total", "流通股东持股市值": "mv",
                               "流通股东持股状态": "status"})
+        h["rank"] = pd.to_numeric(h["rank"], errors="coerce")  # 缺的位置 iFinD 给 "-"
         h = h.dropna(subset=["rank", "holder"])
-        h["rank"] = h["rank"].astype(float).astype(int)
+        h["rank"] = h["rank"].astype(int)
         h = h.drop_duplicates(["code", "rank"])
         h["category"] = [classify(n, p) for n, p in zip(h["holder"], pd.to_numeric(h["pct_total"], errors="coerce"))]
         h = h.assign(period=period, source="ifind_wc", fetched_at=now)[
@@ -182,11 +199,11 @@ def save_a_period(con, period, codes, h, miss, a, miss2) -> dict:
              "source", "fetched_at"]]
         for c in ("shares", "pct_total", "mv"):
             h[c] = pd.to_numeric(h[c], errors="coerce")
-        with con.transaction():
-            con.execute("delete from chip_holder where period=? and code in (select unnest(?))", [period, h["code"].unique().tolist()])
-            db.upsert_df(con, "chip_holder", h, ["code", "period", "rank"])
-    con.execute("insert or replace into chip_fetch_log values (?,?,?,?,?,?)",
-                [period, "holder", len(codes), len(codes) - len(miss), ",".join(miss[:2000]), now])
+        if len(h):
+            with con.transaction():
+                con.execute("delete from chip_holder where period=? and code in (select unnest(?))", [period, h["code"].unique().tolist()])
+                db.upsert_df(con, "chip_holder", h, ["code", "period", "rank"])
+    _log_fetch(con, period, "holder", codes, miss, failed, now)
     n_agg = 0
     if len(a):
         ren = {"陆股通持股占流通a股比": "lgt_pct_floatA", "基金持股占流通股比例": "fund_pct_float",
@@ -200,9 +217,19 @@ def save_a_period(con, period, codes, h, miss, a, miss2) -> dict:
         lg = lg.dropna(subset=["value"]).drop_duplicates(["code", "item"])
         lg = lg.assign(period=period, source="ifind_wc", fetched_at=now)[["code", "period", "item", "value", "source", "fetched_at"]]
         n_agg = db.upsert_df(con, "chip_agg", lg, ["code", "period", "item"])
-    con.execute("insert or replace into chip_fetch_log values (?,?,?,?,?,?)",
-                [period, "agg", len(codes), len(codes) - len(miss2), ",".join(miss2[:2000]), now])
+    _log_fetch(con, period, "agg", codes, miss2, failed2, now)
     return {"明细": int(h["code"].nunique()) if len(h) else 0, "缺明细": len(miss), "汇总行": n_agg}
+
+
+def _log_fetch(con, period, kind: str, codes, miss, failed, now):
+    """缺失清单只记查到了、确实没有数据的；这次没查或没查成的，原来怎么记还怎么记。
+
+    n_target、n_got 是这一次的。
+    """
+    old = con.execute("select missing from chip_fetch_log where period=? and kind=?", [period, kind]).fetchone()
+    keep = set(((old and old[0]) or "").split(",")) - (set(codes) - set(failed)) - {""}
+    con.execute("insert or replace into chip_fetch_log values (?,?,?,?,?,?)",
+                [period, kind, len(codes), len(codes) - len(miss), ",".join(sorted(keep | (set(miss) - set(failed)))), now])
 
 
 # ------------------------------------------------------------------ 标的池
@@ -226,7 +253,7 @@ def build_universe(cl, con, p, hk_rows: pd.DataFrame | None, progress=print) -> 
     if x is None or not len(x):
         raise RuntimeError("iFinD 没有返回 A 股市值池，稍后再试")
     ua = x.rename(columns={"股票代码": "code", "股票简称": "name", "总市值": "mcap"})[["code", "name", "mcap"]]
-    ua = ua[~ua["code"].str.endswith(".BJ")]
+    ua = ua[~ua["code"].str.endswith(".BJ")].assign(mcap=lambda d: pd.to_numeric(d["mcap"], errors="coerce"))
     # 全A公司全称（AH 配对）
     d = cl.post("data_pool", {"reportname": "p03291", "functionpara": {"date": D, "blockname": ALL_A_BLOCK,
                                                                        "iv_type": "allcontract"},
@@ -286,6 +313,13 @@ def build_universe(cl, con, p, hk_rows: pd.DataFrame | None, progress=print) -> 
 
 
 # ------------------------------------------------------------------ 港交所南向持股
+def _cell(text: str) -> float | None:
+    try:
+        return float(text.replace(",", "").replace("%", ""))
+    except ValueError:  # "-"、空白
+        return None
+
+
 def hkex_southbound(date: dt.date, session=None) -> pd.DataFrame:
     """港交所披露易：沪港通及深港通持股纪录（南向，港股）。只保留近 12 个月。"""
     import requests
@@ -341,9 +375,10 @@ def hkex_southbound(date: dt.date, session=None) -> pd.DataFrame:
         v = [re.sub(r"^[^:：]*[:：]\s*", "", x).strip() for x in r]
         if not v[0].isdigit():
             continue
-        out.append({"hk_code": f"{int(v[0]):04d}.HK", "name": v[1],
-                    "shares": float(v[2].replace(",", "") or 0),
-                    "pct_issued": float(v[3].replace("%", "")) if v[3].replace("%", "") else None})
+        shares, pct = _cell(v[2]), _cell(v[3])
+        if shares is None and pct is None:
+            continue
+        out.append({"hk_code": f"{int(v[0]):04d}.HK", "name": v[1], "shares": shares, "pct_issued": pct})
     df = pd.DataFrame(out)
     df["trade_date"] = dt.datetime.strptime(shown.group(1), "%Y/%m/%d").date() if shown else date
     return df
@@ -375,7 +410,7 @@ def rebuild_struct(con) -> int:
         return 0
     h = con.execute("select code, period, category, pct_total, holder from chip_holder").df()
     ag = con.execute("select code, period, item, value from chip_agg").df()
-    sb = con.execute("select hk_code, trade_date, shares, pct_issued from chip_south").df()
+    sb = con.execute("select hk_code, trade_date, shares, pct_issued from chip_south order by hk_code, trade_date").df()
     agw = ag.pivot_table(index=["code", "period"], columns="item", values="value", aggfunc="last") if len(ag) else pd.DataFrame()
     rows = []
     # --- A股端
@@ -425,7 +460,7 @@ def rebuild_struct(con) -> int:
                     code = r["code"]
                     ts = _asof_val(tot, code, qe)
                     hs = _asof_val(hsh, code, qe)
-                    if not ts:
+                    if not ts or pd.isna(x["shares"]):
                         continue
                     rows.append((code, qe, "南向", x["shares"] / ts * 100, d, "港交所南向÷总股本"))
                     if hs:
@@ -488,14 +523,14 @@ def summary(con, p) -> dict:
         cur, chg, per = {}, {}, {}
         for c in FUND_CATS + OTHER_CATS:
             sc = s[s["category"] == c].sort_values("period")
-            if not len(sc):
+            if not len(sc) or pd.isna(sc["pct_total"].iloc[-1]):
                 continue
             cur[c] = sc["pct_total"].iloc[-1]
             per[c] = sc["period"].iloc[-1].date()
             if len(sc) >= 2:
                 prev_q = _prev_q(per[c])
                 pv = sc[sc["period"] == pd.Timestamp(prev_q)]
-                if len(pv):
+                if len(pv) and pd.notna(pv["pct_total"].iloc[0]):
                     chg[c] = cur[c] - pv["pct_total"].iloc[0]
         for c in FUND_CATS + OTHER_CATS:
             row[c] = cur.get(c)
@@ -529,6 +564,9 @@ def summary(con, p) -> dict:
                 row["边际变动"] = mc[k]
         out.append(row)
     ov = pd.DataFrame(out)
+    for c in ("主导资金", "主导占比", "第二大", "边际资金", "边际方向", "边际变动", "其他明显变动"):
+        if c not in ov:  # 全库都没有某一项时（还没取到前十大、只有一个季度），读取方照样按列名取
+            ov[c] = None
     holders = con.execute("""select h.* from chip_holder h join (select code, max(period) p from chip_holder group by code) x
                              on h.code=x.code and h.period=x.p order by h.code, h.rank""").df()
     south = con.execute("select * from chip_south order by hk_code, trade_date").df()
@@ -542,8 +580,11 @@ def _prev_q(q: dt.date) -> dt.date:
 
 
 # ------------------------------------------------------------------ 更新入口（筹码结构页“更新筹码数据”）
-def update(con, p, progress=print, periods: int | None = None) -> dict:
-    """iFinD + 港交所：刷新标的池，补齐近 N 个季度的前十大流通股东与汇总字段，抓南向持股，重算结构。可重复运行。"""
+def update(con, p, progress=print, periods: int | None = None, deadline: float | None = None) -> dict:
+    """iFinD + 港交所：刷新标的池，补齐近 N 个季度的前十大流通股东与汇总字段，抓南向持股，重算结构。可重复运行。
+
+    deadline：过了这个时刻不再取下一个报告期，已经取到的照样算进结构。
+    """
     import requests
     from .ifind_bootstrap import Client
     from .wind import _latest_report_period
@@ -555,7 +596,9 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
     progress("① 港交所南向持股 …")
     sess = requests.Session()
     have = {r[0] for r in con.execute("select distinct trade_date from chip_south").fetchall()}
-    dates = [q for q in quarter_ends(today - dt.timedelta(days=362), today) if q not in have] + [today]
+    # 季末是周末或假日时，港交所给的是前一交易日，光看 chip_south 认不出已经取过
+    fetched = {r[0] for r in con.execute("select period from chip_fetch_log where kind='south'").fetchall()}
+    dates = [q for q in quarter_ends(today - dt.timedelta(days=362), today) if q not in have | fetched] + [today]
     latest_df = None
     for d in dates:
         try:
@@ -563,6 +606,11 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
             n = save_south(con, df)
             if not n:
                 raise RuntimeError("港交所没有返回数据")
+            shown = df["trade_date"].iloc[0]
+            # 过了几天、给的又确实是季末前后的日子，才记成取过
+            if d != today and (today - d).days >= 3 and 0 <= (d - shown).days <= 10:
+                con.execute("insert or replace into chip_fetch_log values (?,?,?,?,?,?)",
+                            [d, "south", n, n, "", dt.datetime.now()])
             progress(f"   {df['trade_date'].iloc[0] if len(df) else d}：{n} 只")
             if d == today:
                 latest_df = df
@@ -579,7 +627,7 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
     # 3) A股前十大流通股东：近 N 个报告期；已拉过且无缺失的跳过，有缺失的只补缺失
     last = _latest_report_period(today)
     qs = quarter_ends(dt.date(last.year - (n_q // 4) - 1, 1, 1), last)[-n_q:]
-    stats = {}
+    stats, late = {}, 0
     recent = set(qs[-2:])                # 最近两个报告期：缺失的每次更新都重试（iFinD 季报明细常常滞后补齐）
     logged = {r[0] for r in con.execute("select period from chip_fetch_log where kind='holder'").fetchall()}
     for q in reversed(qs):
@@ -592,11 +640,16 @@ def update(con, p, progress=print, periods: int | None = None) -> dict:
             need = [c for c in need if c not in miss_old and c not in tried]     # 只补新进入标的池的股票
         if not need:
             continue
+        if deadline and time.time() > deadline:  # 不在一个报告期中途停：没查到的会被记成缺失
+            late += 1
+            continue
         progress(f"③ {q} 前十大流通股东：{len(need)} 只")
         stats[str(q)] = fetch_a_period(cl, con, q, need, progress)
         progress(f"   {stats[str(q)]}")
         if len(need) >= 100 and not stats[str(q)]["明细"]:
             raise RuntimeError(f"iFinD 没有返回 {q} 的前十大流通股东，稍后再试")
+    if late:
+        progress(f"   ⚠ 到时间了，还有 {late} 个报告期没取，再点一次接着补")
     progress("④ 重算筹码结构 …")
     n = rebuild_struct(con)
     db.log(con, "筹码结构", f"{qs[0]}~{qs[-1]}", n, message=str(stats)[:500])

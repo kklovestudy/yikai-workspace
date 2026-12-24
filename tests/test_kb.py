@@ -495,7 +495,13 @@ def test_watch_check_once(vault: Path, tmp_path: Path, monkeypatch):
         kbg = next(x for x in g["groups"] if x["key"] == "kb")
         assert set(kbg["last_ids"]) >= {"kb.company_profile", "kb.marginal_change", "kb.meta"}
         assert kbg["can_rollback"] is False
-        smp = c.get("/api/datasets/kb.company_profile/sample", params={"n": 1}).json()
+        import pyarrow.parquet as pq
+
+        opened, real = [], pq.ParquetFile
+        with monkeypatch.context() as m:  # 预览完要关文件，不然 Windows 上随后删、移会报占用
+            m.setattr(pq, "ParquetFile", lambda *x, **k: opened.append(real(*x, **k)) or opened[-1])
+            smp = c.get("/api/datasets/kb.company_profile/sample", params={"n": 1}).json()
+        assert opened and all(f.closed for f in opened)
         assert smp["total"] == 2 and len(smp["rows"]) == 1 and "company" in smp["columns"]
         assert c.post("/api/datasets/groups/kb/rollback", headers=H).status_code == 409
         # 改一下库再扫：整组回滚把同一次扫描写出的表一起指回上一份
