@@ -17,10 +17,15 @@ BASE = os.environ.get("IFIND_DATA_API_BASE_URL", "https://quantapi.51ifind.com/a
 ALL_A_BLOCK = "001005010"      # iFinD 板块：全部A股（已实测 5582 只，含北交所）
 CHUNK_CELLS = 150_000           # 单次请求上限 20 万单元格，留余量
 MAX_CODES = 600
+BUSY = (429, 502, 503, 504)     # 服务器临时出错，等一下再试
 
 
 class IFinDError(RuntimeError):
     pass
+
+
+class IFinDUnreachable(IFinDError):
+    """连不上，已经重试过；调用方不用再连着试。"""
 
 
 def _env(*names):
@@ -35,6 +40,34 @@ class Client:
     def __init__(self):
         self._access = None
         self.cells_used = 0
+        self._session = requests.Session()
+
+    # ------------------------------------------------------------ 请求
+    def _send(self, endpoint: str, headers: dict, payload=None, timeout: int = 120):
+        """返回 (状态码, JSON)。连不上或服务器忙时再试两次。
+
+        读超时不重试：请求可能已经被处理、扣了额度。
+        """
+        for i in range(3):
+            try:
+                r = self._session.post(f"{BASE}/{endpoint}", headers={"Content-Type": "application/json", **headers},
+                                       json=payload, timeout=(15, timeout))
+            except requests.ConnectionError as e:
+                if i == 2:
+                    raise IFinDUnreachable(f"{endpoint} 连不上 iFinD（{type(e).__name__}）") from e
+            except requests.RequestException as e:
+                raise IFinDError(f"{endpoint} 请求失败（{type(e).__name__}）") from e
+            else:
+                if r.status_code not in BUSY or i == 2:
+                    break
+            time.sleep(1.5 * (i + 1))
+        try:
+            data = r.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise IFinDError(f"{endpoint} 返回非 JSON（HTTP {r.status_code}）")
+        return r.status_code, data
 
     # ------------------------------------------------------------ 鉴权
     def _token_file(self):
@@ -48,12 +81,10 @@ class Client:
         rt = _env("ifind_api_refresh_token", "IFIND_API_REFRESH_TOKEN") or self._token_file().get("refresh_token")
         if not rt:
             raise IFinDError("没有找到 iFinD 令牌：先设置 Windows 用户环境变量 ifind_api_refresh_token，再退出并重新打开工作台")
-        r = requests.post(BASE + "/get_access_token", headers={"Content-Type": "application/json", "refresh_token": rt},
-                          timeout=30)
-        data = r.json()
+        status, data = self._send("get_access_token", {"refresh_token": rt}, timeout=30)
         tok = (data.get("data") or {}).get("access_token")
         if not tok:
-            raise IFinDError(f"换取 access_token 失败（错误码 {data.get('errorcode')}），请检查 refresh_token 是否过期")
+            raise IFinDError(f"换取 access_token 失败（HTTP {status}，错误码 {data.get('errorcode')}），请检查 refresh_token 是否过期")
         self._access = tok
 
     def token(self):
@@ -64,12 +95,7 @@ class Client:
         return self._access
 
     def post(self, endpoint, payload, retry=True):
-        r = requests.post(f"{BASE}/{endpoint}", headers={"Content-Type": "application/json", "access_token": self.token()},
-                          json=payload, timeout=120)
-        try:
-            data = r.json()
-        except ValueError:
-            raise IFinDError(f"{endpoint} 返回非 JSON（HTTP {r.status_code}）")
+        status, data = self._send(endpoint, {"access_token": self.token()}, payload)
         code = data.get("errorcode")
         if code not in (0, None):
             msg = str(data.get("errmsg", ""))
@@ -77,6 +103,8 @@ class Client:
                 self._refresh()
                 return self.post(endpoint, payload, retry=False)
             raise IFinDError(f"{endpoint} 错误 {code}：{msg}")
+        if status >= 400:  # 正文里没有错误码，也不能当成取到了
+            raise IFinDError(f"{endpoint} 返回 HTTP {status}")
         return data
 
     # ------------------------------------------------------------ 基础函数

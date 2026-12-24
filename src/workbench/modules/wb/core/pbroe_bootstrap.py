@@ -168,7 +168,12 @@ def run(con, p, progress=print, deadline: float | None = None, start_year: int =
             progress(f"  · 申万二级 {s}（{len(need)} 只）")
             w = cl.basic(need, [{"indicator": "ths_the_sw_industry_stock", "indiparams": ["2", s.isoformat()]}])
             m = pd.DataFrame({"code": w["code"], "sw_l2": w.get("ths_the_sw_industry_stock")})
-            m["sw_l2"] = m["sw_l2"].fillna("").astype(str).str.strip().replace("", "（无）")
+            m["sw_l2"] = m["sw_l2"].fillna("").astype(str).str.strip().replace("-", "")
+            if not (m["sw_l2"] != "").any():  # 整批都空多半是没取到：记成“（无）”就再也不取了
+                if len(need) >= 20:
+                    raise RuntimeError(f"iFinD 没有返回申万二级行业（{len(need)} 只）")
+                continue
+            m["sw_l2"] = m["sw_l2"].replace("", "（无）")
             con.register("_l2", m)
             con.execute("update pbroe_univ set sw_l2 = _l2.sw_l2 from _l2 "
                         "where pbroe_univ.code = _l2.code and pbroe_univ.snap_date = ? and pbroe_univ.source='ifind'", [s])

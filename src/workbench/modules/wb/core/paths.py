@@ -9,11 +9,20 @@
 └─ _系统/              程序、数据库、参数、日志、已入库（平时不用打开）
 """
 import os
+import re
 from pathlib import Path
 
 # 唯一和原程序不同的地方：文件夹由投研工作台传入，不再按本文件的位置推算；没传就报错，不猜
 ROOT = Path(os.environ["WB_ROOT"])
 SYS = ROOT / "_系统"
+
+def file_name(stem: str) -> str:
+    """证券简称等拼进文件名前用：Windows 不许的字符换成全角（*ST → ＊ST），控制字符去掉。
+
+    不换成下划线：报告列表按下划线拆名称和代码。
+    """
+    return re.sub(r"[\x00-\x1f]", "", stem).translate(str.maketrans('\\/:*?"<>|', "＼／：＊？＂＜＞｜"))
+
 
 # 日常会用到的（根目录）
 WORKBENCH = ROOT / "工作台.xlsx"

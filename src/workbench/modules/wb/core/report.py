@@ -389,7 +389,7 @@ def stock_report(con, p, target: str):
                    "一致预期截至": str(meta["cons_date"]), "叙事类型": narr or "—"},
                   [("s1", "叙事先行"), ("s2", "财报验证"), ("s3", "质量五维"), ("s4", "兑现历史"), ("s5", "预期差"), ("m", "方法")],
                   body, DISC)
-    out = paths.REPORTS / f"{name}_{code}_叙事穿透_{dt.date.today():%Y%m%d}.html"
+    out = paths.REPORTS / f"{paths.file_name(name)}_{code}_叙事穿透_{dt.date.today():%Y%m%d}.html"
     out.write_text(html_s, encoding="utf-8")
     return out
 

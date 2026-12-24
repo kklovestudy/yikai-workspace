@@ -86,10 +86,10 @@ def sample(dataset_id: str, tasks: TasksDep, n: int = 20) -> dict:
         return {"files": files, "file": None, "columns": [], "rows": [], "total": None}
     import pyarrow.parquet as pqm
 
-    f = pqm.ParquetFile(pq[0])
-    total = f.metadata.num_rows
     n = max(1, min(n, 200))
-    df = next(f.iter_batches(batch_size=n)).to_pandas() if total else f.schema_arrow.empty_table().to_pandas()
+    with pqm.ParquetFile(pq[0]) as f:
+        total = f.metadata.num_rows
+        df = next(f.iter_batches(batch_size=n)).to_pandas() if total else f.schema_arrow.empty_table().to_pandas()
     return {"files": files, "file": pq[0].name, "total": total, "dtypes": {str(k): str(v) for k, v in
                                                                         df.dtypes.items()}, **frame(df.head(n))}
 

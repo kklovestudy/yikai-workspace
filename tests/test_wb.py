@@ -1122,3 +1122,17 @@ def test_prune_removes_interrupted_backups(trio, monkeypatch):
     assert folder.is_dir() and files.recover(db, lambda t: None) is False
     files.prune(db)
     assert not folder.exists()
+
+
+def test_chip_update_stops_at_time_limit(client, root, ifind, monkeypatch):
+    """到时间就不再取下一个报告期，已经取到的照样算完写回。"""
+    _set_param(root, "chip_quarters", 4)
+    _sources(client, finance_db=root / pipeline.DB)
+    monkeypatch.setattr(pipeline, "FETCH_SECONDS", -1)
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and "到时间了" in info["summary"], json.dumps(info, ensure_ascii=False)
+    assert _sql(root, "select count(*) from chip_holder")[0][0] == 0
+    monkeypatch.setattr(pipeline, "FETCH_SECONDS", 1200)
+    info = _run(client, "fin.chip")
+    assert info["status"] == "succeeded" and info["summary"] == "已更新", json.dumps(info, ensure_ascii=False)
+    assert _sql(root, "select count(*) from chip_holder")[0][0] > 0
