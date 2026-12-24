@@ -187,15 +187,13 @@ function Head({ d }: { d: StockPayload }) {
   const pair = s.market === "A" ? s.hk_code : s.a_code;
   return (
     <div className="card qhead">
-      <div className="kpis">
-        <div>
-          <div className="meta">
-            {s.sw_l1 && <span>{s.sw_l1}</span>}
-            <span>{s.market === "HK" ? "港股 · HKD" : "A股 · CNY"}</span>
-            {m && <StockReport code={s.code} />}
-            {pair && <span>A+H 关联：<Link to={`/stock/${encodeURIComponent(pair)}`}>{pair}</Link></span>}
-          </div>
-        </div>
+      <div className="meta">
+        {s.sw_l1 && <span>{s.sw_l1}</span>}
+        <span>{s.market === "HK" ? "港股 · HKD" : "A股 · CNY"}</span>
+        {m && <StockReport code={s.code} />}
+        {pair && <span>A+H 关联：<Link to={`/stock/${encodeURIComponent(pair)}`}>{pair}</Link></span>}
+      </div>
+      <div className="kpis even">
         {m ? (
           <>
             <Kpi v={fmt(pick("market_cap"), "yi")} label="总市值(亿)" asof={basis} tip={snapTip("market_cap", "yi")} />
@@ -354,8 +352,8 @@ function Fin({ d }: { d: StockPayload }) {
       ],
       series: [
         { type: "bar", name: a[0], data: pick(a[0]), itemStyle: { color: css("--c1") } },
-        { type: "bar", name: a[1], data: pick(a[1]), itemStyle: { color: css("--c2") } },
-        ...(fq === "年" ? [{ type: "line", name: "ROE %", yAxisIndex: 1, data: pick("ROE(期末)").map((v) => (v == null ? null : +(v * 100).toFixed(2))), lineStyle: { color: css("--ink") } }] : []),
+        { type: "bar", name: a[1], data: pick(a[1]), itemStyle: { color: css("--c6") } },
+        ...(fq === "年" ? [{ type: "line", name: "ROE %", yAxisIndex: 1, data: pick("ROE(期末)").map((v) => (v == null ? null : +(v * 100).toFixed(2))), itemStyle: { color: css("--c2") }, lineStyle: { color: css("--c2") } }] : []),
       ],
     };
   }, [p, fq, theme]);

@@ -257,3 +257,35 @@ def compute(d: dict) -> dict:
         "liquor_pe": liquor_pe,
         "boat": boat_out,
     }
+
+
+# ---------------------------------------------------------------- 首页走势线
+TREND_POINTS = 60  # 一条走势线最多给前端这么多个点
+
+
+def _thin(values: list | None, last: int) -> list[float]:
+    """最近 last 个有数的值，等距抽到 TREND_POINTS 个以内；最新值一定保留。"""
+    v = [x for x in values or [] if x is not None][-last:]
+    if len(v) <= TREND_POINTS:
+        return v
+    step = (len(v) - 1) / (TREND_POINTS - 1)
+    return [v[js_round(i * step)] for i in range(TREND_POINTS)]
+
+
+def trends(d: dict) -> dict:
+    """首页四个指标的走势和跌破止损线的行业明细。只从算好的序列里截取，止损线和 compute() 同一个。"""
+    erp, _ = _macro(d, "A股风险指数", "A股ERP")
+    liquidity, _ = _macro(d, "剩余流动性与股市房市", "M2同比−GDP同比")
+    g1 = (d.get("style_odds") or {}).get("g1") or {}
+    lb = d["logbias"]
+    stops = []
+    if lb["dates"]:
+        di = max(range(len(lb["dates"])), key=lambda k: lb["dates"][k])
+        stops = [{"name": n, "value": row[di]} for n, row in zip(lb["names"], lb["values"], strict=False) if row[di] is not None and row[di] <= -5]
+    return {
+        "erp": _thin(erp, 250),
+        "rsi_w": _thin(d.get("rsi_w", {}).get("rsi"), 52),
+        "growth_value": _thin(g1.get("spread"), 250),
+        "liquidity": _thin(liquidity, 20),
+        "stops": sorted(stops, key=lambda s: s["value"]),
+    }

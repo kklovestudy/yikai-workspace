@@ -19,6 +19,7 @@ from workbench.modules.board.catalog import PAGE_LABELS
 from workbench.modules.board.findings import Findings
 from workbench.modules.board.findings import compute as compute_findings
 from workbench.modules.board.pages import ALL_PAGE_IDS, PAGE_IDS, read_page, to_legacy
+from workbench.modules.board.signals import trends as compute_trends
 
 router = APIRouter(prefix="/api/board")
 
@@ -33,12 +34,26 @@ class PageInfo(BaseModel):
     quality: str | None = None
 
 
+class StopName(BaseModel):
+    name: str
+    value: float
+
+
+class Trends(BaseModel):
+    erp: list[float]
+    rsi_w: list[float]
+    growth_value: list[float]
+    liquidity: list[float]
+    stops: list[StopName]
+
+
 class BoardIndex(BaseModel):
     pages: list[PageInfo]
     signals: dict[str, Any] | None = None
     source: dict[str, Any] | None = None
     findings: Findings | None = None
     findings_error: str | None = None  # 看板已生成但结论算不出来的原因
+    trends: Trends | None = None  # 首页走势线和止损明细；和结论读的是同一份数据
 
 
 def _key(pid: str) -> str:
@@ -51,9 +66,18 @@ def _load(folder: str) -> dict:
     return read_page(Path(folder))
 
 
+def _legacy(folders: tuple[str, ...]) -> dict:
+    return to_legacy(dict(zip(PAGE_IDS, map(_load, folders), strict=True)))
+
+
 @lru_cache(maxsize=4)
 def _findings(folders: tuple[str, ...]) -> Findings:
-    return compute_findings(to_legacy(dict(zip(PAGE_IDS, map(_load, folders), strict=True))))
+    return compute_findings(_legacy(folders))
+
+
+@lru_cache(maxsize=4)
+def _trends(folders: tuple[str, ...]) -> Trends:
+    return Trends.model_validate(compute_trends(_legacy(folders)))
 
 
 def _current(store: DatasetStore | None, pid: str):
@@ -85,15 +109,16 @@ def board_index(tasks: TasksDep) -> BoardIndex:
                     signals = None
                 source = m.extra.get("source")
         pages.append(info)
-    findings, error = None, None
+    findings, error, trends = None, None, None
     if folders:
         try:
             if len(folders) < len(PAGE_IDS):
                 raise ValueError("4 个分页不齐，请重新生成看板")
             findings = _findings(tuple(folders))
+            trends = _trends(tuple(folders))
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             error = f"核心结论算不出来：{e}"
-    return BoardIndex(pages=pages, signals=signals, source=source, findings=findings, findings_error=error)
+    return BoardIndex(pages=pages, signals=signals, source=source, findings=findings, findings_error=error, trends=trends)
 
 
 @router.get("/{page}")

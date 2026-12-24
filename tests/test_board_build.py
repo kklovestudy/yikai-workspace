@@ -153,6 +153,8 @@ def test_build_task_and_api(client, sample):
     assert idx["signals"]["asof"] == idx["pages"][0]["data_date"]
     assert idx["source"]["file"] == "database01.xlsx"
     assert idx["findings_error"] is None
+    assert idx["trends"]["erp"] and idx["trends"]["rsi_w"]
+    assert len(idx["trends"]["stops"]) == idx["signals"]["logbias"]["stoploss"]
     assert any(c["id"] == "ind_stop" for c in idx["findings"]["triggered"])
 
     page = client.get("/api/board/overview").json()

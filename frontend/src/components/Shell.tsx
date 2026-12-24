@@ -29,11 +29,15 @@ const NAV = [
   ],
 ] as const;
 
-function Nav({ settings, onSettings }: { settings: boolean; onSettings: () => void }) {
+function Nav({ settings, onSettings, rail, onRail }: { settings: boolean; onSettings: () => void; rail: boolean; onRail: () => void }) {
   const loc = useLocation();
   const cur = navKey(loc.pathname, loc.search);
   return (
     <nav className="nav" aria-label="主导航">
+      <div className="brand">
+        <span>投研工作台</span>
+        <button className="icon" onClick={onRail} title={rail ? "展开侧栏" : "收起侧栏"} aria-label={rail ? "展开侧栏" : "收起侧栏"}>{Icons.side}</button>
+      </div>
       {NAV.map((group, i) => [
         i > 0 && <hr key="hr" />,
         ...group.map((n) => (
@@ -126,7 +130,7 @@ function useSystemLight(): boolean {
 /** 首帧由 index.html 里的脚本设置，之后切换走这里；theme-color 让窗口标题栏跟着变色。 */
 function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111317" : "#f3f5f8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111317" : "#ffffff");
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -198,29 +202,22 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   const themeTip = theme === "dark" ? "换成浅色" : "换成深色";
-  const railTip = rail ? "展开侧栏" : "收起侧栏";
   const densityTip = density === "dense" ? "表格换成舒适行高" : "表格换成紧凑行高";
   return (
     <div className={rail ? "app rail" : "app"}>
-      <header className="top">
-        <div>
-          <button className="icon" onClick={toggleRail} title={railTip} aria-label={railTip}>{Icons.side}</button>
-          <div className="brand">{Icons.logo}<span>投研工作台</span></div>
-        </div>
-        <button className="sbox" onClick={() => setSearchOpen(true)} title="搜索或执行命令（Ctrl K）" aria-label="全局搜索">
-          {Icons.search}<span>搜索股票、文档、数据集，输入 &gt; 执行命令</span><kbd>Ctrl K</kbd>
-        </button>
-        <div>
-          <button className="icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={themeTip} aria-label={themeTip}>{theme === "dark" ? Icons.sun : Icons.moon}</button>
-          <button className="icon" onClick={() => setDensity(density === "dense" ? "cozy" : "dense")} title={densityTip} aria-label={densityTip}>{density === "dense" ? Icons.rows : Icons.rowsWide}</button>
-          <button className="icon" onClick={() => setConfirmExit(true)} title="退出工作台" aria-label="退出工作台">{Icons.power}</button>
-        </div>
-      </header>
-      <div className="body">
-        <Nav settings={settings} onSettings={() => setSettings(!settings)} />
+      <Nav settings={settings} onSettings={() => setSettings(!settings)} rail={rail} onRail={toggleRail} />
+      <div className="col">
+        <header className="top">
+          <button className="sbox" onClick={() => setSearchOpen(true)} title="搜索或执行命令（Ctrl K）" aria-label="全局搜索">
+            <span>搜索</span><kbd>Ctrl K</kbd>
+          </button>
+          <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={themeTip} aria-label={themeTip}>{theme === "dark" ? "浅色" : "深色"}</button>
+          <button onClick={() => setDensity(density === "dense" ? "cozy" : "dense")} title={densityTip} aria-label={densityTip}>{density === "dense" ? "舒适行高" : "紧凑行高"}</button>
+          <button onClick={() => setConfirmExit(true)} title="退出工作台" aria-label="退出工作台">退出工作台</button>
+        </header>
         <main className="page" ref={main}><div className="pagein">{children}</div></main>
+        <StatusBar />
       </div>
-      <StatusBar />
       {settings && <Settings onClose={() => setSettings(false)} />}
       {drawer && <Suspense fallback={null}><Drawer code={drawer} /></Suspense>}
       {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}

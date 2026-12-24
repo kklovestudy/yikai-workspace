@@ -4,7 +4,7 @@ import { EMPTY, FULL } from "../playwright.config";
 
 /** [路由, 有数据时页面上必须出现的文字] */
 const PAGES: [string, string | RegExp][] = [
-  ["/", "今天要看什么"],
+  ["/", /^(截至 \d\d-\d\d：)?市场/],
   ["/board/overview", /数据截至/],
   ["/board/rotation", /数据截至/],
   ["/board/chips", /数据截至/],
@@ -145,16 +145,28 @@ test("名单旁的预览：点行和上下键换股票，点名字进个股页",
   await expect(page).toHaveURL(/#\/stock\//);
 });
 
-test("默认深色，切换后刷新仍是浅色；量化策略在菜单里单独亮", async ({ page }) => {
+test("首页：大标题是当天结论，四个指标带走势线，点指标跳到看板对应的图", async ({ page }) => {
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("市场");
+  await expect(page.locator(".hero p")).toContainText("综合温度");
+  await expect(page.locator(".metric")).toHaveCount(4);
+  await expect(page.locator(".metric").getByRole("img", { name: "周线 RSI走势" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "跌破止损线", exact: true })).toBeVisible();
+  await page.locator(".metric").filter({ hasText: "股权风险溢价" }).click();
+  await expect(page).toHaveURL(/board\/overview/);
+  await expect(page.locator("#n0")).toBeInViewport();
+});
+
+test("默认浅色，切换后刷新仍是深色；量化策略在菜单里单独亮", async ({ page }) => {
   await page.goto("/#/screen?tab=quant");
   const html = page.locator("html");
-  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(html).toHaveAttribute("data-theme", "light");
   const nav = page.getByRole("navigation", { name: "主导航" });
   await expect(nav.locator("[aria-current=page]")).toHaveText("量化策略");
-  await page.getByRole("button", { name: "换成浅色" }).click();
-  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "换成深色" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
   await page.reload();
-  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-theme", "dark");
 });
 
 test("侧栏可以收成图标，收起后链接还有名字，刷新后保持", async ({ page }) => {
@@ -173,7 +185,7 @@ test("命令棒：选中任务只看说明，不会自己运行；页面命令�
   const runs: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST") runs.push(r.url()); });
   await page.goto("/#/");
-  await expect(page.getByText("今天要看什么")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /市场/ })).toBeVisible();
   const box = page.getByRole("dialog");
   await page.keyboard.press("Control+k");
   await page.keyboard.type(">行情与汇率");

@@ -61,6 +61,8 @@ export interface BoardIndex {
   /** 核心结论（后端 modules/board/findings.py 读取时现算）；算不出来时为空，原因在 findings_error。 */
   findings: Findings | null;
   findings_error: string | null;
+  /** 首页走势线和止损明细；和结论读的是同一份数据。 */
+  trends: Res<"Trends"> | null;
 }
 
 export interface Panel {

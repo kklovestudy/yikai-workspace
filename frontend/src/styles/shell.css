@@ -1,39 +1,41 @@
-/* 外壳：命令栏 44px、侧栏 200px / 图标轨 52px、内容区自己滚动、状态栏 26px。窗口本身不滚动。 */
-.app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-.top { flex: none; height: 44px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 520px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--side); }
-.top > div { display: flex; align-items: center; gap: 6px; }
-.top > div:last-child { justify-content: flex-end; }
-.brand { font-weight: 600; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; gap: 8px; margin-left: 4px; }
-.brand svg { width: 18px; height: 18px; color: var(--teal); flex: none; }
-button.icon { padding: 0; width: 32px; min-height: 32px; border-color: transparent; background: transparent; box-shadow: none; display: inline-grid; place-items: center; flex: none; color: var(--soft); }
+/* 外壳：左侧 188px 纯文字导航（可收成图标轨）、右上一行文字工具、内容区自己滚动、状态栏 26px。窗口本身不滚动。 */
+.app { display: flex; height: 100vh; overflow: hidden; }
+.col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.top { flex: none; height: 36px; display: flex; gap: 6px; justify-content: flex-end; align-items: center; padding: 6px 24px 0; }
+.top button { border: 0; background: transparent; min-height: 26px; padding: 0 8px; font-size: 12.5px; color: var(--faint); white-space: nowrap; }
+.top button:hover { background: var(--head); color: var(--ink); }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 10px 0 24px; margin-bottom: 22px; font: 700 18px var(--font-serif); color: var(--teal); white-space: nowrap; }
+.brand svg { width: 17px; height: 17px; }
+button.icon { padding: 0; width: 28px; min-height: 28px; border-color: transparent; background: transparent; display: inline-grid; place-items: center; flex: none; color: var(--faint); }
 button.icon:hover { background: var(--head); color: var(--ink); border-color: transparent; }
-.sbox { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--faint); white-space: nowrap; overflow: hidden; background: var(--panel); text-align: left; }
-.sbox svg { flex: none; }
+.top .sbox { display: flex; align-items: center; gap: 8px; }
 kbd { font: 11px/1.5 var(--font-body); color: var(--faint); border: 1px solid var(--ctl); border-radius: 4px; padding: 0 5px; }
-.sbox kbd { margin-left: auto; }
-.fresh { font-size: 12px; white-space: nowrap; border-radius: 9999px; padding: 2px 10px; background: var(--chip); color: var(--soft); }
-.fresh.w { background: var(--tint-amber); color: var(--amber); }
+.fresh { font-size: 13px; white-space: nowrap; color: var(--soft); }
+.fresh.w { color: var(--amber); }
 .fresh:hover { text-decoration: none; color: var(--ink); }
 
-.body { flex: 1; min-height: 0; display: flex; }
-.nav { flex: none; width: 200px; padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; }
-.nav a, .nav button { position: relative; display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: transparent; box-shadow: none; color: var(--soft); white-space: nowrap; font-size: 13px; text-align: left; }
-.nav svg { width: 17px; height: 17px; flex: none; }
-.nav a:hover, .nav button:hover { background: var(--nav-on); color: var(--ink); text-decoration: none; }
-.nav a.active { background: var(--nav-on); color: var(--ink); font-weight: 600; }
-.nav a.active svg { color: var(--teal); }
-.nav a.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--teal); }
-.nav hr { width: calc(100% - 16px); margin: 6px 8px; border: 0; border-top: 1px solid var(--line); }
+.nav { flex: none; width: 188px; padding: 18px 0 10px; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; }
+.nav > a, .nav > button { position: relative; flex: none; display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 24px; border: 0; border-radius: 0; background: transparent; color: var(--soft); white-space: nowrap; font-size: 14px; text-align: left; }
+.nav > a > svg, .nav > button > svg { display: none; width: 17px; height: 17px; flex: none; }
+.nav > a:hover, .nav > button:hover { background: var(--nav-on); color: var(--ink); text-decoration: none; }
+.nav > a.active { color: var(--teal); font-weight: 700; }
+.nav > a.active::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; background: var(--teal); }
+.nav hr { width: calc(100% - 48px); margin: 8px 24px; border: 0; border-top: 1px solid var(--line); }
 .nav .end { margin-top: auto; }
 .app.rail .nav { width: 52px; }
+.app.rail .nav > a, .app.rail .nav > button { padding: 0 17px; }
+.app.rail .nav > a > svg, .app.rail .nav > button > svg { display: block; }
+.app.rail .nav hr { width: calc(100% - 16px); margin: 8px; }
+.app.rail .brand { justify-content: center; padding: 0; }
+.app.rail .brand span { display: none; }
 .app.rail .nav .t { display: none; }
 
 .page { flex: 1; min-width: 0; overflow: auto; scroll-behavior: auto; }
-.pagein { padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
+.pagein { padding: 6px 28px 24px; display: flex; flex-direction: column; gap: 14px; min-height: 100%; }
 
-.status { flex: none; height: 26px; display: flex; gap: 0 18px; align-items: center; padding: 0 12px; font-size: 12px; color: var(--soft); background: var(--side); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.status { flex: none; height: 26px; display: flex; gap: 0 18px; align-items: center; padding: 0 28px; font-size: 11.5px; color: var(--faint); background: var(--side); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .status > * { flex: none; }
-.status a { color: var(--soft); }
+.status a { color: var(--faint); }
 .status a:hover { color: var(--ink); }
 .status b { font-weight: 400; color: var(--ink); }
 .status .run { display: flex; align-items: center; gap: 8px; color: var(--ink); max-width: 40vw; overflow: hidden; }
@@ -41,20 +43,23 @@ kbd { font: 11px/1.5 var(--font-body); color: var(--faint); border: 1px solid va
 .status .live { display: flex; align-items: center; gap: 6px; }
 
 /* 设置菜单：贴着侧栏底部弹出 */
-.flyout { position: fixed; left: 8px; bottom: 74px; z-index: 60; width: 268px; background: var(--fly); border: 1px solid var(--ctl); border-radius: var(--r-fly); box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.flyout { position: fixed; left: 8px; bottom: 56px; z-index: 60; width: 268px; background: var(--fly); border: 1px solid var(--ctl); border-radius: var(--r-fly); box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .flyout h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--soft); }
 .flyout .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 
 /* 从任何列表点一行弹出的个股快览 */
-.drawer { position: fixed; right: 0; top: 44px; bottom: 26px; width: 400px; max-width: 100vw; z-index: 50; overflow: auto; background: var(--fly); border-left: 1px solid var(--ctl); box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 10px; animation: drawer 0.16s ease-out; }
+.drawer { position: fixed; right: 0; top: 0; bottom: 26px; width: 400px; max-width: 100vw; z-index: 50; overflow: auto; background: var(--fly); border-left: 1px solid var(--ctl); box-shadow: var(--shadow); padding: 16px; display: flex; flex-direction: column; gap: 18px; animation: drawer 0.16s ease-out; }
 @keyframes drawer { from { transform: translateX(24px); opacity: 0; } }
 
 @media (max-width: 1180px) {
   .status .date { display: none; }
 }
 @media (max-width: 1000px) {
-  .brand span, .sbox kbd { display: none; }
   .nav { width: 52px; }
-  .nav .t { display: none; }
+  .nav > a, .nav > button { padding: 0 17px; }
+  .nav > a > svg, .nav > button > svg { display: block; }
+  .nav .t, .brand span { display: none; }
+  .nav hr { width: calc(100% - 16px); margin: 8px; }
+  .brand { justify-content: center; padding: 0; }
 }
 .status .gap { flex: 1 1 0; }
