@@ -264,18 +264,28 @@ def _docs(ws: Path) -> list[dict]:
         raise AssistantError("文档库索引读不出来，请在工作台里检查") from e
 
 
-def list_filings(query: str = "", limit: int = 50, offset: int = 0) -> dict[str, Any]:
+def list_filings(query: str = "", limit: int = 50, offset: int = 0, imported_since: str = "") -> dict[str, Any]:
     scope.require("filings")
     q = query.strip().lower()
+    since = imported_since.strip()
+    if since:
+        try:
+            since = dt.date.fromisoformat(since).isoformat()
+        except ValueError as e:
+            raise AssistantError(f"imported_since 写成 YYYY-MM-DD：{imported_since}") from e
+    try:
+        read, warn = scope.read_dates(), []
+    except OSError:
+        read, warn = {}, ["外发记录读不了，分不清哪些公告以前读过，read_on 都是空的"]
     rows = []
     for d in _docs(_workspace()):
-        if d.get("type") != FILING_TYPE:
+        if d.get("type") != FILING_TYPE or str(d.get("imported_at") or "")[:10] < since:
             continue
         words = [d.get("title"), d.get("industry"), *(x for c in d["companies"] for x in (c.get("code"), c.get("name")))]
         if q and not any(q in str(w or "").lower() for w in words):
             continue
-        rows.append({k: d.get(k) for k in DOC_FIELDS})
-    return _out(_cut(rows, limit, offset), ["工作台文档库（只列“公告财报”类）"])
+        rows.append({**{k: d.get(k) for k in DOC_FIELDS}, "read_on": read.get(d["id"])})
+    return _out(_cut(rows, limit, offset), ["工作台文档库（只列“公告财报”类）"], warn)
 
 
 def read_filing(doc_id: str, page: int = 1, max_chars: int = 20_000, offset: int = 0) -> dict[str, Any]:
