@@ -4,6 +4,9 @@
  * 四组颜色不混用：--teal 交互主色，--up/--dn 红涨绿跌，--claret/--amber/--ok 状态，--c1~--c7 图表分类（多序列不用红绿）。
  * 版面不用卡片：--panel 和 --bg 同色，分层靠字号和细线（--rule 小节线，--bar 页头藏青线，--line 版面分隔，--row-line 表格行线）。
  */
+/* 标题衬线字随程序带（Noto Serif SC 的常用字子集，OFL，见 public/fonts/），换电脑版式不变。
+   子集里没有的生僻字由后面的系统字体补；重新生成用 scripts/make_font_subset.py。 */
+@font-face { font-family: "WB Serif SC"; src: url("/fonts/serif-sc-subset.woff2") format("woff2"); font-weight: 700 900; font-display: swap; }
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
@@ -29,7 +32,7 @@
   --solid: var(--teal);
   --quote: #f6f7f9;
   /* 标题用宋体，只在品牌名、页面标题和小节标题；正文和表格用黑体；大数字单独一套 */
-  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+  --font-serif: "WB Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
   --font-body: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --font-big: "Segoe UI Variable Display", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
   --font-num: var(--font-body);

@@ -157,6 +157,15 @@ test("首页：大标题是当天结论，四个指标带走势线，点指标�
   await expect(page.locator("#n0")).toBeInViewport();
 });
 
+test("标题字体随程序带：不靠电脑上装的字体，许可证一起发", async ({ page, request }) => {
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("市场");
+  const loaded = await page.evaluate(async () => (await document.fonts.load('900 40px "WB Serif SC"', "市场")).map((f) => f.status));
+  expect(loaded).toEqual(["loaded"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("font-family", /^"WB Serif SC"/);
+  expect(await (await request.get("/fonts/OFL.txt")).text()).toContain("SIL OPEN FONT LICENSE");
+});
+
 test("默认浅色，切换后刷新仍是深色；量化策略在菜单里单独亮", async ({ page }) => {
   await page.goto("/#/screen?tab=quant");
   const html = page.locator("html");
