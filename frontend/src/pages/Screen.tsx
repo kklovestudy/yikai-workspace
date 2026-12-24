@@ -2,7 +2,7 @@
 // 财务筛选：低估、兑现型、叙事反算、季报跟踪、PB-ROE双低、筹码结构。数据是 wb 算好的结果表，工作台不重算；
 // “量化策略”页签读的是各策略自己写出的名单，不依赖 wb 结果表，见 components/QuantTab.tsx；
 // 名单范围和默认顺序与《工作台.xlsx》对应页签一致，阈值说明从 meta.json 读。
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { rowsOf, useFinMeta, useFinView, type FinMeta, type FinView, type Row, type ViewPayload } from "../api/fin";
@@ -110,8 +110,11 @@ export function Screen() {
       {quant ? <LastRunNote tasks={["quant.compute"]} /> : <LastRunNote tasks={["fin.update", "fin.build", "fin.import", "fin.chip", "fin.pbroe"]} />}
       {!quant && (
         <div className="tabs">
-          {[...TABS, ...EXTRA].map((t) => (
-            <button key={t.key} className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
+          {[...TABS, ...EXTRA].map((t, i) => (
+            <Fragment key={t.key}>
+              {i === TABS.length && <span className="tabsep" />}
+              <button className={t.key === tab ? "on" : ""} onClick={() => setSp({ tab: t.key })}>{t.label}</button>
+            </Fragment>
           ))}
         </div>
       )}

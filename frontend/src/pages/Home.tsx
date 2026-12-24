@@ -2,9 +2,12 @@
 // 近 7 天边际变化流、数据过期横幅。运行信息、数据源状态、应用可用级别在数据中心。
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useBoardIndex } from "../api/board";
+import { useBoardIndex, type BoardIndex, type Signals } from "../api/board";
 import { PriceDay } from "../components/DataDates";
 import { sourceName } from "../lib/provenance";
+import { headline } from "../lib/headline";
+import { f2, f2s } from "../board/charts";
+import { Spark } from "../board/Spark";
 import { useBrief, type Brief, type BriefCatalyst, type CoverageRow, type Freshness } from "../api/home";
 import { useSystemStatus } from "../api/hooks";
 import { CoreTrack } from "../components/CoreTrack";
@@ -18,63 +21,115 @@ import { CompanyLink } from "../components/CompanyLink";
 
 export function Home() {
   const { data: s } = useSystemStatus();
-  const { data: board } = useBoardIndex();
+  const boardQ = useBoardIndex();
+  const board = boardQ.data;
   const brief = useBrief();
   const sig = board?.signals;
   const asof = board?.pages[0]?.data_date;
   const boardApp = s?.apps.find((a) => a.id === "board");
   const b = brief.data;
+  const stale = b?.freshness.some((x) => x.key === "board" && x.status !== "ok") ?? false;
+  const head = boardQ.isLoading ? { title: "读取中…", lead: "" } : headline(sig, stale);
   return (
     <>
-      <div className="ph">
+      <div className="dateline">
         <div>
-          <h1>今天要看什么</h1>
-          <div className="meta" style={{ marginTop: 6 }}>
-            {b && <span>{b.today}</span>}
-            {asof ? <span>看板数据截至 {asof}</span> : <span>看板还没有生成</span>}
-            {b?.coverage?.price_date && <span>现价截至 {b.coverage.price_date}</span>}
-          </div>
+          {b && <span>{dayText(b.today)}</span>}
+          {asof ? <span>看板数据截至 {asof}</span> : <span>看板还没有生成</span>}
+          {b?.coverage?.price_date && <span>现价截至 {b.coverage.price_date}</span>}
         </div>
         {b && <FreshPill items={b.freshness} />}
       </div>
+      <div className="hero">
+        <h1>{head.title}</h1>
+        <p>{head.lead}</p>
+      </div>
       {s && !s.workspace && <div className="banner warn"><span>还没有打开工作区，请先完成首次启动向导。</span></div>}
       {brief.error && <div className="banner err"><span>{(brief.error as Error).message}</span></div>}
+      {boardQ.error && <div className="banner err"><span>{(boardQ.error as Error).message}</span></div>}
       {b && <StaleBanner items={b.freshness} />}
-      <div className="bento">
-      <div>
-      <div className="card">
-        <div className="ch">
-          <h3>市场温度和核心结论</h3>
-          <Link to="/board" style={{ fontSize: 13 }}>A股看板 →</Link>
+      <div className="home">
+        <div>
+          {sig ? <Metrics c={sig} trends={board.trends} /> : board && (
+            <p className="muted" style={{ margin: 0 }}>
+              {boardApp?.level === "full" ? "还没有生成看板，到 A股看板页点“生成看板”。" : "本机没有登记看板取数表，到数据中心登记后生成看板。"}
+            </p>
+          )}
+          {s?.workspace && <CoreTrack />}
+          {b && !b.kb_reason && <SpaceBoard b={b} />}
+          {sig && (
+            <div className="card">
+              <div className="ch">
+                <h3>核心结论</h3>
+                <Link to="/board" style={{ fontSize: 13 }}>A股看板 →</Link>
+              </div>
+              <FindingsPanel f={board.findings} error={board.findings_error} compact />
+            </div>
+          )}
         </div>
-        {sig ? (
-          <>
-            <Thermo c={sig} />
-            <FindingsPanel f={board.findings} error={board.findings_error} compact />
-          </>
-        ) : (
-          <p className="muted" style={{ margin: 0 }}>
-            {boardApp?.level === "full" ? "还没有生成看板，到 A股看板页点“生成看板”。" : "本机没有登记看板取数表，到数据中心登记后生成看板。"}
-          </p>
-        )}
-      </div>
-      {s?.workspace && <CoreTrack />}
-      {b && !b.kb_reason && <SpaceBoard b={b} />}
-      </div>
-      <div>
-      {b && b.kb_reason && (
-        <div className="banner info"><span>研究知识库：{b.kb_reason}</span><span className="sp"><Link to="/kb">去研究知识库 →</Link></span></div>
-      )}
-      {b && !b.kb_reason && (
-        <>
-          <CatalystCard b={b} />
-          <ChangeFeed b={b} />
-        </>
-      )}
-      </div>
-      {sig && <div className="card wide"><h3>看板指标</h3><SummaryCards c={sig} link={false} /></div>}
+        <div>
+          {sig && <Thermo c={sig} />}
+          {board?.trends && <Stops rows={board.trends.stops} />}
+          {b && b.kb_reason && (
+            <div className="banner info"><span>研究知识库：{b.kb_reason}</span><span className="sp"><Link to="/kb">去研究知识库 →</Link></span></div>
+          )}
+          {b && !b.kb_reason && (
+            <>
+              <CatalystCard b={b} />
+              <ChangeFeed b={b} />
+            </>
+          )}
+        </div>
+        {sig && <div className="card wide"><h3>看板指标</h3><SummaryCards c={sig} link={false} /></div>}
       </div>
     </>
+  );
+}
+
+function dayText(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${y} 年 ${m} 月 ${d} 日\u3000星期${"日一二三四五六"[new Date(y, m - 1, d).getDay()]}`;
+}
+
+// ---------------------------------------------------------------- 四个指标和止损行业
+function Metrics({ c, trends }: { c: Signals; trends: BoardIndex["trends"] }) {
+  const g1 = c.odds.g1, liq = c.liquidity;
+  const items = [
+    { label: "股权风险溢价", value: c.erp.value == null ? "-" : f2(c.erp.value), note: c.erp.pct == null ? "没有数据" : `历史分位 ${c.erp.pct}%`, spark: trends?.erp, page: "overview", panel: "n0" },
+    { label: "周线 RSI", value: c.rsi_w.value == null ? "-" : c.rsi_w.value.toFixed(1), note: c.rsi_w.prev == null ? "没有上期" : `上期 ${c.rsi_w.prev.toFixed(1)}`, spark: trends?.rsi_w, page: "overview", panel: "m3" },
+    { label: "成长减价值", value: g1?.spread == null ? "-" : `${f2s(g1.spread)}%`, note: g1?.pct == null ? "没有数据" : `全样本分位 ${g1.pct}%`, spark: trends?.growth_value, page: "style", panel: "so1" },
+    { label: "剩余流动性", value: liq.value == null ? "-" : `${f2s(liq.value)}%`, note: liq.delta == null ? "M2同比−GDP同比" : `季度环比 ${f2s(liq.delta)}`, spark: trends?.liquidity, page: "overview", panel: "n3" },
+  ];
+  return (
+    <div className="metrics">
+      {items.map((x) => (
+        <Link key={x.label} className="metric" to={`/board/${x.page}`} state={{ panel: x.panel }}>
+          <span>{x.label}</span>
+          <b>{x.value}</b>
+          <Spark values={x.spark} label={x.label} />
+          <small>{x.note}</small>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+const MAX_STOPS = 8;
+
+function Stops({ rows }: { rows: { name: string; value: number }[] }) {
+  return (
+    <div className="card">
+      <div className="ch">
+        <h3>跌破止损线</h3>
+        <small style={{ marginLeft: "auto" }}>偏离度</small>
+      </div>
+      {rows.length ? (
+        <div className="stops">
+          {rows.slice(0, MAX_STOPS).map((r) => <div key={r.name}><span>{r.name}</span><span>{r.value.toFixed(1)}</span></div>)}
+        </div>
+      ) : <small className="muted">没有行业跌破止损线。</small>}
+      {rows.length > MAX_STOPS && <Link to="/board/rotation" style={{ fontSize: 12 }}>另有 {rows.length - MAX_STOPS} 个，看行业轮动 →</Link>}
+    </div>
   );
 }
 

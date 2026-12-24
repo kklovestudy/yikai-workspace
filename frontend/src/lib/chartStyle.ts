@@ -3,7 +3,7 @@ import { create } from "zustand";
 
 /** 页面上实际生效的配色，由外壳在换好页面配色后写入。 */
 export const usePaintedTheme = create<{ theme: string }>(() => ({
-  theme: (typeof document !== "undefined" && document.documentElement.dataset.theme) || "dark",
+  theme: (typeof document !== "undefined" && document.documentElement.dataset.theme) || "light",
 }));
 
 /** 图表颜色是画的时候从页面取的：画图的组件订阅它，配色一换按新颜色重算，页面本身不用重挂。 */

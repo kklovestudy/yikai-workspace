@@ -41,12 +41,12 @@ export function Kb() {
   const notScanned = ratings.error instanceof ApiError && ratings.error.status === 404;
   return (
     <div className="fin kb" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="qhead row" style={{ alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
+      <div className="ph">
         <div>
-          <h1 style={{ margin: 0 }}>研究知识库</h1>
+          <h1>研究知识库</h1>
           {meta && <MetaLine m={meta} />}
         </div>
-        <span style={{ marginLeft: "auto" }}><ScanButtons /></span>
+        <div className="fbar"><ScanButtons /></div>
       </div>
       <LastScanNote />
       <div className="tabs">

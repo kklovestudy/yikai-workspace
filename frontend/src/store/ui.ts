@@ -32,12 +32,17 @@ interface UiState extends Prefs {
   setWizardOpen: (open: boolean) => void;
 }
 
-export const UI_VERSION = 2;
-const DEFAULTS: Prefs = { theme: "dark", density: "dense", rail: false, peek: true, dual: false, hidden: {} };
+export const UI_VERSION = 3;
+const DEFAULTS: Prefs = { theme: "light", density: "dense", rail: false, peek: true, dual: false, hidden: {} };
 
-/** v2 换成深色终端：以前存的色系和深浅色不沿用，统一从默认开始。index.html 首帧按同样的规则取色。 */
+/**
+ * v3 换成研报风格、默认浅色：v2 存的“深色”是当时的默认值，一并换掉（跟随系统的保留）；更早的版本整份从默认开始。
+ * index.html 首帧按同样的规则取色。
+ */
 export function migrateUi(state: unknown, version: number): Prefs {
-  return version >= 2 ? { ...DEFAULTS, ...(state as Partial<Prefs> | undefined) } : DEFAULTS;
+  if (version < 2) return DEFAULTS;
+  const p = { ...DEFAULTS, ...(state as Partial<Prefs> | undefined) };
+  return version < 3 && p.theme === "dark" ? { ...p, theme: "light" } : p;
 }
 
 export function resolveTheme(pref: ThemePref, systemLight: boolean): Theme {

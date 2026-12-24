@@ -112,6 +112,7 @@ export interface components {
             findings?: components["schemas"]["Findings"] | null;
             /** Findings Error */
             findings_error?: string | null;
+            trends?: components["schemas"]["Trends"] | null;
         };
         /** Brief */
         Brief: {
@@ -2243,6 +2244,13 @@ export interface components {
             chip: components["schemas"]["StockChip"] | null;
             live: components["schemas"]["LiveValuation"] | null;
         };
+        /** StopName */
+        StopName: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+        };
         /** SystemStatus */
         SystemStatus: {
             /** Version */
@@ -2325,6 +2333,19 @@ export interface components {
             val_date: string | null;
             /** Val Primary */
             val_primary: boolean | null;
+        };
+        /** Trends */
+        Trends: {
+            /** Erp */
+            erp: number[];
+            /** Rsi W */
+            rsi_w: number[];
+            /** Growth Value */
+            growth_value: number[];
+            /** Liquidity */
+            liquidity: number[];
+            /** Stops */
+            stops: components["schemas"]["StopName"][];
         };
         /** UploadInfo */
         UploadInfo: {

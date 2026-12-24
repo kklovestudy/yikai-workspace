@@ -4,18 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>个人投研工作台</title>
-    <meta name="theme-color" content="#111317" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23223a52'/%3E%3Cpath d='M6 25h20M8 20l6-7 5 4 7-10' fill='none' stroke='%2362a8e5' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
     <script>
       // 首帧前应用深浅色，避免闪一下；规则和 store/ui.ts 的 migrateUi 一致：旧版本存的偏好不沿用
       try {
         var saved = JSON.parse(localStorage.getItem("ywb_ui") || "{}");
         var pref = (saved.version >= 2 && saved.state) || {};
-        var light = pref.theme === "light" || (pref.theme === "system" && matchMedia("(prefers-color-scheme: light)").matches);
-        document.documentElement.dataset.theme = light ? "light" : "dark";
+        var theme = saved.version >= 3 || pref.theme === "system" ? pref.theme : "light";
+        var dark = theme === "dark" || (theme === "system" && !matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
         document.documentElement.dataset.density = pref.density === "cozy" ? "cozy" : "dense";
-        if (light) document.querySelector('meta[name="theme-color"]').content = "#f3f5f8";
-      } catch (e) {}
+        if (dark) document.querySelector('meta[name="theme-color"]').content = "#111317";
+      } catch (e) { document.documentElement.dataset.theme = "light"; }
     </script>
   </head>
   <body>
