@@ -245,7 +245,7 @@ def stock_report(con, p, target: str):
         alt_rows.append([f"季报校正口径（E×{k:.2f}）", L[0], L[0] / (E3 * k) if E3 * k > 0 else None,
                          f"按季报外推 {y1} 年 {fmt(E1 * k)} 亿，E2/E3 同比例调整"])
         corr_note = (f"{qrow['period']:%Y-%m-%d} 累计归母 {fmt(qrow['YTD归母净利'])} 亿，完成一致预期 {fmt(qrow['完成度'], 'pct')}"
-                     f"（去年同期完成 {fmt(qrow['去年同期完成度'], 'pct')}）。若全年兑现一致预期 {fmt(E1)} 亿，剩余期需完成 "
+                     f"（去年同期完成 {fmt(qrow['去年同期完成度'], 'pct')}）。若全年兑现一致预期 {fmt(qrow['当年一致预期'])} 亿，剩余期需完成 "
                      f"{fmt(qrow['剩余需完成'])} 亿，隐含同比 {fmt(qrow['剩余期隐含同比'], 'pct')}；按去年剩余季度利润 × √今年累计同比倍数外推，全年约 "
                      f"{fmt(qrow['季节性外推全年'])} 亿（为一致预期的 {fmt(qrow['外推/一致预期'], 'pct')}）。")
     narr = r["叙事类型"]
@@ -322,7 +322,7 @@ def stock_report(con, p, target: str):
 
     arows = []
     spec = [("营业总收入", lambda y: a("revenue", y), "yi"), ("归母净利润", lambda y: a("net_profit_parent", y), "yi"),
-            ("毛利率", lambda y: 1 - ratio("operating_cost", "revenue", y) if ratio("operating_cost", "revenue", y) else None, "pct"),
+            ("毛利率", lambda y: None if (cost := ratio("operating_cost", "revenue", y)) is None else 1 - cost, "pct"),
             ("经营现金流/归母", lambda y: ratio("operating_cash_flow", "net_profit_parent", y, True), "x"),
             ("资本开支", lambda y: a("capex", y), "yi"),
             ("自由现金流", lambda y: (a("operating_cash_flow", y) - a("capex", y))
@@ -412,7 +412,7 @@ def _quality5(ann, yrs):
     gm = lambda yy: 1 - g("operating_cost", yy) / g("revenue", yy) if g("revenue", yy) and g("operating_cost", yy) is not None else None
     dgm = (gm(y) - gm(y0)) if gm(y) is not None and gm(y0) is not None else None
     ded = g("np_deducted", y) / g("net_profit_parent", y) if g("np_deducted", y) is not None and (g("net_profit_parent", y) or 0) > 0 else None
-    rt = "数据不足" if dgm is None else ("优秀" if dgm > 0.01 and (ded or 1) >= 0.9 else "良好" if dgm >= 0 else
+    rt = "数据不足" if dgm is None else ("优秀" if dgm > 0.01 and (ded is None or ded >= 0.9) else "良好" if dgm >= 0 else
                                        "中等" if dgm > -0.02 else "偏弱")
     out.append(["盈利质量", "毛利率变化 / 扣非占比", f"{fmt(dgm, 'pp')} / {fmt(ded, 'pct')}", rt, "毛利率改善且扣非≥90% 为优"])
     # 资产质量
@@ -492,7 +492,7 @@ def _signals(r, qrow, ann, yrs, p, N):
 def _method(p, t1):
     lo, mid, hi = (f"{x:.0%}" for x in p.rates.values())
     return f"""<h2 id="m">附录：方法与口径</h2>
-<p><b>DCF 反算终局（邹佩轩）</b>：市值 = Σ E1..E3 折现 + {p['N']} 年过渡（E3 → L，等比；E3≤0 或市值低于前三年现值时线性）+ L/(r−g) 永续；
+<p><b>DCF 反算终局（邹佩轩）</b>：市值 = Σ E1..E3 折现 + {p['N']} 年过渡（E3 → L，等比；E3≤0 或市值低于前三年现值时线性）+ L×(1+g)/(r−g) 永续；
 E1 按行情日到派息时（年底后 {p['pay_lag']} 年）的实际时间折现（本次 {t1:.2f} 年），g={p['g']}。折现率按盈利稳定性分 {lo}/{mid}/{hi} 三档，银行、非银金融和年报不足的用 {mid}。</p>
 <p><b>叙事分档</b>（按公司适用折现率的 L/E3）：衰退 &lt;{p['nt_0']}｜下滑 &lt;{p['nt_1']}｜平台 &lt;{p['nt_2']}｜温和成长 &lt;{p['nt_3']}｜长坡厚雪 &lt;{p['nt_4']}｜极限 ≥{p['nt_4']}。</p>
 <p><b>兑现率</b> = 全年实际归母净利 ÷ 当年 3 月末一致预期；<b>业绩波动率</b> = 归母净利对数增速标准差。
@@ -522,6 +522,8 @@ def chain_report(con, p, target: str, title: str = ""):
     d = m[m["code"].isin(codes)].copy()
     d["组"] = pd.Categorical(d["code"].map(grp), categories=list(groups), ordered=True)
     d = d.sort_values(["组", "market_cap"], ascending=[True, False])
+    hc = meta["haircut"]  # L 是按打折后的 E 反算的，表里和合计里的 E 用同一口径
+    d["E1"], d["E3"] = d["E1"] * hc, d["E3"] * hc
     base = meta["base"]
     y1, y2, y3 = meta["years"]
 
@@ -573,7 +575,7 @@ def chain_report(con, p, target: str, title: str = ""):
 <li>样本 {len(d)} 家，合计市值 {fmt(tot['市值'])} 亿；可等比求解的公司按 {p.rates['mid']:.0%} 折现，合计隐含终局利润 {fmt(tot['L'])} 亿，合计 L/E3 =
 {fmt(tot['L'] / tot['E3'] if tot['E3'] else None, 'x')}，对应过渡期年化 {fmt(gr[-1][5], 'pct')}。</li>
 <li>叙事分布：{esc('，'.join(f'{k} {v} 家' for k, v in d['叙事类型'].value_counts().items() if k))}。</li></ol></div>
-<h2 id="c1">一、当下叙事：现价隐含终局利润 L 总表</h2>{t1_}<div class="cap">表 1-1　截至 {meta['mkt_date']} 市值、{meta['cons_date']} 一致预期。</div>
+<h2 id="c1">一、当下叙事：现价隐含终局利润 L 总表</h2>{t1_}<div class="cap">表 1-1　截至 {meta['mkt_date']} 市值、{meta['cons_date']} 一致预期{'，统一×' + str(hc) if hc != 1 else ''}。</div>
 {t2_}<div class="cap">表 1-2　分环节合计（仅等比求解公司，统一按 {p.rates['mid']:.0%} 折现）。</div>{ch1}
 <h2 id="c2">二、叙事变化：涨跌拆分为“盈利预测效应 + 叙事倍数效应”</h2>{s_change}
 <h2 id="c3">三、季报现实</h2>{t3_}
@@ -601,11 +603,15 @@ def _narrative_change(con, p, d, snaps, meta):
     c1, _ = calc.consensus_at(con, s1)
     b0 = p.base_year(s0)
     b1 = p.base_year(s1)
-    mk = lambda dd: con.execute("""select code, value from mkt_snap where item='market_cap' and trade_date =
-        (select max(trade_date) from mkt_snap where item='market_cap' and trade_date <= ?)
-        qualify row_number() over (partition by code order by (source <> 'wind'), fetched_at desc) = 1"""  # 同一天可能有几个来源
-        , [dd]).df().set_index("code")["value"]
-    v0, v1 = mk(s0), mk(s1)
+    def mk(dd):  # (实际取到市值的交易日, 代码 → 市值)：折现时间和除息按市值那天算
+        day = con.execute("select max(trade_date) from mkt_snap where item='market_cap' and trade_date <= ?", [dd]).fetchone()[0]
+        caps = con.execute("""select code, value from mkt_snap where item='market_cap' and trade_date = ?
+            qualify row_number() over (partition by code order by (source <> 'wind'), fetched_at desc) = 1""",  # 同一天可能有几个来源
+                           [day]).df().set_index("code")["value"]
+        return day, caps
+
+    (d0, v0), (d1, v1) = mk(s0), mk(s1)
+    hc = float(p["e_haircut"])
     ann = con.execute("""select code, year(period) as y, item, value from fin_latest where month(period)=12
         and item in ('net_profit_parent', 'payout_ratio', 'dps_pretax')""").df()
 
@@ -615,15 +621,15 @@ def _narrative_change(con, p, d, snaps, meta):
         t = t.add_suffix(f"_{b}").join(d.set_index("code")["total_shares"], how="right")
         return calc.unpaid_dividend(t, p, day, b)
 
-    u0, u1 = unpaid(s0, b0), unpaid(s1, b1)
+    u0, u1 = unpaid(d0, b0), unpaid(d1, b1)
     N, g = int(p["N"]), float(p["g"])
-    t0, t1 = calc.first_period(p, s0, b0 + 1), calc.first_period(p, s1, b1 + 1)
+    t0, t1 = calc.first_period(p, d0, b0 + 1), calc.first_period(p, d1, b1 + 1)
     rows = []
     for _, x in d.iterrows():
         c = x["code"]
         try:
-            e0 = [c0.set_index("code").loc[c, f"np_mean_{b0 + k}"] for k in (1, 2, 3)]
-            e1 = [c1.set_index("code").loc[c, f"np_mean_{b1 + k}"] for k in (1, 2, 3)]
+            e0 = [c0.set_index("code").loc[c, f"np_mean_{b0 + k}"] * hc for k in (1, 2, 3)]
+            e1 = [c1.set_index("code").loc[c, f"np_mean_{b1 + k}"] * hc for k in (1, 2, 3)]
         except KeyError:
             continue
         V0, V1 = v0.get(c), v1.get(c)
@@ -637,8 +643,11 @@ def _narrative_change(con, p, d, snaps, meta):
         lam0, lam1 = L0[0] / e0[2], L1[0] / e1[2]
         val = lambda et, lam: dcf.value_check(None, *et[0], lam * et[0][2], "geo", r, g, N, et[1]) + et[2]
         a0, a1 = (e0, t0, u0[c]), (e1, t1, u1[c])  # 预期和折现时间一起变：基准年切换时两者同时跳
+        v00, v10, v01, v11 = val(a0, lam0), val(a1, lam0), val(a0, lam1), val(a1, lam1)
+        if min(v00, v10, v01, v11) <= 0:  # 近两年大额亏损时，换一期的倍数反算出的市值可能为负，取不了对数
+            continue
         tot = math.log(V1 / V0)
-        e_eff = 0.5 * ((math.log(val(a1, lam0)) - math.log(val(a0, lam0))) + (math.log(val(a1, lam1)) - math.log(val(a0, lam1))))
+        e_eff = 0.5 * (math.log(v10 / v00) + math.log(v11 / v01))
         rows.append([x["组"], x["name"], V0, V1, V1 / V0 - 1, e0[2], e1[2], lam0, lam1, tot * 100, e_eff * 100, (tot - e_eff) * 100])
     if not rows:
         return f"<p>{s0} 与 {s1} 两期快照下没有可比较的公司（需两期均为等比求解）。</p>"
