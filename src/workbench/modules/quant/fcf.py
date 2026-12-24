@@ -75,7 +75,7 @@ COLUMNS = [  # key、列名、数字格式、说明
     ("自由现金流", "自由现金流(亿)", "yi", "近 12 个月经营现金流净额减购建长期资产支付的现金"),
     ("企业价值", "企业价值(亿)", "yi", "总市值加带息债务减货币资金"),
     ("market_cap", "总市值(亿)", "yi", "A 股价格 × 总股本"),
-    ("现金利润比", "经营现金流÷营业利润", "x", "近 12 个月；营业利润的实际数缺一期，就整个按利润表估算"),
+    ("现金利润比", "经营现金流÷营业利润", "x", "近 12 个月；营业利润没有实际数的按利润表估算"),
     ("ROE波动", "ROE波动", "pct", "近 12 个季度单季 ROE 的标准差"),
     ("归母净利", "归母净利(亿)", "yi", "近 12 个月"),
     ("官方样本", "官方样本", "flag", "是否在国证自由现金流指数的样本里，只作对照"),
@@ -107,15 +107,16 @@ def estimate_op(w: pd.DataFrame) -> pd.Series:
 def finance(w: pd.DataFrame, act: pd.Series, date: dt.date) -> tuple[pd.DataFrame, float]:
     """w：财务事实，亿元；act：营业利润实际数，元，index 同 w。返回（财务表，校准系数）。
 
-    实际数和估算数分开两列，算滚动 12 个月时不混着相减。"""
+    缺实际数的期用估算数补上（op_cum），op_est 标出哪几期是估的。实际数和估算数混着算滚动 12 个月是有意的：
+    见决策记录。"""
     est = estimate_op(w) * YI
     ok = act.notna() & est.notna() & (act > 0) & (est > 0)
     ratio = float((act[ok] / est[ok]).median()) if ok.sum() >= MIN_OP else 1.0
     f = pd.DataFrame({new: w[old] * YI for old, new in {**FLOWS, **STOCKS}.items()})
     f["capex_cum"] = f["capex_cum"].clip(lower=0)
     f["debt"] = w[DEBT].fillna(0).sum(axis=1) * YI
-    f["op_cum"] = act
-    f["op_est_cum"] = est.where(est <= 0, est * ratio)
+    f["op_cum"] = act.fillna(est.where(est <= 0, est * ratio))
+    f["op_est"] = (act.isna() & est.notna()).astype(float)
     f = f[f["equity"].notna() | f["ni_cum"].notna()].reset_index()
     f["ann_date"] = source.published(f["period"], date)
     return f, ratio
@@ -180,7 +181,7 @@ def fundamentals(fin: pd.DataFrame, date: dt.date, cfg: Config) -> pd.DataFrame:
     codes, pos = last.index, np.arange(len(last))
     lo, hi = int(f["k"].min()) - 24, int(f["k"].max())
     full = {c: f.pivot(index="code", columns="k", values=c).reindex(index=codes, columns=range(lo, hi + 1)).to_numpy(float)
-            for c in ("cfo_cum", "capex_cum", "op_cum", "op_est_cum", "ni_cum", "equity", "cash", "debt", "total_liab")}
+            for c in ("cfo_cum", "capex_cum", "op_cum", "op_est", "ni_cum", "equity", "cash", "debt", "total_liab")}
 
     def at(c: str, k) -> np.ndarray:
         j = np.asarray(k) - lo
@@ -201,10 +202,11 @@ def fundamentals(fin: pd.DataFrame, date: dt.date, cfg: Config) -> pd.DataFrame:
     o["report_k"] = now
     o["cfo"], o["capex"] = ttm("cfo_cum", now), ttm("capex_cum", now)
     o["fcf"] = o["cfo"] - o["capex"]
-    # 营业利润：滚动 12 个月的几期实际数齐全才用实际数，缺一期就几期都用估算数
-    real, guess = ttm("op_cum", now), ttm("op_est_cum", now)
-    o["op"], o["ni"] = np.where(np.isnan(real), guess, real), ttm("ni_cum", now)
-    o["op_guess"] = np.isnan(real) & ~np.isnan(guess)
+    o["op"], o["ni"] = ttm("op_cum", now), ttm("ni_cum", now)
+    # 是否用了估算，只看算这 12 个月用到的几期：当期，以及（当期不是年报时）上年年报和上年同期
+    est = at("op_est", now) == 1
+    past = (at("op_est", now - now % 4 - 1) == 1) | (at("op_est", now - 4) == 1)
+    o["op_guess"] = o["op"].notna() & (est | ((now % 4 != 3) & past))
     for c in ("equity", "cash", "debt", "total_liab"):
         o[c] = at(c, now)
     o["equity_1y"] = at("equity", now - 4)
@@ -386,7 +388,7 @@ def _notes(d: pd.DataFrame, m: pd.DataFrame, data: dict[str, Any], cfg: Config) 
     n = len(set(m.index) & guess)
     near = d[d["out"].isin(["", STEPS[-1]])].sort_values("yield_", ascending=False).head(cfg.n * 2)
     n2 = int(near.index.isin(list(guess)).sum())
-    out.append(f"经营现金流 ÷ 营业利润的剔除线靠估算：{known} 只近 12 个月的营业利润全是实际数，其余整个用利润表估算（已乘 {data['ratio']:.2f} 校准）。"
+    out.append(f"经营现金流 ÷ 营业利润的剔除线靠估算：{known} 只近 12 个月的营业利润全是实际数，其余有一期或几期用利润表估算（已乘 {data['ratio']:.2f} 校准）。"
                + (f"入选里有 {n} 只用的是估算值。" if n else "入选股票都是实际数。")
                + (f"自由现金流率前 {cfg.n * 2} 名里有 {n2} 只是估算的，可能影响名单。" if n2 else ""))
     out.append(f"审计意见和立案调查查到 {checked}，之后的变化没有反映。" if checked

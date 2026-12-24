@@ -399,7 +399,7 @@ def test_fcf_extra_files(tmp_path):
     assert data["ratio"] == pytest.approx(1.2 / 1.3)
     assert fcf.fundamentals(data["fin"], D(2026, 12, 21), fcf.Config())["op_guess"].sum() == 540
     pos = full["op_cum"] > 0
-    assert np.allclose(data["fin"]["op_cum"].fillna(data["fin"]["op_est_cum"])[pos], full["op_cum"][pos])
+    assert np.allclose(data["fin"]["op_cum"][pos], full["op_cum"][pos])
     assert data["sec"].at[CODES[0], "excluded"] == 1 and data["checked"] == D(2026, 12, 4)
 
 
@@ -578,19 +578,23 @@ def test_fcf_missing_values_do_not_pass(tmp_path):
     assert fcf.funnel(d)[-1]["count"] == d["rank"].notna().sum()
 
 
-def test_fcf_ttm_does_not_mix_actual_and_estimate(tmp_path):
-    """滚动 12 个月要用三期营业利润：缺一期就三期都用估算数。"""
-    code, day = CODES[7], D(2026, 12, 21)
+def test_fcf_flags_estimate_by_ttm_periods(tmp_path):
+    """“用了估算数”只看滚动 12 个月用到的几期：缺别的期不算，缺其中一期就算，数值仍用实际数加估算数。"""
+    used, unused, day = CODES[7], CODES[8], D(2026, 12, 21)
 
     def change(prices, facts, security):
-        mine = (facts["code"] == code) & (facts["item"] == "operating_profit")
-        facts.loc[mine, "value"] *= 3  # 这家的实际数和估算数差得远，混用就看得出来
-        facts.drop(facts.index[mine & (facts["period"] == D(2025, 9, 30))], inplace=True)
+        op = facts["item"] == "operating_profit"
+        facts.loc[op & (facts["code"] == used), "value"] *= 3  # 实际数和估算数差得远，看得出用了哪个
+        gone = ((facts["code"] == used) & (facts["period"] == D(2025, 9, 30))
+                | (facts["code"] == unused) & (facts["period"] == D(2023, 9, 30)))
+        facts.drop(facts.index[op & gone], inplace=True)
 
     data = _load(fcf, tmp_path, change=change)
     o = fcf.fundamentals(data["fin"], day, fcf.Config())
-    assert o.at[code, "op_guess"] and not o.drop(code)["op_guess"].any()
-    assert o.at[code, "op"] == pytest.approx(o.at[code, "ni"] * 1.2)  # 样本里估算数校准后是归母净利的 1.2 倍
+    assert o.index[o["op_guess"]].tolist() == [used]
+    z = data["fin"][data["fin"]["code"] == used].set_index("period")["op_cum"]
+    want = z[pd.Timestamp("2026-09-30")] + z[pd.Timestamp("2025-12-31")] - z[pd.Timestamp("2025-09-30")]
+    assert o.at[used, "op"] == pytest.approx(want)
 
 
 def test_extra_codes_are_normalised(tmp_path):
