@@ -118,9 +118,7 @@ def docs_import(body: ImportBody, state: StateDep, tasks: TasksDep) -> dict:
 def docs_patch(doc_id: str, body: dict[str, Any], state: StateDep) -> dict:
     ws, _ = _ws(state)
     try:
-        cur = lib.find(ws, doc_id)
-        meta = lib.DocMeta.model_validate({**{k: cur.get(k, "") for k in lib.DocMeta.model_fields}, **body})
-        return lib.update(ws, doc_id, meta)
+        return lib.patch(ws, doc_id, body)
     except ValidationError as e:
         raise HTTPException(422, "；".join(x["msg"].removeprefix("Value error, ") for x in e.errors())) from e
     except lib.DocError as e:

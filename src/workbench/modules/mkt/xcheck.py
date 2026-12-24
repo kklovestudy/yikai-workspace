@@ -2,7 +2,8 @@
 
 - 每天按日期轮换抽 SIZE 只，几天就把取数范围轮一遍；腾讯实时行情一次请求就够；
 - 收盘价：刚存的日线对另一家的收盘；PE-TTM、PB-MRQ：东财对腾讯。只比同一天的，来源相同的不比；
-- 个别不符：任务摘要、数据中心、首页提示；一半以上的股票收盘价不符：多半是接口变了，停下等人工确认。
+- 个别不符：任务摘要、数据中心、首页提示；一半以上的股票收盘价不符，或者 PE、PB 抽到的全部不符（各至少 3 只）：
+  多半是接口变了，停下等人工确认。PE、PB 在财报季本来就可能有几只对不上，所以要全部不符才停。
 """
 
 from __future__ import annotations
@@ -50,9 +51,12 @@ def compare(code: str, bar: tuple[str, float, str] | None, em: Snap | None, tx: 
 def verdict(rows: list[dict]) -> dict:
     """{level: ok / warn / stop / none, codes, bad: [行], text}。"""
     codes, bad = {r["code"] for r in rows}, [r for r in rows if not r["ok"]]
-    px = [r for r in rows if r["field"] == "收盘价"]
-    px_bad = sum(not r["ok"] for r in px)
-    level = "none" if not rows else "stop" if px_bad >= 3 and px_bad * 2 >= len(px) else "warn" if bad else "ok"
+    broken = False
+    for name, share in (("收盘价", 0.5), ("PE-TTM", 1.0), ("PB-MRQ", 1.0)):  # 不符达到这个比例算接口变了
+        mine = [r for r in rows if r["field"] == name]
+        n = sum(not r["ok"] for r in mine)
+        broken = broken or (n >= 3 and n >= share * len(mine))
+    level = "none" if not rows else "stop" if broken else "warn" if bad else "ok"
     text = "没有可比的数据" if not rows else f"抽查 {len(codes)} 只，两家来源一致" if not bad else (
         f"抽查 {len(codes)} 只，{len({r['code'] for r in bad})} 只两家来源对不上：" + "；".join(
             f"{r['code']} {r['field']} {r['main_source']} {r['main']:g}、{r['other_source']} {r['other']:g}" for r in bad[:6]))
