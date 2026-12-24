@@ -127,20 +127,21 @@ function ConfirmBanner({ run, busy, onAct }: { run: RunInfo; busy: boolean; onAc
   return (
     <div className="banner warn" style={{ alignItems: "flex-start" }}>
       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
-        <b>「{run.label}」校验为警告级，产出已暂存，当前数据没有切换</b>
+        <b>「{run.label}」{run.stale ? "的暂存结果已经过时，不能确认生效" : "校验为警告级，产出已暂存，当前数据没有切换"}</b>
+        {run.stale && <div>{run.stale}</div>}
         <ul className="warnlist">
           {run.warnings.map((w, i) => (
             <li key={i}>{splitChanges(w).map((x, j) => (x.hit ? <span key={j} className="chg">{x.text}</span> : x.text))}</li>
           ))}
         </ul>
         <small>
-          确认后直接生效暂存的这一份，不会重跑；取消会删掉暂存版本。
+          {run.stale ? "取消会删掉暂存版本，当前数据不受影响。" : "确认后直接生效暂存的这一份，不会重跑；取消会删掉暂存版本。"}
           {run.expires_at && ` ${shortTime(run.expires_at)} 前未确认将自动删除。`}
         </small>
       </div>
       <div className="sp">
         <button disabled={busy} onClick={() => onAct("cancel")}>取消并删除暂存</button>
-        <button className="pri" disabled={busy} onClick={() => onAct("confirm")}>确认生效</button>
+        <button className="pri" disabled={busy || !!run.stale} title={run.stale ?? undefined} onClick={() => onAct("confirm")}>确认生效</button>
       </div>
     </div>
   );

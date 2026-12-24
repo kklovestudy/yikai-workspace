@@ -154,12 +154,13 @@ def coverage_map(data: KbData) -> dict[str, dict]:
     return out
 
 
-def ratings(data: KbData, db_path: Path | None) -> dict:
-    """现价优先取行情取数的最新收盘（A 股、港股都有）；行情里没有的 A 股退回财务数据库快照。"""
+def ratings(data: KbData, db_path: Path | None, only: pd.DataFrame | None = None) -> dict:
+    """现价优先取行情取数的最新收盘（A 股、港股都有）；行情里没有的 A 股退回财务数据库快照。
+    only：只算这几行（公司档案页只要一家，不必把全库的空间和除权折算都算一遍）。"""
     from workbench.modules.mkt.currency import upside
     from workbench.modules.mkt.views import MktData
 
-    comp = data.table("kb.company_profile")
+    comp = data.table("kb.company_profile") if only is None else only
     md = MktData(data.store)
     mkt, checked = md.latest_closes(), md.corp_checked()
     need_db = any((c or "") and not (c or "").endswith(".HK") and c not in mkt for c in comp["code"].tolist())
@@ -261,12 +262,13 @@ def company(data: KbData, code: str, company_id: str | None, db_path: Path | Non
     ch_hit = ch[ch["code"].isin(keys) | ch["company_id"].isin(keys)]
     cat = data.table("kb.catalysts")
     pen = data.table("kb.pending")
-    rated = {r["path_profile"] + "|" + r["vault"]: r for r in ratings(data, db_path)["rows"]}
+    rated = {r["path_profile"] + "|" + r["vault"]: r for r in ratings(data, db_path, hit)["rows"]}
     roots = {v["lib"]: v["root"] for v in data.meta().get("vaults", [])}
     profiles = []
     for r in records(hit):
         k = (r["vault"], r["folder"])
-        prof = {**r, "sections": json.loads(r.pop("sections_json") or "[]")}
+        sections = json.loads(r.pop("sections_json") or "[]")  # 先取出来，不把原文串也带进返回里
+        prof = {**r, "sections": sections}
         q = rated.get(r["path_profile"] + "|" + r["vault"]) or {}
         prof.update({x: q.get(x) for x in ("price", "price_currency", "price_date", "price_source", "upside",
                                            "upside_note", "target_adj", "target_factor", "target_blocked")})

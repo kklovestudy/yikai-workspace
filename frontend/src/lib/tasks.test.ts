@@ -23,6 +23,7 @@ function run(id: string, created_at: string, extra: Partial<RunInfo> = {}): RunI
     datasets: [],
     cancel_requested: false,
     expires_at: null,
+    stale: null,
     ...extra,
   };
 }

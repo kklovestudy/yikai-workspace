@@ -1,15 +1,13 @@
-// 订阅 GET /api/events（SSE）：任务进度和日志直接写进查询缓存，数据集变化让相关查询失效重取。
+// 订阅 GET /api/events（SSE）：任务进度和日志直接写进查询缓存，数据集变化让相关查询失效重取（规则在 lib/refresh.ts）。
 // EventSource 断线会自动重连（后端给了 retry: 2000），重连后的 ready 事件触发一次整体重取。
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
+import { ALL_ROOTS, createBatcher, createReadyGate, rootsForDataset } from "../lib/refresh";
 import { appendLog, mergeRun } from "../lib/tasks";
-import { BOARD_KEY } from "./board";
 import { DOCS_KEY } from "./docs";
-import { FIN_KEY, STOCK_KEY } from "./fin";
-import { HOME_KEY } from "./home";
-import { KB_KEY } from "./kb";
-import { DATASETS_KEY, runLogKey, STATUS_KEY, TASKS_KEY } from "./hooks";
+import { FIN_KEY } from "./fin";
+import { runLogKey, TASKS_KEY } from "./hooks";
 import type { LogLine, RunInfo, TasksOverview } from "./types";
 
 export const useLive = create<{ connected: boolean; set: (v: boolean) => void }>((set) => ({
@@ -28,20 +26,13 @@ export function useEventStream() {
       window.clearTimeout(refetchTimer);
       refetchTimer = window.setTimeout(() => qc.invalidateQueries({ queryKey: TASKS_KEY }), 300);
     };
-    const resync = () => {
-      void qc.invalidateQueries({ queryKey: BOARD_KEY });
-      void qc.invalidateQueries({ queryKey: FIN_KEY });
-      void qc.invalidateQueries({ queryKey: KB_KEY });
-      void qc.invalidateQueries({ queryKey: TASKS_KEY });
-      void qc.invalidateQueries({ queryKey: DATASETS_KEY });
-      void qc.invalidateQueries({ queryKey: DOCS_KEY });
-      void qc.invalidateQueries({ queryKey: HOME_KEY });
-      void qc.invalidateQueries({ queryKey: STOCK_KEY });
-    };
+    const changed = createBatcher((queryKey) => void qc.invalidateQueries({ queryKey }));
+    const gate = createReadyGate();
+    const resync = () => changed.add(ALL_ROOTS);
 
     es.addEventListener("ready", () => {
       setConnected(true);
-      resync();
+      if (gate.ready()) resync();
     });
     es.addEventListener("resync", resync);
     es.addEventListener("run", (e) => {
@@ -67,18 +58,17 @@ export function useEventStream() {
         qc.setQueryData<LogLine[]>(runLogKey(run_id), (old) => appendLog(old, line));
       }
     });
-    es.addEventListener("dataset", () => {
-      void qc.invalidateQueries({ queryKey: DATASETS_KEY });
-      void qc.invalidateQueries({ queryKey: BOARD_KEY });
-      void qc.invalidateQueries({ queryKey: FIN_KEY });
-      void qc.invalidateQueries({ queryKey: STOCK_KEY });
-      void qc.invalidateQueries({ queryKey: KB_KEY });
-      void qc.invalidateQueries({ queryKey: HOME_KEY });
-      void qc.invalidateQueries({ queryKey: STATUS_KEY }); // 应用可用级别可能变了
+    es.addEventListener("dataset", (e) => {
+      const { dataset_id } = JSON.parse((e as MessageEvent).data) as { dataset_id: string };
+      changed.add(rootsForDataset(dataset_id));
     });
-    es.onerror = () => setConnected(false);
+    es.onerror = () => {
+      gate.lost();
+      setConnected(false);
+    };
     return () => {
       window.clearTimeout(refetchTimer);
+      changed.dispose();
       es.close();
       setConnected(false);
     };

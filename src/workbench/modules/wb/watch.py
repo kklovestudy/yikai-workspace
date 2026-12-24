@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 INTERVAL = 600.0
 FIRST_DELAY = 5.0
 SETTLE = 60.0
+# 这些任务会换数据库或自己生成网页数据，它们没结束（含等待确认）时不另起一次
+WRITERS = (UPDATE, BUILD, "fin.import", "fin.chip", "fin.pbroe", "fin.params")
 
 
 def used_fingerprint(store) -> str | None:
@@ -37,7 +39,7 @@ class DbWatcher:
         ws = self.state.current_workspace()
         if not ws or not self.state.source_usable("finance_db"):
             return "no-db"
-        if any(self.tasks._active_run(t) for t in (UPDATE, BUILD, "fin.import")):
+        if any(self.tasks._active_run(t) for t in WRITERS):
             return "busy"
         db = self.state.source_path("finance_db")
         if time.time() - db.stat().st_mtime < SETTLE:

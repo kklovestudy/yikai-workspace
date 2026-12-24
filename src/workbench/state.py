@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -91,6 +92,13 @@ class AppState:
                 raise WorkspaceError("workspace_id 不能修改")
             save_workspace(self.workspace.path, cfg)
             self.workspace = OpenWorkspace(self.workspace.path, cfg)
+
+    def patch_workspace(self, change: Callable[[WorkspaceConfig], WorkspaceConfig]) -> WorkspaceConfig:
+        """在现有配置上改：读、改、写在同一把锁里，别处刚存的改动不会被盖掉。"""
+        with self._lock:
+            cfg = change(self._require_ws().config)
+            self.update_workspace(cfg)
+            return cfg
 
     def edit_watchlist(self, code: str, watched: bool, group: str | None = None) -> str:
         """加一只或移出一只自选，返回它现在的分组。group 为 None 不动分组，空串清掉分组。"""
