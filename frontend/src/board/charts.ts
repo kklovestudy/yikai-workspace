@@ -10,12 +10,15 @@ export interface PanelState {
   ymode?: string;
   normBase?: string | null;
   lead?: number | null;
+  /** m1 的八段底色开关 */
+  band?: boolean;
 }
 
 // ---------------------------------------------------------------- 配色
 // 旧看板的两套皮肤（日间纸墨 / 夜间深炭），纸色、正文色、网格色改用工作台主题变量
 const SKIN: Record<"light" | "dark", Record<string, string>> = {
   light: {
+    "--c1": "#B93226", "--c2": "#2E7BD0", "--c3": "#C48A00", "--c4": "#6B3FA0",
     "--accent": "#C0392B", "--good": "#1E8449", "--warn": "#B7791F",
     "--s-close": "#1F2421", "--s-ma": "#C0392B", "--s-rsid": "#1F2421", "--s-rsiw": "#1F2421", "--s-fund": "#1F2421", "--s-roll": "#C0392B",
     "--s-lnp": "#1F2421", "--s-lnema": "#C0392B", "--devbar-rgb": "110,110,105",
@@ -25,6 +28,7 @@ const SKIN: Record<"light" | "dark", Record<string, string>> = {
     "--hog-cpi": "#2A7B6F", "--hog-sow": "#C0392B", "--contrast": "#255C99", "--third": "#2A7B6F", "--neutral": "#9A9A92",
   },
   dark: {
+    "--c1": "#D8432F", "--c2": "#3377CC", "--c3": "#BE9A10", "--c4": "#A884F0",
     "--accent": "#E74C3C", "--good": "#27AE60", "--warn": "#D4A017",
     "--s-close": "#E8E8E4", "--s-ma": "#E74C3C", "--s-rsid": "#E8E8E4", "--s-rsiw": "#E8E8E4", "--s-fund": "#E8E8E4", "--s-roll": "#E74C3C",
     "--s-lnp": "#E8E8E4", "--s-lnema": "#E74C3C", "--devbar-rgb": "160,162,156",
@@ -44,7 +48,7 @@ export function cssVar(name: string): string {
   if (FROM_THEME[name]) return getComputedStyle(document.documentElement).getPropertyValue(FROM_THEME[name]).trim();
   return skin[name] ?? "#888";
 }
-function hexA(hex: string, a: number): string {
+export function hexA(hex: string, a: number): string {
   let h = String(hex || "").replace("#", "");
   if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
   const n = parseInt(h, 16);
@@ -108,12 +112,12 @@ export function startValueOf(dates: string[], mode: string): string | null {
   for (const d of dates) if (new Date(d).getTime() >= t) return d;
   return dates[0];
 }
-function baseTooltip(fmt: (p: any) => string) {
+export function baseTooltip(fmt: (p: any) => string) {
   return {
     ...tip(), trigger: "axis", axisPointer: { type: "line", label: { show: false } }, formatter: fmt,
   };
 }
-function tipDate(p0: any): string {
+export function tipDate(p0: any): string {
   const v = p0.value;
   if (v && typeof v[0] === "string") return v[0].slice(0, 10);
   const av = p0.axisValue;
@@ -147,7 +151,7 @@ function dateFmtUnits(params: any[], unitMap: Record<string, string>): string {
   });
   return html;
 }
-function zoomCfg(xi?: number | number[]): any[] {
+export function zoomCfg(xi?: number | number[]): any[] {
   return [
     { type: "inside", xAxisIndex: xi == null ? 0 : xi, filterMode: "none" },
     {
@@ -159,10 +163,10 @@ function zoomCfg(xi?: number | number[]): any[] {
     },
   ];
 }
-function timeAxis(): any {
+export function timeAxis(): any {
   return { type: "time", axisLine: { lineStyle: { color: cssVar("--line2") } }, axisLabel: { color: cssVar("--ink2"), fontSize: 11 }, splitLine: { show: false } };
 }
-function valAxis(name?: string, opt?: any): any {
+export function valAxis(name?: string, opt?: any): any {
   const a: any = {
     type: "value", name: name || "", scale: true,
     nameTextStyle: { color: cssVar("--ink2") },
@@ -186,12 +190,28 @@ function areaRuns(dates: string[], values: any[], test: (v: number) => boolean):
   }
   return runs;
 }
-function applyZoomStart(opt: any, dates: string[], mode: string): any {
+export function applyZoomStart(opt: any, dates: string[], mode: string): any {
   const sv = startValueOf(dates, mode);
   if (sv) opt.dataZoom.forEach((z: any) => { z.startValue = sv; z.endValue = dates[dates.length - 1]; });
   return opt;
 }
-const legendText = () => ({ color: cssVar("--ink2"), fontSize: 11 });
+export const legendText = () => ({ color: cssVar("--ink2"), fontSize: 11 });
+
+// ---------------------------------------------------------------- 牛熊八段（m1 底色和筹码分页共用）
+export const STAGE_KEYS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+/** 升估值 I–IV 用 --c1，杀估值 V–VIII 用 --c2，越靠后越深。 */
+export function stageColor(k: string, a?: number): string {
+  const i = STAGE_KEYS.indexOf(k);
+  return hexA(cssVar(i < 4 ? "--c1" : "--c2"), a ?? [0.16, 0.26, 0.38, 0.55][i % 4]);
+}
+export function stageMarkArea(labels: any[], lastD: string, fromD: string): any {
+  // 视窗内占比过窄的阶段不写字，避免挤在一起
+  const span = new Date(lastD).getTime() - new Date(fromD).getTime();
+  const min = window.innerWidth <= 768 ? 0.05 : 0.022;
+  const wide = (L: any) => (new Date(L.end || lastD).getTime() - new Date(L.start).getTime()) / span > min;
+  return { silent: true, label: { show: true, position: "insideTop", color: cssVar("--ink"), fontSize: 10 },
+    data: labels.map((L) => [{ name: wide(L) ? L.stage : "", xAxis: L.start, itemStyle: { color: stageColor(L.stage) } }, { xAxis: L.end || lastD }]) };
+}
 
 // ---------------------------------------------------------------- 总览：五年之锚、RSI、偏股基金
 function optM1(d: Legacy, st: PanelState): any {
@@ -237,6 +257,10 @@ function optM1(d: Legacy, st: PanelState): any {
     ]);
   }
   const names = mode === "pct" ? ["偏离锚 %", "锚 (=0)"] : ["万得全A收盘", "5年之锚 (MA1250)", "上轨 (+20%)", "下轨 (−20%)"];
+  if (st.band && d.chips) {
+    const host = series.find((x) => x.name === (mode === "pct" ? "偏离锚 %" : "万得全A收盘"));
+    if (host) host.markArea = stageMarkArea(d.chips.labels, a.dates[a.dates.length - 1], startValueOf(a.dates, st.start) || a.dates[0]);
+  }
   return applyZoomStart({
     animation: false, grid: { left: 58, right: 18, top: 34, bottom: 52 },
     legend: { top: 2, right: 4, textStyle: legendText(), itemWidth: 14, data: names },
@@ -401,6 +425,15 @@ export function n1BaseDate(d: Legacy, st: PanelState): string | null {
   return st.normBase || startValueOf(span, st.start);
 }
 
+function erpRollSeries(E: any): any[] {
+  return ([["均值", "mean", "--neutral", 1.3], ["+1σ", "u1", "--good", 1], ["−1σ", "d1", "--accent", 1], ["+2σ", "u2", "--good", 1], ["−2σ", "d2", "--accent", 1]] as const)
+    .map(([label, key, color, width]) => ({
+      name: "3年" + label, type: "line", xAxisIndex: 0, yAxisIndex: 1, symbol: "none", silent: true, z: 3,
+      data: E.dates.map((t: string, i: number) => [t, E[key][i]]).filter((p: any[]) => p[1] != null),
+      itemStyle: { color: cssVar(color) }, lineStyle: { color: cssVar(color), width, type: "dotted" },
+    }));
+}
+
 function macroOpt(d: Legacy, i: number, st: PanelState): any {
   const m = d.macro?.[i];
   if (!m) return null;
@@ -440,9 +473,11 @@ function macroOpt(d: Legacy, i: number, st: PanelState): any {
       }
       erpSeries = { name: "A股ERP", type: "line", xAxisIndex: 0, yAxisIndex: 1, symbol: "none", z: 5, connectNulls: true, data, itemStyle: { color: cE }, lineStyle: { color: cE, width: 1.6 }, markLine: ml };
     }
+    const roll = st.ymode === "roll" && d.chips?.erp ? erpRollSeries(d.chips.erp) : null;
+    if (roll && erpSeries) delete erpSeries.markLine;
     opt = {
       yAxis: [valAxis("点", { scale: true }), Object.assign(valAxis("ERP", { scale: true, inverse: true }), { position: "right", splitLine: { show: false } })],
-      series: [erpSeries, ln("万得全A", 0, cA, 1.6)], legend: Object.assign(macroLegend(), { data: names }),
+      series: [erpSeries, ln("万得全A", 0, cA, 1.6), ...(roll ?? [])], legend: Object.assign(macroLegend(), { data: names }),
     };
   } else if (i === 1) {
     // 风格比价：默认归一化 Base=100（视窗起点重定基）；可切原始比值双轴
@@ -543,7 +578,10 @@ function dividendOpt(d: Legacy, st: PanelState): any {
     series: [
       { name: names[0], type: "line", xAxisIndex: 0, yAxisIndex: 1, symbol: "none", connectNulls: true, z: 2, data: span.map((t, k) => [t, m.index[k]]),
         itemStyle: { color: "rgba(130,130,124,.55)" }, lineStyle: { color: "rgba(130,130,124,.4)", width: 1 }, areaStyle: { color: "rgba(140,140,135,.30)" } },
-      ln("股债收益差", 0, cssVar("--s-close"), 2, m.spread),
+      Object.assign(ln("股债收益差", 0, cssVar("--s-close"), 2, m.spread), d.regime ? { markLine: {
+        silent: true, symbol: "none", label: { color: cssVar("--ink2"), fontSize: 10, formatter: "{b}", position: "insideEndTop" },
+        data: [{ yAxis: 3.0, name: "3.0% 参考下沿" }, { yAxis: 3.8, name: "3.8% 参考上沿" }].map((x) => ({ ...x, lineStyle: { color: cssVar("--ink2"), type: "dashed", width: 1 } })),
+      } } : {}),
       ln("均值", 0, cssVar("--ch-mean"), 1.7, m.mean),
       ...bandPair("b2", m.band2d, m.band2u, hexA(bandC, 0.1)),
       ...bandPair("b1", m.band1d, m.band1u, hexA(bandC, 0.18)),

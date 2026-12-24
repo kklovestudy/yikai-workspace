@@ -33,6 +33,10 @@ TABLES_FILE = "tables.json"
 CHARTS_FILE = "charts.json"
 
 PAGE_IDS = ("board.overview", "board.rotation", "board.style", "board.topic")
+# “筹码与周期”分页：取数表里有对应分表时才生成，内容整块放在 charts.json 的 meta 里
+CHIPS_PAGE = "board.chips"
+ALL_PAGE_IDS = (*PAGE_IDS, CHIPS_PAGE)
+CHIPS_KEYS = ("chips", "overseas", "regime")
 # 宏观 EDB 表归属的分页（与旧看板 A股看板.html 的分页一致，也与契约 board_xlsx.py 一致）
 MACRO_PAGE = {
     "A股风险指数": "board.overview",
@@ -214,6 +218,9 @@ def split_payload(payload: dict, signals: dict | None = None) -> dict[str, PageO
     top.add("hog.cpi", h["dates"], h["cpi"], "M")
     top.add("hog.sow", h["dates"], h["sow"], "M")
     top.meta["hog"] = {k: h[k] for k in ("lead_months", "last_cpi", "last_sow")}
+    if "chips" in payload:
+        extra = pages[CHIPS_PAGE] = PageOutput(CHIPS_PAGE)
+        extra.meta.update({k: payload[k] for k in CHIPS_KEYS if k in payload})
     return pages
 
 
@@ -260,7 +267,7 @@ def _macro_sheet(page: dict, entry: dict) -> dict:
 
 
 def to_legacy(pages: dict[str, dict]) -> dict:
-    """把 4 个分页（read_page 的结果）还原成 engine.build() 的结构（不含 _meta）。"""
+    """把各分页（read_page 的结果）还原成 engine.build() 的结构（不含 _meta）；筹码分页可以没有。"""
     ov, rot, sty, top = (pages[p] for p in PAGE_IDS)
     d: dict[str, Any] = {}
     om = ov["charts"]["meta"]
@@ -355,4 +362,6 @@ def to_legacy(pages: dict[str, dict]) -> dict:
             g[k] = _vals(sty, f"style_odds.{key}.{k}")
         g["last_pct"] = sc["last_pct"]
         d["style_odds"][key] = g
+    if CHIPS_PAGE in pages:
+        d.update(pages[CHIPS_PAGE]["charts"]["meta"])
     return d

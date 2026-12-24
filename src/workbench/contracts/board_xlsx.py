@@ -257,7 +257,7 @@ SHEETS: tuple[SheetContract, ...] = (
             Block("中证红利全收益与 10 年国债", "B", ("C", "D"), 6, 60),
             Block("中证红利股息率", "F", ("G",), 6, 60),
         ),
-        note="收益差 = 10 年国债收益率 − 股息率，两块按行对齐",
+        note="收益差 = 股息率 − 10 年国债收益率，两块按行对齐",
     ),
     SheetContract(
         "白酒行业看板",
@@ -303,7 +303,22 @@ SHEETS: tuple[SheetContract, ...] = (
 )
 
 # 取数表里已有、但 MVP 看板不读的分表
-KNOWN_EXTRA_SHEETS = {"创业板指": "二期泡沫识别（LPPLS）使用，不新增看板分页"}
+KNOWN_EXTRA_SHEETS = {
+    "创业板指": "二期泡沫识别（LPPLS）使用，不新增看板分页",
+    "筹码指标字典": "筹码与周期各指标的说明，看板不读取",
+}
+
+# “筹码与周期”分页和风格判定读的分表。缺表或有错误值只提醒（原有 4 个分页照常生成），不阻断
+CHIPS_SHEETS = (
+    "筹码-月度",
+    "筹码-日度",
+    "八段论标注",
+    "三因素标注",
+    "风格复盘标注",
+    "资金属性-季度",
+    "资金属性-个股",
+    "行业指数-季度",
+)
 
 SHEET_BY_NAME = {s.name: s for s in SHEETS}
 assert len(SHEETS) == 17, "看板取数表契约应为 17 张分表"
@@ -513,6 +528,23 @@ def _check_matrix(sc, rows, rep, out) -> None:
         out.issues.append(Issue("block", sc.name, "A 列", "没有指数代码行"))
 
 
+def _check_chips_sheet(name: str, rows: list | None, out: ContractReport) -> None:
+    if rows is None:
+        out.issues.append(Issue("warn", name, "", "分表不存在，筹码与周期或风格判定会缺内容"))
+        return
+    bad = [
+        f"{col_letters(c)}{r + 1}={_text(v)}"
+        for r, row in enumerate(rows)
+        for c, v in enumerate(row)
+        if is_blocking_value(v)
+    ]
+    if bad:
+        more = f" 等 {len(bad)} 处" if len(bad) > 3 else ""
+        out.issues.append(
+            Issue("warn", name, "数据区", f"有错误值或 Wind 未取完：{'、'.join(bad[:3])}{more}")
+        )
+
+
 def check_workbook(sheets: dict[str, list]) -> ContractReport:
     """sheets：{分表名: 行列表}，每行是单元格值的元组（openpyxl iter_rows(values_only=True)）。"""
     out = ContractReport()
@@ -522,8 +554,10 @@ def check_workbook(sheets: dict[str, list]) -> ContractReport:
             out.issues.append(Issue("block", sc.name, "", "分表不存在"))
             continue
         check_sheet(sc, list(rows), out)
+    for name in CHIPS_SHEETS:
+        _check_chips_sheet(name, sheets.get(name), out)
     for name in sheets:
-        if name in SHEET_BY_NAME:
+        if name in SHEET_BY_NAME or name in CHIPS_SHEETS:
             continue
         why = KNOWN_EXTRA_SHEETS.get(name, "契约里没有这张表，看板不会读取")
         out.issues.append(Issue("info", name, "", why))

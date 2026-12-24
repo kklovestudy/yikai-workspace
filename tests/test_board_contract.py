@@ -46,7 +46,7 @@ def test_sample_passes(sample):
     rep = check_file(sample)
     assert rep.ok, [str(i) for i in rep.blocking]
     # 多出来的「创业板指」只给提示
-    assert [i.sheet for i in rep.issues] == ["创业板指"]
+    assert [i.sheet for i in rep.issues] == ["创业板指", "筹码指标字典"]
     assert all(s.last_date for s in rep.sheets)
 
 
