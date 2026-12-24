@@ -1,11 +1,12 @@
 """看板构建管道（技术设计 6.1、6.2）：占用检测 → 整份读取 → 契约校验 → engine.py 计算 →
-拆成 4 个分页数据集写暂存版本 → 校验通过即生效（警告级等待确认）。
+拆成分页数据集（4 个分页，取数表带筹码分表时多一个“筹码与周期”）写暂存版本 → 校验通过即生效（警告级等待确认）。
 
 - 读取只做一次：openpyxl（read_only、data_only）整份读出行列表，契约校验和 engine.py 共用；
   python-calamine 虽然快（主力机实测 0.11 秒对 1.0 秒），但把错误值和空单元格都读成空字符串，
   engine.py 里按 None 判断的逻辑（如 dropna、`d is None`）会变，口径就不再是原样，所以不用；
 - 阻断级：文件被 Excel 占用、契约不符（表头、错误值、Wind 未取完、行数不足）、engine.py 自检失败；
-- 警告级：数据日期与当前看板相同（确认后仍用这次重算的结果替换）、板块 EMA20 现算兜底与表内口径不一致。
+- 警告级：数据日期早于当前看板（可能选错了文件）或与它相同（确认后用这次重算的结果替换）、板块 EMA20 现算兜底与表内口径不一致、
+  筹码分表缺失或有错误值、筹码与周期算不出来（这时不写新的筹码分页，原来的保留）。
 """
 
 from __future__ import annotations
@@ -17,19 +18,31 @@ from typing import Any
 
 from workbench.calendar import is_trading_day
 from workbench.modules.board import engine
-from workbench.modules.board.pages import PAGE_IDS, PageOutput, split_payload
+from workbench.modules.board.pages import CHIPS_PAGE, PageOutput, split_payload
 from workbench.modules.board.signals import compute as compute_signals
 
 TASK_TYPE = "board.build"
-ENGINE_VERSION = "engine.py phase1（2026-12-18）"
+ENGINE_VERSION = "engine.py 2026-12-23"
 
 
 class _Sheet:
     def __init__(self, rows: list) -> None:
         self._rows = rows
 
-    def iter_rows(self, values_only: bool = True):
-        return iter(self._rows)
+    def iter_rows(
+        self,
+        values_only: bool = True,
+        min_row: int = 1,
+        min_col: int = 1,
+        max_col: int | None = None,
+    ):
+        rows = self._rows[min_row - 1 :]
+        if min_col == 1 and max_col is None:
+            return iter(rows)
+        # 和 openpyxl 一样：指定了列范围时，短行用 None 补齐
+        width = None if max_col is None else max_col - min_col + 1
+        cut = (tuple(r[min_col - 1 : max_col]) for r in rows)
+        return (r if width is None else r + (None,) * (width - len(r)) for r in cut)
 
 
 class RowsWorkbook:
@@ -109,6 +122,8 @@ def board_build(ctx) -> None:
     def elog(msg: str) -> None:
         ctx.log(msg)
         if "注意：与表内口径存在差异" in msg:
+            notes.append(f"板块 EMA20 兜底：{msg.strip()}")
+        elif msg.startswith("[筹码] 计算失败"):
             notes.append(msg.strip())
 
     try:
@@ -118,17 +133,26 @@ def board_build(ctx) -> None:
     del sheets
     ctx.check_cancel()
 
-    ctx.progress(75, "拆成 4 个分页数据集")
+    ctx.progress(75, "拆成分页数据集")
     pages = build_pages(payload)
     asof = payload["summary"]["asof"]
     warnings: list[str] = []
     store = ctx.store
     cur = store.info("board.overview").manifest if store and store.current_version("board.overview") else None
-    if cur and cur.data_date == asof:
+    if cur and cur.data_date and asof < cur.data_date:
+        warnings.append(
+            f"数据日期 {asof} 早于当前看板的 {cur.data_date}，可能选到了旧的取数表；确认后会用旧数据覆盖当前看板"
+        )
+    elif cur and cur.data_date == asof:
         warnings.append(
             f"数据日期 {asof} 与当前看板相同，取数表可能还没在 Wind 里刷新并保存；确认后用这次重算的结果替换"
         )
-    warnings += [f"板块 EMA20 兜底：{n}" for n in notes]
+    warnings += notes
+    warnings += [str(i) for i in rep.issues if i.level == "warn"]
+    if CHIPS_PAGE not in pages:
+        warnings.append("这次没有生成“筹码与周期”分页，原来的内容保留（原因见任务日志）")
+    elif "regime" not in pages[CHIPS_PAGE].meta:
+        warnings.append("这次算不出风格判定（缺「行业指数-季度」），风格与大类分页不显示判定")
 
     source = {
         "logical_name": "board_xlsx",
@@ -137,8 +161,7 @@ def board_build(ctx) -> None:
         "modified_at": dt.datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds"),
     }
     sheet_dates = {s.sheet: s.last_date for s in rep.sheets}
-    for k, pid in enumerate(PAGE_IDS):
-        out = pages[pid]
+    for k, (pid, out) in enumerate(pages.items()):
         sv = ctx.stage(pid)
         out.write(sv.path)
         last_dates = {
@@ -152,9 +175,9 @@ def board_build(ctx) -> None:
             warnings=warnings if pid == "board.overview" else [],
             extra=_extra(out, source, last_dates),
         )
-        ctx.progress(78 + 5 * (k + 1), f"写入 {pid}")
+        ctx.progress(78 + 4 * (k + 1), f"写入 {pid}")
     ctx.set_summary(
-        f"4 个分页已生成 · 数据截至 {asof}"
+        f"{len(pages)} 个分页已生成 · 数据截至 {asof}"
         + (f" · {len(warnings)} 条警告待确认" if warnings else "")
     )
     ctx.progress(100, "完成")

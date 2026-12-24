@@ -46,6 +46,8 @@ export function toLegacy(p: BoardPage): Legacy {
       name: s.name, code: s.code, dates: dt(`sector.${i}.lnP`), lnP: v(`sector.${i}.lnP`), lnE: v(`sector.${i}.lnE`), dev: v(`sector.${i}.dev`),
     }));
   }
+  // 筹码与周期、海外传导、风格判定：后端已经按旧结构给好，原样带上
+  for (const k of ["chips", "overseas", "regime"]) if (m[k]) d[k] = m[k];
   if (m.style_odds) {
     d.style_odds = {};
     for (const [key, sc] of Object.entries<Legacy>(m.style_odds)) {

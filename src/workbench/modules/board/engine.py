@@ -416,7 +416,8 @@ def load_macro(wb=None, sheet_cache: dict = None) -> list:
 def load_dividend(wb=None) -> dict:
     """红利资产择时表（布局：左块 c2 日期/c3 中证红利全收益 H00922/c4 10Y国债收益率；
     右块 c6 日期/c7 000922 股息率(近12个月，发布方口径)，两块同日期对齐）。
-    股债收益差 = 10Y收益率 − 股息率；均值与 σ 取扩张窗口（min 60 期，历史全样本概率分布），
+    股债收益差 = 股息率 − 10Y收益率（2026-12-21 用户改定口径，旧口径 10Y − 股息率 已废弃）；
+    均值与 σ 取扩张窗口（min 60 期，历史全样本概率分布），
     均值 ±1σ / ±2σ 构成通道。"""
     own = wb is None
     if own:
@@ -457,7 +458,7 @@ def load_dividend(wb=None) -> dict:
 
     spread_raw = []
     for y, dv in zip(y10v, divv):
-        spread_raw.append(y - dv if (y is not None and dv is not None) else None)
+        spread_raw.append(dv - y if (y is not None and dv is not None) else None)
     s = pd.Series(spread_raw, dtype=float)
     ex = s.expanding(min_periods=60)
     mean = ex.mean()
@@ -777,6 +778,675 @@ def load_style_odds(wb=None, sheet_cache: dict = None) -> dict:
     return out
 
 
+# ================================================================ 筹码与周期 / 海外传导 / 风格判定（2026-12-23 新增）
+# 数据来自 9 张新 sheet（见「筹码指标字典」）；任何一张缺失都只记日志并跳过，不影响原有看板。
+# 时点纪律：月度数据按「月末 + 20 天」才可用；季报持仓按法定披露截止日之后才可用。
+STAGES = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+STAGE_INFO = {
+    "I": ("场内资金加仓", "金融蓝筹、价值", "持股不动；二次回踩不破前低是确认信号"),
+    "II": ("存量博弈", "价值让位给真成长", "研究 EPS 变化，按 ROE/PE、净利率/PE、ROE/PB 排序挖低估"),
+    "III": ("场外资金入场初期", "主题、低估值回归、并购重组", "沿 60 日线持有，挖低估值板块的估值提升"),
+    "IV": ("场外资金入场高潮", "业绩最好或政策概念", "最后的 20% 不赚；留意基金发行天量与单顶"),
+    "V": ("场内资金减仓（A浪）", "前期被遗忘的板块轮炒", "止损要快、准、狠，逃离后不回头"),
+    "VI": ("场内资金博弈（B浪）", "红利 + 微盘", "看盈利与流动性决定反弹长短，不当作新牛市"),
+    "VII": ("资金少量外流", "低估值、有业绩、有成长", "只留估值低、业绩稳、流动性好的品种"),
+    "VIII": ("资金大量外流（C浪）", "普跌", "等 ERP 到极值、抛压衰竭，再看第 I 段信号"),
+}
+POLE = 1.6            # ERP 之摆：|z| ≥ 1.6 视为触及「±2σ 附近」的极值区
+PUB_LAG = 20          # 月度数据可用时点 = 月末 + 20 天
+
+
+def _rows(wb, name):
+    if name not in wb.sheetnames:
+        log(f"[筹码] 缺少 sheet「{name}」，相关图表跳过")
+        return None
+    return list(wb[name].iter_rows(values_only=True))
+
+
+def _edb_frame(rows) -> pd.DataFrame:
+    """r2 指标名（C 列起）、r3 起数据、B 列日期。空值保留为 NaN；0 是真值（如 IPO 暂停），不剔除。"""
+    names = []
+    for h in rows[1][2:]:
+        if not _cell_str(h):
+            break
+        names.append(_cell_str(h))
+    idx, data = [], []
+    for r in rows[2:]:
+        d = r[1] if len(r) > 1 else None
+        if not hasattr(d, "year") or pd.Timestamp(d) > pd.Timestamp.now():
+            continue
+        idx.append(pd.Timestamp(d).normalize())
+        data.append([r[2 + k] if 2 + k < len(r) else None for k in range(len(names))])
+    f = pd.DataFrame(data, index=idx, columns=names).apply(pd.to_numeric, errors="coerce")
+    return f[~f.index.duplicated(keep="last")].sort_index()
+
+
+def _lst(s, nd=2):
+    return [jnum(v, nd) for v in s]
+
+
+def _pct_rank(s: pd.Series, win: int, minp: int) -> pd.Series:
+    """滚动历史分位（0–100），只用到当期为止的数据。"""
+    return s.rolling(win, min_periods=minp).apply(lambda a: (a <= a[-1]).mean() * 100, raw=True)
+
+
+def _asof(s: pd.Series, idx, lag_days=PUB_LAG) -> pd.Series:
+    """低频序列按发布滞后对齐到日频轴。"""
+    s = s.dropna()
+    t = pd.Series(s.values, index=s.index + pd.Timedelta(days=lag_days))
+    return t.reindex(t.index.union(idx)).ffill().reindex(idx)
+
+
+def load_chips(wb) -> dict:
+    """读月度、日度两张筹码表与人工标注，返回原始数据（DataFrame），供后续函数共用。"""
+    m, d = _rows(wb, "筹码-月度"), _rows(wb, "筹码-日度")
+    if m is None or d is None:
+        return None
+    raw = {"m": _edb_frame(m), "d": _edb_frame(d)}
+    # 月度指标有的记在月末、有的记在当月最后交易日，统一归到自然月末，否则对齐时会丢数
+    n0 = raw["m"].notna().sum()
+    raw["m"] = raw["m"].groupby(raw["m"].index + pd.offsets.MonthEnd(0)).last()
+    lost = n0 - raw["m"].notna().sum()
+    if lost.any():
+        log(f"[筹码] 注意：同一指标同月有多行，只取最后一个：{lost[lost > 0].to_dict()}")
+    div = [r for r in wb["红利资产择时"].iter_rows(min_col=2, max_col=4, values_only=True)
+           if hasattr(r[0], "year") and isinstance(r[1], (int, float)) and isinstance(r[2], (int, float)) and r[2]]
+    x = pd.DataFrame(div, columns=["d", "idx", "y"]).set_index("d").sort_index()
+    x = x[~x.index.duplicated()]
+    raw["div_idx"] = x["idx"].astype(float)
+    y = x["y"].astype(float)                                  # 2015 起沿用原表
+    old = raw["d"]["中债国债到期收益率:10年"].dropna()
+    raw["cn10"] = pd.concat([old[old.index < y.index[0]], y, old[old.index > y.index[-1]]]).sort_index()
+    log(f"[筹码] 月度 {raw['m'].shape[0]} 行 x {raw['m'].shape[1]} 指标；日度 {raw['d'].shape[0]} 行 x {raw['d'].shape[1]} 指标；末月 {jdate(raw['m'].index[-1])}")
+    return raw
+
+
+def load_stage_labels(wb) -> dict:
+    """人工标注：八段、三因素、风格复盘。B2 单元格是人工结论，优先于引擎。"""
+    out = {"stage_manual": None, "stages": [], "factors": [], "style_manual": None, "style": []}
+    s = lambda v: jdate(v) if hasattr(v, "year") else None
+    r = _rows(wb, "八段论标注")
+    if r:
+        v = _cell_str(r[1][1]).upper().translate(str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV", "Ⅴ": "V", "Ⅵ": "VI", "Ⅶ": "VII", "Ⅷ": "VIII"}))
+        if v and v not in STAGES:
+            log(f"[标注] 八段论标注!B2「{v}」不是 I–VIII，已忽略")
+        out["stage_manual"] = v if v in STAGES else None
+        out["stages"] = [{"cycle": _cell_str(x[0]), "stage": _cell_str(x[1]), "start": s(x[2]), "end": s(x[3]),
+                          "why": _cell_str(x[4]), "ok": _cell_str(x[5]) in ("是", "已确认")}
+                         for x in r[4:] if len(x) > 5 and _cell_str(x[1]) in STAGES and s(x[2])]
+    r = _rows(wb, "三因素标注")
+    if r:
+        out["factors"] = [{"id": x[0], "start": s(x[1]), "end": s(x[2]), "erp": _cell_str(x[3]), "liq": _cell_str(x[4]),
+                           "prof": _cell_str(x[5]), "state": _cell_str(x[6])} for x in r[2:] if len(x) > 6 and s(x[1])]
+    r = _rows(wb, "风格复盘标注")
+    if r:
+        out["style_manual"] = _cell_str(r[1][1]) or None
+        out["style"] = [{"kind": _cell_str(x[0]), "name": _cell_str(x[1]), "start": s(x[2]), "end": s(x[3]),
+                         "why": _cell_str(x[4]), "src": _cell_str(x[5])} for x in r[4:] if len(x) > 5 and s(x[2])]
+    return out
+
+
+def calc_erp_pendulum(macro) -> pd.DataFrame:
+    """ERP 3 年滚动均值与 ±1σ/±2σ；state=+1 表示上次触及「便宜」极、正向「贵」摆动（对股市好），−1 反之。"""
+    t = next(x for x in macro if x["name"] == "A股风险指数")
+    s = next(x for x in t["series"] if x["label"] == "A股ERP")
+    e = pd.Series(s["values"], index=pd.to_datetime(t["dates"]), dtype=float).dropna()
+    r = e.rolling(726, min_periods=242)
+    f = pd.DataFrame({"erp": e, "mean": r.mean(), "sd": r.std()})
+    f["z"] = (f["erp"] - f["mean"]) / f["sd"]
+    st, pole, out, pd_ = 0, None, [], []
+    for t_, z in f["z"].items():
+        if z >= POLE:
+            st, pole = 1, t_
+        elif z <= -POLE:
+            st, pole = -1, t_
+        out.append(st); pd_.append(pole)
+    f["state"], f["pole"] = out, pd_
+    return f
+
+
+def _month_table(raw, close) -> pd.DataFrame:
+    m = raw["m"]
+    f = pd.DataFrame(index=pd.date_range("2008-01-31", m.index[-1], freq="ME"))
+    g = lambda n: m[n].reindex(f.index)
+    f["close"] = close.resample("ME").last().reindex(f.index)
+    f["m1"], f["m2"], f["sf"] = g("M1(货币):同比"), g("M2(货币和准货币):同比"), g("社会融资规模存量:期末同比")
+    f["sc"] = f["m1"] - f["m2"]
+    f["res"], f["exc"] = g("超额存款准备金率(超储率):金融机构"), g("商业银行:人民币超额备付金率")
+    f["acct"], f["dep"] = g("沪市:A股:新增账户数:当月值"), g("金融机构:人民币存款余额:住户")
+    f["cap"] = g("沪市:股票:市价总值") + g("深交所:上市公司市价总值:期末值") / 100      # 百万元 → 亿元
+    f["depr"] = f["dep"] / f["cap"]
+    f["ipo"], f["ins"] = g("首发金额:A股"), g("高管增减持:净增减持金额") / 1e4             # 万元 → 亿元
+    f["amt"] = g("股票总成交金额:当月值")
+    f["turn"] = f["amt"] / f["cap"] * 100
+    f["ret"] = f["close"].pct_change() * 100
+    f["eff"] = f["ret"] / f["turn"]
+    f["eff3"] = f["ret"].rolling(3).sum() / f["turn"].rolling(3).sum()
+    f["bci"], f["ppi"] = g("BCI:企业利润前瞻指数"), g("PPI:当月同比")
+    f["st"], f["gd"] = g("银行结售汇:以美元计价:差额:银行代客"), g("银行代客涉外收付款:以美元计价:收支差额:经常项目:货物贸易")
+    f["settle"] = f["st"].rolling(6).sum() / f["gd"].rolling(6).sum() * 100
+    f["fxr"] = g("货币当局:资产:国外资产:外汇").diff()
+    f["pinv"] = g("民间固定资产投资:累计同比")
+    fd = raw["d"]["新成立基金份额:偏股型基金"].dropna().resample("ME").sum()
+    f["fund"] = fd.reindex(f.index)
+    mg = raw["d"]["沪深两市:融资融券余额"].dropna()
+    f["margin"] = mg.resample("ME").last().reindex(f.index)
+    return f
+
+
+def calc_three_factors(mt, pend, labels) -> dict:
+    """三因素逐月好/坏（+1/−1/0=数据不足）。
+    ERP：之摆方向；流动性：M1、社融同比较 6 个月前的方向（社融不跨 2017-01 口径断点）；盈利：PPI 同比、BCI 利润前瞻的 6 个月方向。"""
+    e = pend["state"].resample("ME").last().reindex(mt.index)
+    m1 = mt["m1"].rolling(3, min_periods=1).mean()
+    sf = mt["sf"].copy()
+    d_sf = sf.diff(6)
+    d_sf[(sf.index >= "2017-01-01") & (sf.index < "2017-07-01")] = np.nan
+    comb = lambda *a: np.sign(pd.concat([np.sign(x) for x in a], axis=1).mean(axis=1))
+    liq = comb(m1.diff(6), d_sf)
+    liq = liq.where(liq != 0, np.sign(m1.diff(3)))
+    bci = mt["bci"].rolling(3, min_periods=2).mean()
+    prof = comb(mt["ppi"].diff(6), bci.diff(6))
+    prof = prof.where(prof != 0, np.sign(mt["ppi"].diff(3)))
+    f = pd.DataFrame({"erp": e, "liq": liq, "prof": prof}).fillna(0).astype(int)
+    zh = {"好": 1, "坏": -1}
+    cmp_, hit = [], {k: [0, 0] for k in f}
+    for L in labels:
+        a = pd.Timestamp(L["start"]); b = pd.Timestamp(L["end"]) if L["end"] else None
+        if b is None:                                          # 第 11 段原文只有起点，不参与对照
+            continue
+        seg = f[(f.index > a) & (f.index <= b)]
+        row = {"id": L["id"], "start": L["start"], "end": L["end"], "state": L["state"]}
+        for k in f:
+            v = seg[k][seg[k] != 0]
+            eng = 0 if len(v) < max(2, len(seg) * .5) else int(np.sign(v.sum()))
+            row[k] = [zh.get(L[k], 0), eng]
+            if eng:
+                hit[k][1] += 1; hit[k][0] += int(eng == zh.get(L[k]))
+        cmp_.append(row)
+    log("[三因素] 与 PPT 区间一致：" + "，".join(f"{k} {a}/{b}" for k, (a, b) in hit.items()))
+    last = f.iloc[-1]
+    good, bad = int((last == 1).sum()), int((last == -1).sum())
+    verdict = "趋势上涨条件具备" if good >= 2 else "三项不利：趋势下跌" if bad == 3 else "两项不利：缺乏趋势上涨动力" if bad == 2 else "信号不足"
+    return {"dates": [jdate(x) for x in f.index], "erp": f["erp"].tolist(), "liq": f["liq"].tolist(), "prof": f["prof"].tolist(),
+            "compare": cmp_, "hit": hit, "now": {k: int(last[k]) for k in f}, "good": good, "bad": bad, "verdict": verdict}
+
+
+def _swing(v, th=0.08):
+    """从窗口最高点 H 往后找：A 浪低点（首个反弹 ≥8% 的低点）、其后反弹高点 B。返回相对下标。"""
+    h = int(np.argmax(v)); lo = h; a = b = None
+    for i in range(h + 1, len(v)):
+        if a is None:
+            if v[i] < v[lo]:
+                lo = i
+            elif v[i] >= v[lo] * (1 + th):
+                a, b = lo, i
+        elif v[i] > v[b]:
+            b = i
+    return h, a, b
+
+
+def _stage_features(df, wk, raw, mt, pend, nature, idx_eval):
+    c = df.set_index("date")["close"]
+    ix = c.index
+    F = pd.DataFrame({"c": c})
+    F["ma60"] = c.rolling(60).mean()
+    F["ma60s"] = F["ma60"].diff(20)
+    F["above"] = (c > F["ma60"]).rolling(40).mean()
+    F["rng"] = c.rolling(120).max() / c.rolling(120).min() - 1
+    F["dd3"] = c / c.rolling(726, min_periods=242).max() - 1
+    F["hi250"] = c.rolling(250).max()
+    z = pend["z"].reindex(ix).ffill()
+    F["z"], F["zmax"], F["zmin60"], F["z3"] = z, z.rolling(250, min_periods=60).max(), z.rolling(60).min(), z.diff(60)
+    mg = raw["d"]["沪深两市:融资融券余额"].dropna().reindex(ix.union(raw["d"].index)).ffill().reindex(ix)
+    F["mg1"], F["mg3"] = mg.pct_change(20) * 100, mg.pct_change(60) * 100
+    F["mgp"] = _pct_rank(mg, 726, 242)
+    F["mgpk"] = mg / mg.rolling(250, min_periods=60).max() - 1
+    a = mt["acct"]
+    F["ac"] = _asof(a.rolling(3).mean() / a.rolling(12).mean(), ix)
+    F["acp"] = _asof(_pct_rank(a.rolling(3).mean(), 36, 24), ix)
+    F["fdp"] = _asof(_pct_rank(mt["fund"].rolling(3).sum(), 36, 24), ix, 1)
+    F["tnp"] = _asof(_pct_rank(mt["turn"], 36, 24), ix, 5)
+    F["tn3"] = _asof(mt["turn"].rolling(2).mean() / mt["turn"].shift(2).rolling(3).mean() - 1, ix, 5)
+    F["ef"] = _asof(mt["eff3"] - mt["eff3"].shift(3), ix, 5)
+    F["m1d"] = _asof(mt["m1"].diff(3), ix)
+    sfd = mt["sf"].diff(3); sfd[(sfd.index >= "2017-01-01") & (sfd.index < "2017-04-30")] = np.nan
+    F["sfd"] = _asof(sfd, ix)
+    F["set3"] = _asof(mt["settle"].diff(3), ix)
+    F["fx3"] = _asof(mt["fxr"].rolling(3).sum(), ix)
+    w = pd.Series(wk["rsi"].values, index=wk.index)
+    F["wr8"] = w.rolling(8).min().reindex(ix.union(w.index)).ffill(limit=8).reindex(ix)
+    for k in ("保险", "公募", "ETF", "外资"):
+        s = nature.get(k) if nature else None
+        F["n_" + k] = np.nan if s is None else _asof(s, ix, 0)
+    F = F.loc[idx_eval].copy()
+    v = c.to_numpy(); pos = {t: i for i, t in enumerate(ix)}
+    sw = []
+    for t in F.index:
+        i = pos[t]; s0 = max(0, i - 499); seg = v[s0:i + 1]
+        h, a_, b_ = _swing(seg)
+        low = int(h + np.argmin(seg[h:]))
+        r = {"H": seg[h], "dH": i - s0 - h, "low": seg[low], "dlow": i - s0 - low}
+        if a_ is not None:
+            r.update(A=seg[a_], B=seg[b_], dB=i - s0 - b_, dA=i - s0 - a_)
+        sw.append(r)
+    return F.join(pd.DataFrame(sw, index=F.index))
+
+
+def _stage_rules():
+    n = lambda *x: all(v == v and v is not None for v in x)
+    def T(cond, *need):
+        return bool(cond()) if n(*need) else None
+    dd = lambda r: r.c / r.H - 1
+    reb = lambda r: r.c / r.low - 1
+    return {
+        "I": [("ERP 处便宜极（z ≥ 1.5）", lambda r: T(lambda: r.z >= 1.5, r.z)),
+              ("距 3 年高点回撤 ≥ 25%", lambda r: T(lambda: r.dd3 <= -.25, r.dd3)),
+              ("换手率处 3 年低位（≤ 40 分位）", lambda r: T(lambda: r.tnp <= 40, r.tnp)),
+              ("低点出现 ≥ 15 日未再破，且离低点不超过 20%", lambda r: T(lambda: r.dlow >= 15 and reb(r) <= .20, r.low)),
+              ("两融不再明显流出（20 日 ≥ −2%）", lambda r: T(lambda: r.mg1 >= -2, r.mg1))],
+        "II": [("ERP 自便宜极回落 ≥ 0.5", lambda r: T(lambda: r.zmax >= 1.5 and r.zmax - r.z >= .5, r.z, r.zmax)),
+               ("两融平稳（60 日变动 ±10% 内）", lambda r: T(lambda: abs(r.mg3) <= 10, r.mg3)),
+               ("开户平稳（3月/12月均值 0.7–1.3）", lambda r: T(lambda: .7 <= r.ac <= 1.3, r.ac)),
+               ("120 日振幅 ≤ 25%", lambda r: T(lambda: r.rng <= .25, r.rng)),
+               ("低点已过 ≥ 60 日且未再破", lambda r: T(lambda: r.dlow >= 60 and reb(r) >= .08, r.low))],
+        "III": [("站上 MA60 且均线上行", lambda r: T(lambda: r.c > r.ma60 and r.ma60s > 0, r.ma60, r.ma60s)),
+                ("40 日内 ≥ 85% 时间在 MA60 上方", lambda r: T(lambda: r.above >= .85, r.above)),
+                ("M1 或社融回升", lambda r: T(lambda: r.m1d > 0 or (r.sfd == r.sfd and r.sfd > 0), r.m1d)),
+                ("两融温和上升（60 日 +3% 以上）", lambda r: T(lambda: r.mg3 >= 3, r.mg3)),
+                ("开户高于年均（3月/12月 ≥ 1.05）", lambda r: T(lambda: r.ac >= 1.05, r.ac)),
+                ("ERP 未到昂贵极（z > −1.5）", lambda r: T(lambda: r.zmin60 > -1.5, r.zmin60)),
+                ("外资或保险净增持", lambda r: T(lambda: max(r.n_外资, r.n_保险) > 0, r.n_外资, r.n_保险)),
+                ("净结汇率回升且外汇占款转增", lambda r: T(lambda: r.set3 > 0 and r.fx3 > 0, r.set3, r.fx3))],
+        "IV": [("ERP 近 60 日触及昂贵极（z ≤ −1.5）", lambda r: T(lambda: r.zmin60 <= -1.5, r.zmin60)),
+               ("开户处 3 年高位（≥ 85 分位）", lambda r: T(lambda: r.acp >= 85, r.acp)),
+               ("两融处 3 年高位（≥ 90 分位）", lambda r: T(lambda: r.mgp >= 90, r.mgp)),
+               ("新发偏股基金处 3 年高位（≥ 85 分位）", lambda r: T(lambda: r.fdp >= 85, r.fdp)),
+               ("距 1 年高点 5% 以内", lambda r: T(lambda: r.c >= r.hi250 * .95, r.hi250)),
+               ("推动效率下降", lambda r: T(lambda: r.ef < 0, r.ef)),
+               ("公募或 ETF 净增持", lambda r: T(lambda: max(r.n_公募, r.n_ETF) > 0, r.n_公募, r.n_ETF))],
+        "V": [("自顶部回撤 ≥ 10%，见顶不超过 90 日", lambda r: T(lambda: dd(r) <= -.10 and r.dH <= 90, r.H)),
+              ("顶部后尚无 ≥ 8% 的反弹", lambda r: T(lambda: r.dH > 0 and r.A != r.A and dd(r) <= -.08, r.H)),
+              ("跌破 MA60", lambda r: T(lambda: r.c < r.ma60, r.ma60)),
+              ("两融自 1 年高点拐头（回落 2–20%）", lambda r: T(lambda: -20 <= r.mgpk * 100 <= -2, r.mgpk)),
+              ("公募净减持", lambda r: T(lambda: r.n_公募 < 0, r.n_公募)),
+              ("净结汇率回落", lambda r: T(lambda: r.set3 < 0, r.set3))],
+        "VI": [("较 A 浪低点反弹 ≥ 8%", lambda r: T(lambda: r.A == r.A and r.c >= r.A * 1.08, r.H)),
+               ("仍低于前高 3% 以上", lambda r: T(lambda: r.A == r.A and dd(r) <= -.03, r.H)),
+               ("反弹高点出现在 40 日内", lambda r: T(lambda: r.A == r.A and r.dB <= 40, r.H)),
+               ("两融低于 1 年高点（不创新高）", lambda r: T(lambda: r.mgpk <= -.03, r.mgpk)),
+               ("见顶 30–320 日", lambda r: T(lambda: 30 <= r.dH <= 320, r.H))],
+        "VII": [("反弹高点低于前高，且已自反弹高点回落 ≥ 3%", lambda r: T(lambda: r.A == r.A and r.B < r.H * .97 and r.c <= r.B * .97, r.H)),
+                ("仍在 A 浪低点上方", lambda r: T(lambda: r.A == r.A and r.c > r.A, r.H)),
+                ("两融 60 日回落", lambda r: T(lambda: r.mg3 < 0, r.mg3)),
+                ("换手率回落", lambda r: T(lambda: r.tn3 < 0, r.tn3)),
+                ("ERP 回升", lambda r: T(lambda: r.z3 > 0, r.z3)),
+                ("净结汇率回落", lambda r: T(lambda: r.set3 < 0, r.set3))],
+        "VIII": [("跌破 A 浪低点", lambda r: T(lambda: r.A == r.A and r.low < r.A and r.c < r.A * 1.03, r.H)),
+                 ("两融加速下降（60 日 ≤ −5%）", lambda r: T(lambda: r.mg3 <= -5, r.mg3)),
+                 ("近 8 周周线 RSI ≤ 35", lambda r: T(lambda: r.wr8 <= 35, r.wr8)),
+                 ("位于下行的 MA60 之下", lambda r: T(lambda: r.c < r.ma60 and r.ma60s < 0, r.ma60, r.ma60s)),
+                 ("开户低于年均（3月/12月 < 0.95）", lambda r: T(lambda: r.ac < .95, r.ac)),
+                 ("公募净减持", lambda r: T(lambda: r.n_公募 < 0, r.n_公募))],
+    }
+
+
+def calc_stage_scores(df, wk, raw, mt, pend, nature, labels) -> dict:
+    """八段打分：得分 = 满足条件数 ÷ 有数据的条件数。用人工标注做历史检验，如实输出命中率。"""
+    ix = pd.DatetimeIndex(df["date"])
+    start = pend["z"].first_valid_index()
+    ev = ix[ix >= start]
+    ev = ev[::-5][::-1]                                       # 每 5 个交易日一个点，末点为最新日
+    F = _stage_features(df, wk, raw, mt, pend, nature, ev)
+    rules = _stage_rules()
+    S, det = {k: [] for k in STAGES}, None
+    for r in F.itertuples():
+        det = {}
+        for k in STAGES:
+            v = [(t, fn(r)) for t, fn in rules[k]]
+            ok = [x for _, x in v if x is not None]
+            S[k].append(sum(ok) / len(ok) * 100 if len(ok) >= 3 else np.nan)
+            det[k] = v
+    S = pd.DataFrame(S, index=F.index)
+    lab = pd.Series(None, index=S.index, dtype=object)
+    for L in labels["stages"]:
+        a, b = pd.Timestamp(L["start"]), pd.Timestamp(L["end"]) if L["end"] else S.index[-1]
+        lab[(lab.index > a) & (lab.index <= b)] = L["stage"]
+    top = S.dropna(how="all").apply(lambda x: list(x.sort_values(ascending=False, kind="stable").index[:2]), axis=1)
+    j = pd.DataFrame({"lab": lab, "top": top}).dropna()
+    adj = lambda a, b: min((STAGES.index(a) - STAGES.index(b)) % 8, (STAGES.index(b) - STAGES.index(a)) % 8) <= 1
+    hit = {"n": len(j), "top1": round(float(np.mean([a == t[0] for a, t in zip(j["lab"], j["top"])])) * 100, 1),
+           "top2": round(float(np.mean([a in t for a, t in zip(j["lab"], j["top"])])) * 100, 1),
+           "adj": round(float(np.mean([adj(a, t[0]) for a, t in zip(j["lab"], j["top"])])) * 100, 1),
+           "by": {k: [int(sum(a == t[0] for a, t in zip(j["lab"], j["top"]) if a == k)), int((j["lab"] == k).sum())] for k in STAGES}}
+    vc = j["lab"].value_counts()
+    hit["base"], hit["base_stage"] = round(float(vc.iloc[0] / len(j)) * 100, 1), vc.index[0]      # 参照：永远猜最常见那一段
+    log(f"[八段] 参照：永远猜第 {hit['base_stage']} 段的命中率为 {hit['base']}%")
+    log(f"[八段] 历史检验 {hit['n']} 点：首位命中 {hit['top1']}% · 前二命中 {hit['top2']}% · 相邻一段内 {hit['adj']}% | 分段 {hit['by']}")
+    last = S.iloc[-1].sort_values(ascending=False, kind="stable")
+    k1, k2 = last.index[:2]
+    gap = float(last.iloc[0] - last.iloc[1])
+    if gap < 10:
+        o = sorted([k1, k2], key=STAGES.index)
+        if set(o) == {"I", "VIII"}:
+            o = ["VIII", "I"]
+        text = f"介于 {o[0]} 与 {o[1]} 之间"
+    else:
+        text = f"第 {k1} 段"
+    man = labels["stage_manual"]
+    draft = next((L["stage"] for L in reversed(labels["stages"]) if not L["end"]), None)
+    log(f"[八段] 最新 {jdate(S.index[-1])}：{text}（{'，'.join(f'{k} {v:.0f}' for k, v in last.items())}）| 人工结论 {man or '未填'} | 标注初稿 {draft}")
+    return {"asof": jdate(S.index[-1]), "dates": [jdate(x) for x in S.index], "hist": {k: _lst(S[k], 0) for k in STAGES},
+            "now": {k: jnum(S[k].iloc[-1], 0) for k in STAGES}, "rules": {k: [[t, v] for t, v in det[k]] for k in STAGES},
+            "engine": [k1, k2], "gap": round(gap, 1), "text": f"第 {man} 段（人工）" if man else text, "engine_text": text,
+            "manual": man, "draft": draft, "final": man or k1, "hit": hit,
+            "info": {k: list(v) for k, v in STAGE_INFO.items()}}
+
+
+def load_fund_nature(wb) -> dict:
+    q, s = _rows(wb, "资金属性-季度"), _rows(wb, "资金属性-个股")
+    if q is None or s is None:
+        return None
+    f = pd.DataFrame([r[:12] for r in q[2:]], columns=["p", "cat", "rng", "n", "avg", "up", "dn", "diff", "heavy", "n_all", "up_all", "dn_all"])
+    f["p"] = pd.to_datetime(f["p"])
+    per = sorted(f["p"].unique())
+    cats = list(dict.fromkeys(f["cat"]))
+    allr = f[f["rng"] == "全部"]
+    pick = lambda cat, col, d=allr: d[d["cat"] == cat].set_index("p")[col].reindex(per)
+    out = {"periods": [jdate(x) for x in per], "cats": {c: {"n": int(pick(c, "n").dropna().iloc[-1]), "avg": _lst(pick(c, "avg"), 3),
+           "diff": _lst(pick(c, "diff")), "up": _lst(pick(c, "up"), 0), "dn": _lst(pick(c, "dn"), 0)} for c in cats}, "crowd": {}}
+    grp = [g for g in dict.fromkeys(f["rng"]) if g not in ("全部", "其他", "未分类")]
+    for c in ("公募", "ETF"):
+        d = f[f["cat"] == c]
+        h = {g: pick(c, "heavy", d[d["rng"] == g]) for g in grp}
+        tot = pick(c, "heavy")
+        out["crowd"][c] = {g: {"share": _lst(h[g] / tot * 100, 1), "diff": _lst(pick(c, "diff", d[d["rng"] == g]), 1)} for g in grp}
+    hd = [_cell_str(x) for x in s[1]]
+    g = lambda r, n: r[hd.index(n)] if hd.index(n) < len(r) else None   # 只读模式会截掉行尾空格
+    st = [r for r in s[2:] if r[0] and not str(r[0]).endswith(".HK")]
+    ind = {}
+    for r in st:
+        k = _cell_str(g(r, "申万一级")) or "未分类"
+        x = ind.setdefault(k, {"n": 0, "dom": {}, "up": {}, "dn": {}, "list": []})
+        x["n"] += 1
+        a, b, w = _cell_str(g(r, "主导资金")), _cell_str(g(r, "边际资金")), _cell_str(g(r, "边际方向"))
+        x["dom"][a] = x["dom"].get(a, 0) + 1
+        if w:
+            t = x["up"] if w == "增持" else x["dn"]
+            t[b] = t.get(b, 0) + 1
+        x["list"].append([_cell_str(r[1]), jnum(g(r, "市值(亿)"), 0), a, jnum((g(r, "主导占比") or 0) * 100, 1), b if w else "", w, jnum((g(r, "边际变动") or 0) * 100, 2)])
+    for x in ind.values():
+        x["list"].sort(key=lambda v: -(v[1] or 0))
+    out["industry"] = ind
+    dl = lambda p: pd.Timestamp(p.year + 1, 4, 30) if p.month == 12 else {3: pd.Timestamp(p.year, 4, 30), 6: pd.Timestamp(p.year, 8, 31), 9: pd.Timestamp(p.year, 10, 31)}[p.month]
+    out["_diff"] = {c: pd.Series(pick(c, "diff").values, index=[dl(pd.Timestamp(p)) for p in per]).dropna().groupby(level=0).last() for c in cats}
+    return out
+
+
+def calc_dept_table(raw, mt, nature, ovs) -> list:
+    """五部门资金表：最新值、5 年分位、3 个月变化、对股市的方向（流入/流出/中性）。"""
+    d, rows = raw["d"], []
+
+    def add(dept, name, s, unit, sign, nd=2, thr=0.0, chg=3, freq="M", note=""):
+        s = s.dropna()
+        if len(s) < 6:
+            return
+        k = {"M": chg, "D": 60, "Q": 1, "H": 1}[freq]
+        n5 = {"M": 60, "D": 1210, "Q": 20, "H": 10}[freq]
+        x = float(s.iloc[-1]); dv = x - float(s.iloc[-1 - k])
+        flow = 0 if abs(dv) <= thr else int(np.sign(dv) * sign)
+        rows.append({"dept": dept, "name": name, "v": jnum(x, nd), "unit": unit, "date": jdate(s.index[-1]),
+                     "pct": jnum((s.iloc[-n5:] <= x).mean() * 100, 0), "chg": jnum(dv, nd), "flow": flow, "note": note})
+
+    add("央行", "M1−M2 剪刀差", mt["sc"], "%", 1, 1, .2)
+    add("央行", "社融存量同比", mt["sf"], "%", 1, 1, .1)
+    add("央行", "DR007（20日均）", d["DR007"].dropna().rolling(20).mean(), "%", -1, 2, .05, freq="D")
+    add("央行", "商业银行超额备付金率", mt["exc"].dropna(), "%", 1, 2, .05, freq="Q")
+    add("金融机构", "两融余额", d["沪深两市:融资融券余额"], "亿元", 1, 0, 200, freq="D")
+    add("金融机构", "新成立偏股基金（3个月合计）", mt["fund"].rolling(3).sum(), "亿份", 1, 0, 50)
+    if nature:
+        for c, lab in (("公募", "公募"), ("ETF", "ETF"), ("保险", "保险")):
+            v = nature["cats"][c]; x = v["diff"][-1]
+            rows.append({"dept": "金融机构", "name": f"{lab}净增持扩散度", "v": x, "unit": "%", "date": nature["periods"][-1], "pct": None,
+                         "chg": jnum(x - v["diff"][-2], 2), "flow": int(np.sign(x)) if abs(x) >= 1 else 0, "note": "前十大股东口径，季度；不等于净流入"})
+    rows.append({"dept": "金融机构", "name": "ETF 净流入、私募仓位、险资权益比例", "v": None, "unit": "", "date": "", "pct": None, "chg": None, "flow": None, "note": "暂缺：未找到可用序列"})
+    add("企业", "高管净增减持（3个月合计）", mt["ins"].rolling(3).sum(), "亿元", 1, 1, 20, note="只含内部人，不等于全部产业资本")
+    add("企业", "IPO 首发金额（3个月合计）", mt["ipo"].rolling(3).sum(), "亿元", -1, 0, 50, note="抽资方向：上升为流出")
+    add("居民", "沪市新增开户", mt["acct"].rolling(3).mean(), "万户", 1, 1, 10, note="3 个月均值")
+    add("居民", "住户存款 ÷ A股总市值", mt["depr"], "倍", 1, 2, .03, note="上升表示潜在弹药变多，不等于已入市")
+    rows[-1]["flow"] = 0
+    if ovs:
+        add("海外", "净结汇率（6个月）", mt["settle"], "%", 1, 1, 2, note="自算口径，只看方向")
+        add("海外", "外汇占款（3个月增减）", mt["fxr"].rolling(3).sum(), "亿元", 1, 0, 50)
+        rows[-1]["flow"] = int(np.sign(rows[-1]["v"])) if abs(rows[-1]["v"]) > 50 else 0
+    add("海外", "QFII/RQFII 净流入", raw["m"]["QFII及RQFII渠道净流入"], "亿美元", 1, 0, 0, freq="H", note="半年度为主，有缺期")
+    rows[-1]["flow"] = int(np.sign(rows[-1]["v"]))
+    if nature:
+        v = nature["cats"]["外资"]; x = v["diff"][-1]
+        rows.append({"dept": "海外", "name": "外资净增持扩散度", "v": x, "unit": "%", "date": nature["periods"][-1], "pct": None,
+                     "chg": jnum(x - v["diff"][-2], 2), "flow": int(np.sign(x)) if abs(x) >= 1 else 0, "note": "前十大股东口径，季度"})
+    hk = raw["d"]["港股通:累计净买入额(人民币)"].dropna().resample("QE").last().diff() / 100
+    if len(hk.dropna()) > 2:
+        x = float(hk.iloc[-1])
+        rows.append({"dept": "海外", "name": "港股通南向净买入（本季）", "v": jnum(x, 0), "unit": "亿元", "date": jdate(raw["d"]["港股通:累计净买入额(人民币)"].last_valid_index()),
+                     "pct": None, "chg": jnum(x - float(hk.iloc[-2]), 0), "flow": -1 if x > 300 else 0, "note": "内地资金流向港股，对 A股是分流"})
+    return rows
+
+
+def calc_overseas_chain(raw, mt, ix) -> dict:
+    """美元/美债 → 中美利差 → 人民币 → 持汇综合收益 → 结汇 → 外汇占款；旁支美债 → 纳指。
+    持汇综合收益 ≈ 美债10Y − 中债10Y − 近12个月人民币升值幅度（10Y 近似，只看方向）。"""
+    d = raw["d"]
+    ax = ix[ix >= "2015-01-05"]
+    al = lambda s: s.dropna().reindex(s.dropna().index.union(ax)).ffill(limit=12).reindex(ax)
+    us, cn, fx, dxy, nq = al(d["美国:国债收益率:10年"]), al(raw["cn10"]), al(d["中间价:美元兑人民币"]), al(d["美国:美元指数"]), al(d["纳斯达克综合指数"])
+    sp = us - cn
+    prev = fx.copy(); prev.index = prev.index + pd.DateOffset(years=1)
+    prev = prev[~prev.index.duplicated()].reindex(prev.index.union(ax).unique()).ffill().reindex(ax)
+    app = (prev / fx - 1) * 100                              # 人民币近 12 个月升值幅度
+    carry = sp - app
+    j = pd.concat([d["纳斯达克综合指数"], d["美国:国债收益率:10年"]], axis=1).dropna()
+    j = j[j.index >= "2015-01-01"]
+    r1, r2 = j.iloc[:, 0].pct_change(), j.iloc[:, 1].diff()
+    pk = []
+    y = d["美国:国债收益率:10年"].dropna(); n = d["纳斯达克综合指数"].dropna()
+    for lab, a, b in (("2000", "1999-10-01", "2000-12-31"), ("2007", "2006-10-01", "2008-06-30"), ("2026", "2026-01-01", None)):
+        seg = y[a:b]
+        t0 = seg.idxmax(); base = n[:t0]
+        i0 = len(base) - 1
+        s = n.iloc[max(0, i0 - 250): i0 + 251] / n.iloc[i0] * 100
+        pk.append({"name": lab, "date": jdate(t0), "y": jnum(seg.max()), "x0": -min(i0, 250), "v": _lst(s, 1)})
+    log("[海外] 美债10Y 高点：" + "，".join(f"{p['name']} {p['date']} {p['y']}%" for p in pk))
+    m = mt[mt.index >= "2015-01-31"]
+
+    def node(name, s, unit, nd, up_good, thr, freq="D", desc="", level=None):
+        s = s.dropna(); k = 60 if freq == "D" else 3
+        x, dv = float(s.iloc[-1]), float(s.iloc[-1] - s.iloc[-1 - k])
+        g = (int(np.sign(dv)) if abs(dv) > thr else 0) * (1 if up_good else -1)
+        if level is not None:
+            g = level(x, dv)
+        return {"name": name, "v": jnum(x, nd), "unit": unit, "chg": jnum(dv, nd), "date": jdate(s.index[-1]), "wind": g, "desc": desc}
+
+    nodes = [node("美元指数", dxy, "", 1, False, 1, desc="走强压制成长"),
+             node("美债10Y", us, "%", 2, False, .1, desc="成长的贴现率锚"),
+             node("中美利差", sp, "%", 2, False, .1, desc="越高越倾向持有美元"),
+             node("人民币近12月升值", app, "%", 1, True, .5, desc="升值预期推动结汇"),
+             node("持汇综合收益", carry, "%", 2, False, .2, desc="＞0 倾向持汇，＜0 加快结汇", level=lambda x, dv: -int(np.sign(x)) if abs(x) > .3 else 0),
+             node("6个月净结汇率", mt["settle"], "%", 1, True, 2, "M", "企业结汇快慢（自算口径）"),
+             node("外汇占款3月增减", mt["fxr"].rolling(3).sum(), "亿元", 0, True, 0, "M", "可跨境资金的水位", level=lambda x, dv: int(np.sign(x)) if abs(x) > 50 else 0),
+             node("纳斯达克", nq, "点", 0, True, 500, desc="全球风险偏好")]
+    q = fx.iloc[-121:]                                        # 约两个季度
+    dep6 = (float(fx.iloc[-1]) / float(q.iloc[0]) - 1) * 100
+    c60 = carry.iloc[-60:]
+    sp_pct = float((sp.dropna().iloc[-726:] <= sp.iloc[-1]).mean() * 100)
+    pi = mt["pinv"].dropna()
+    fx3 = mt["fxr"].rolling(3).sum().dropna()
+    st = mt["settle"].dropna()
+    sig = [{"name": "汇率横盘或小幅贬值 1–2 个季度，且持汇综合收益回到 0 以上", "ok": bool(-1 <= dep6 <= 4 and carry.iloc[-1] > 0 and (c60 > 0).mean() > .5),
+            "ev": f"近两季美元兑人民币 {dep6:+.1f}%，持汇综合收益 {carry.iloc[-1]:+.2f}%"},
+           {"name": "中美利差维持高位", "ok": bool(sp_pct >= 70), "ev": f"利差 {sp.iloc[-1]:.2f}%，3 年 {sp_pct:.0f} 分位"},
+           {"name": "民间投资未恢复", "ok": bool(pi.iloc[-1] < 0), "ev": f"累计同比 {pi.iloc[-1]:.1f}%（{jdate(pi.index[-1])[:7]}）"},
+           {"name": "净结汇率下降，且外汇占款不再增加", "ok": bool(st.iloc[-1] < st.iloc[-4] and fx3.iloc[-1] <= 0),
+            "ev": f"净结汇率 3 个月 {st.iloc[-1] - st.iloc[-4]:+.1f}pct，外汇占款 3 个月 {fx3.iloc[-1]:+.0f} 亿"}]
+    k = sum(x["ok"] for x in sig)
+    log(f"[海外] 持汇综合收益 {carry.iloc[-1]:+.2f}% | 净结汇率 {st.iloc[-1]:.1f}% | 四个确认信号 {k}/4")
+    return {"dates": [jdate(x) for x in ax], "spread": _lst(sp), "fx": _lst(fx, 4), "app": _lst(app), "carry": _lst(carry), "us10": _lst(us), "dxy": _lst(dxy, 1),
+            "m_dates": [jdate(x) for x in m.index], "settle": _lst(m["settle"], 1), "fxr": _lst(m["fxr"], 0),
+            "us_dates": [jdate(x) for x in j.index], "nq": _lst(j.iloc[:, 0], 0), "us_y": _lst(j.iloc[:, 1]),
+            "c60": _lst(r1.rolling(60).corr(r2)), "c252": _lst(r1.rolling(252).corr(r2)), "peaks": pk,
+            "nodes": nodes, "signals": sig, "n_sig": k,
+            "verdict": "四个信号齐备：企业重新转向持汇，压制成长" if k == 4 else f"{k}/4 个信号成立：" + ("接近转向持汇" if k == 3 else "尚未形成持汇压制")}
+
+
+def _ratio_gv(wb):
+    g = STYLE_GROUPS[0]; rec = []
+    for r in wb["A股风格"].iter_rows(min_row=5, values_only=True):
+        d = r[g["date_col"]] if len(r) > g["value_col"] else None
+        a, b = (r[g["grow_col"]], r[g["value_col"]]) if hasattr(d, "year") else (None, None)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and a > 0 and b > 0:
+            rec.append((pd.Timestamp(d), a / b))
+    s = pd.Series(dict(rec)).sort_index()
+    return s / s.iloc[0]
+
+
+def calc_mainline(rows, close, gv, mt) -> dict:
+    """季度主线：近两季超额收益前 5 的行业中，≥3 个同属一类、且与上季前 5 重合 ≥2 个，才算有明确主线。"""
+    hdr = rows[1]
+    n = max(i for i, x in enumerate(hdr) if hasattr(x, "year")) + 1
+    Q = [pd.Timestamp(x) for x in hdr[3:n]]
+    P = pd.DataFrame({r[1]: pd.to_numeric(pd.Series(r[3:n]), errors="coerce").values for r in rows[2:] if r[1]}, index=Q)
+    grp = {r[1]: _cell_str(r[2]) for r in rows[2:] if r[1]}
+    at = lambda s: s.reindex(s.index.union(Q)).ffill().reindex(Q)
+    b, g = at(close), at(gv)
+    ex2 = (P / P.shift(2) - 1).sub(b / b.shift(2) - 1, axis=0) * 100
+    ex1 = (P / P.shift(1) - 1).sub(b / b.shift(1) - 1, axis=0) * 100
+    ppi = _asof(mt["ppi"].rolling(3, min_periods=1).mean(), pd.DatetimeIndex(Q))
+    ppi6 = _asof(mt["ppi"].rolling(3, min_periods=1).mean().diff(6), pd.DatetimeIndex(Q))
+    out, prev = [], None
+    for i in range(2, len(Q)):
+        top = list(ex2.iloc[i].dropna().sort_values(ascending=False).index[:5])
+        cnt = {}
+        for x in top:
+            if grp[x] != "其他":
+                cnt[grp[x]] = cnt.get(grp[x], 0) + 1
+        k, v = max(cnt.items(), key=lambda z: z[1])
+        ov = len(set(top) & set(prev)) if prev else 0
+        line = k if v >= 3 and ov >= 2 else None
+        up = bool(ppi6.iloc[i] > 0)
+        style = {"科技成长": "成长", "周期资源": "周期主线", "消费医药": "消费主线", "金融红利": "红利/质量"}.get(line) or ("顺周期" if up else "红利/质量")
+        out.append({"q": jdate(Q[i]), "top": [[x, grp[x], jnum(ex2.iloc[i][x], 1)] for x in top], "lead": [x for x in ex1.iloc[i].dropna().sort_values(ascending=False).index[:3]],
+                    "major": [k, v], "overlap": ov, "line": line, "ppi_up": up, "ppi": jnum(ppi.iloc[i], 1), "style": style,
+                    "gv": jnum((g.iloc[i] / g.iloc[i - 1] - 1) * 100, 1), "gv2": jnum((g.iloc[i] / g.iloc[i - 2] - 1) * 100, 1)})
+        prev = top
+    win = lambda L, key="gv2": [sum(1 for x in L if x[key] is not None and x[key] > 0), sum(1 for x in L if x[key] is not None)]
+    nxt = [dict(gv=out[i + 1]["gv"]) for i in range(len(out) - 1) if out[i]["line"] == "科技成长"]
+    st = {"all": win(out), "tech": win([x for x in out if x["line"] == "科技成长"]), "notech": win([x for x in out if x["line"] != "科技成长"]),
+          "loose": win([x for x in out if sum(t[1] == "科技成长" for t in x["top"]) >= 2]),       # 事后加的对照口径，不参与判定
+          "loose_no": win([x for x in out if sum(t[1] == "科技成长" for t in x["top"]) < 2]), "tech_next": win(nxt, "gv")}
+    log(f"[主线] {len(out)} 季，有主线 {sum(1 for x in out if x['line'])} 季；科技主线时成长跑赢 {st['tech'][0]}/{st['tech'][1]}，其余 {st['notech'][0]}/{st['notech'][1]}，全部 {st['all'][0]}/{st['all'][1]}；放宽为前五含≥2个科技行业 {st['loose'][0]}/{st['loose'][1]}，其余 {st['loose_no'][0]}/{st['loose_no'][1]}；科技主线的下一季 {st['tech_next'][0]}/{st['tech_next'][1]}")
+    return {"quarters": out, "stat": st, "groups": grp}
+
+
+def calc_style_regime(ml, gv, raw, ovs, nature, ind, labels, stage) -> dict:
+    """判定链：有主线→按主线；无主线且 PPI 回升→顺周期；否则红利/质量。再给贴现率、边际资金、拥挤度修正与分歧提示。"""
+    q = ml["quarters"][-1]
+    ma = gv.rolling(242).mean()
+    gvup = bool(gv.iloc[-1] > ma.iloc[-1])
+    us, cn = ovs["us10"], raw["cn10"]
+    f = [v for v in us if v is not None]; dus = f[-1] - f[-61]
+    dx = [v for v in ovs["dxy"] if v is not None]; ddx = dx[-1] - dx[-61]
+    dcn = float(cn.iloc[-1] - cn.iloc[-61])
+    di = int(np.argmax(pd.to_datetime(ind["dates"])))
+    dl = [n for n, r in zip(ind["names"], ind["values"]) if r[di] is not None and 5 < r[di] < 15]
+    top = "、".join(x[0] for x in q["top"])
+    steps = [{"t": "有明确产业主线？", "ok": bool(q["line"]), "ev": f"近两季超额前五：{top}。最多同属「{q['major'][0]}」{q['major'][1]} 个（需 ≥3），与上季重合 {q['overlap']} 个（需 ≥2）"},
+             {"t": "主线属科技成长？", "ok": q["line"] == "科技成长" if q["line"] else None, "ev": q["line"] or "没有主线，此项不适用"},
+             {"t": "无主线时，PPI 在回升？", "ok": q["ppi_up"] if not q["line"] else None, "ev": f"PPI 同比 3 个月均值 {q['ppi']}%，较 6 个月前{'回升' if q['ppi_up'] else '回落'}"}]
+    fixes = [{"t": "成长的贴现率", "w": -1 if dus > .1 or ddx > 1 else 1 if dus < -.1 and ddx < 1 else 0, "ev": f"60 日：美债10Y {dus:+.2f}pct，美元指数 {ddx:+.1f}"},
+             {"t": "红利的贴现率", "w": 1 if dcn < -.05 else -1 if dcn > .05 else 0, "ev": f"60 日：中国10Y {dcn:+.2f}pct"},
+             {"t": "边际资金（结汇）", "w": next(n["wind"] for n in ovs["nodes"] if n["name"] == "6个月净结汇率"), "ev": f"持汇综合收益 {[v for v in ovs['carry'] if v is not None][-1]:+.2f}%，确认信号 {ovs['n_sig']}/4"}]
+    crowd = None
+    if nature:
+        c = nature["crowd"]["公募"]["科技成长"]["share"]
+        crowd = float(c[-1]); rk = float(np.mean([x <= c[-1] for x in c]) * 100)
+        fixes.append({"t": "机构拥挤度（科技成长）", "w": -1 if rk >= 80 else 0, "ev": f"公募重仓家数 {crowd:.1f}% 在科技成长，2021Q4 以来 {rk:.0f} 分位"})
+    style = q["style"]
+    warn = []
+    ncyc = sum(x[1] == "周期资源" for x in q["top"])
+    if style == "顺周期" and ncyc < 3:
+        warn.append(f"「顺周期」只来自 PPI 回升；领涨前五行业里周期资源仅 {ncyc} 个，行情尚未确认")
+    if style == "成长" and not gvup:
+        warn.append("主线属科技，但国证成长/价值比值在 242 日均线之下，成长风格未获确认")
+    if style != "成长" and gvup:
+        warn.append("判为非成长，但国证成长/价值比值仍在 242 日均线之上")
+    if stage:
+        warn.append(f"八段论第 {stage['final']} 段对应的市场风格是「{STAGE_INFO[stage['final']][1]}」，与本结论并列参考")
+    if not dl:
+        warn.append("日度 LOGBIAS 没有行业处在主线区间（5–15），短线缺少主线")
+    man = labels["style_manual"]
+    log(f"[风格] {q['q']} 引擎结论 {style} | 人工结论 {man or '未填'} | 成长/价值 {gv.iloc[-1]:.3f}（MA242 {ma.iloc[-1]:.3f}）")
+    ax = gv.index
+    a = gv.reindex(ax)
+    dv = raw["div_idx"]
+    return {"style": man or style, "engine": style, "manual": man, "asof": q["q"], "steps": steps, "fixes": fixes, "warn": warn, "daily_line": dl,
+            "dates": [jdate(x) for x in ax], "gv": _lst(a, 3), "gv_ma": _lst(ma, 3), "quarters": ml["quarters"], "stat": ml["stat"],
+            "labels": labels["style"], "crowd": nature["crowd"] if nature else None, "crowd_p": nature["periods"] if nature else None,
+            "_div": dv}
+
+
+def build_chips(wb, df, wk, macro, ind) -> dict:
+    """总入口：返回 {chips, overseas, regime}；缺表或计算失败时返回 {}，原有看板照常生成。"""
+    try:
+        raw = load_chips(wb)
+        if raw is None:
+            return {}
+        close = df.set_index("date")["close"]
+        ix = pd.DatetimeIndex(df["date"])
+        labels = load_stage_labels(wb)
+        pend = calc_erp_pendulum(macro)
+        mt = _month_table(raw, close)
+        nature = load_fund_nature(wb)
+        nd = nature.pop("_diff") if nature else None
+        ovs = calc_overseas_chain(raw, mt, ix)
+        fac = calc_three_factors(mt, pend, labels["factors"])
+        stg = calc_stage_scores(df, wk, raw, mt, pend, nd, labels)
+        gv = _ratio_gv(wb)
+        rows = _rows(wb, "行业指数-季度")
+        reg = None
+        if rows:
+            reg = calc_style_regime(calc_mainline(rows, close, gv, mt), gv, raw, ovs, nature, ind, labels, stg)
+            dv = reg.pop("_div")
+            ra = (dv / close.reindex(dv.index)).dropna()
+            ra = ra / ra.iloc[0]
+            reg.update(div_dates=[jdate(x) for x in ra.index], div_ra=_lst(ra, 3), cn10=_lst(raw["cn10"].reindex(ra.index).ffill()))
+        d = raw["d"]
+        dax = ix
+        al = lambda s: s.dropna().reindex(s.dropna().index.union(ix)).ffill(limit=8)
+        p = pend.iloc[-1]
+        hi12 = mt["close"] >= mt["close"].rolling(12).max() * .995
+        dv_ = hi12 & (mt["amt"] < mt["amt"].rolling(12).max() * .8)
+        z = pend["z"]
+        chips = {
+            "asof": jdate(ix[-1]),
+            "monthly": {"dates": [jdate(x) for x in mt.index], **{k: _lst(mt[k], n) for k, n in (("close", 0), ("m1", 1), ("m2", 1), ("sc", 1), ("sf", 1), ("res", 2), ("exc", 2),
+                        ("acct", 1), ("depr", 3), ("ipo", 0), ("ins", 1), ("turn", 1), ("ret", 1), ("eff3", 3), ("bci", 1), ("ppi", 1), ("fund", 0))},
+                        "diverge": [int(x) for x in dv_.fillna(False)]},
+            "daily": {"dates": [jdate(x) for x in dax], "margin": _lst(al(d["沪深两市:融资融券余额"]).reindex(dax), 0),
+                      "dr007": _lst(al(d["DR007"]).rolling(20).mean().reindex(dax)), "cn10": _lst(al(raw["cn10"]).reindex(dax))},
+            "erp": {"dates": [jdate(x) for x in pend.index], "erp": _lst(pend["erp"]), "mean": _lst(pend["mean"]), **{k: _lst(pend["mean"] + s * pend["sd"]) for k, s in (("u1", 1), ("d1", -1), ("u2", 2), ("d2", -2))},
+                    "z": jnum(z.iloc[-1]), "state": int(p["state"]), "pole": jdate(p["pole"]) if p["pole"] is not None else None, "pole_z": jnum(z.get(p["pole"])) if p["pole"] is not None else None},
+            "factors": fac, "stage": stg, "labels": labels["stages"], "nature": nature,
+            "depts": calc_dept_table(raw, mt, nature, ovs),
+        }
+        return {"chips": chips, "overseas": ovs, "regime": reg} if reg else {"chips": chips, "overseas": ovs}
+    except Exception as e:                                     # 新模块出错不拖垮原看板，但要在日志里说清楚
+        import traceback
+        log(f"[筹码] 计算失败，本次看板不含新模块：{type(e).__name__}: {e}")
+        for ln in traceback.format_exc().strip().splitlines()[-4:]:
+            log("    " + ln)
+        return {}
+
+
 # ---------------------------------------------------------------- 主流程
 def build(wb, source_name: str = "database01.xlsx") -> dict:
     t0 = time.perf_counter()
@@ -818,6 +1488,8 @@ def build(wb, source_name: str = "database01.xlsx") -> dict:
         hog = load_hog(wb)
 
         odds = load_style_odds(wb, sheet_cache=sheet_cache)
+
+        chips = build_chips(wb, df, wk, macro, ind)
     finally:
         wb.close()
         sheet_cache.clear()
@@ -896,4 +1568,5 @@ def build(wb, source_name: str = "database01.xlsx") -> dict:
         "liquor": liquor,
         "hog": hog,
         "style_odds": odds,
+        **chips,
     }
