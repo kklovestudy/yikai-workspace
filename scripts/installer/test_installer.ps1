@@ -31,20 +31,27 @@ function Invoke-Setup($name) {
     $log = "$root\$name.log"
     $p = Start-Process $Setup -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$app`"", "/LOG=`"$log`""
     Write-Host "$name：安装程序退出码 $($p.ExitCode)"
-    Get-Content $log -Tail 30
-    Get-Content "$app\install.log" -ErrorAction SilentlyContinue
+    # 函数里的输出都会算进返回值，日志要直接打到屏幕上
+    Get-Content $log -Tail 30 | Out-Host
+    Get-Content "$app\install.log" -ErrorAction SilentlyContinue | Out-Host
     return $p.ExitCode
 }
 
 function Invoke-Uninstall {
     Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$root\uninstall.log`""
-    Get-Content "$root\uninstall.log" -Tail 20
+    Get-Content "$root\uninstall.log" -Tail 20 | Out-Host
 }
 
-# 用户数据的指纹：env.yaml 和整个工作区
+# 用户数据的指纹：env.yaml 和整个工作区。工作台自己可能在工作区里新增文件，原有的一个都不能变
 function Get-UserData {
-    @("$env:WORKBENCH_HOME\env.yaml") + (Get-ChildItem $ws -Recurse -File -Force | Sort-Object FullName).FullName |
-        ForEach-Object { "$_ $((Get-FileHash -LiteralPath $_).Hash)" } | Out-String
+    @("$env:WORKBENCH_HOME\env.yaml") + @((Get-ChildItem $ws -Recurse -File -Force).FullName) |
+        ForEach-Object { "$_ $((Get-FileHash -LiteralPath $_).Hash)" }
+}
+
+function Assert-UserData($message) {
+    $now = @(Get-UserData)
+    $lost = @($data | Where-Object { $now -notcontains $_ })
+    Assert ($lost.Count -eq 0) "$message：$($lost -join '; ')"
 }
 
 # 安装全程不许联网
@@ -74,7 +81,7 @@ Assert ((Test-Path $desktop) -and (Test-Path $menu)) "没有建图标"
 $link = (New-Object -ComObject Shell.Application).Namespace((Split-Path $desktop)).ParseName((Split-Path $desktop -Leaf)).GetLink
 Assert ($link.Path -like "*\InvestWorkbench\.venv\Scripts\pythonw.exe") "图标指向不对：$($link.Path)"
 Start-Workbench $app
-Assert ((Get-UserData) -eq $data) "安装动了用户数据"
+Assert-UserData "安装动了用户数据"
 
 Write-Host "== 开着工作台覆盖更新"
 Set-Content "$app\src\workbench\removed_in_new_version.py" "x = 1"
@@ -82,7 +89,13 @@ Assert ((Invoke-Setup "upgrade") -eq 0) "覆盖更新失败"
 Assert (-not (Test-Path "$app\src\workbench\removed_in_new_version.py")) "旧版本的文件没有清掉"
 Start-Workbench $app
 & "$app\.venv\Scripts\python.exe" -m workbench stop
-Assert ((Get-UserData) -eq $data) "更新动了用户数据"
+Assert-UserData "更新动了用户数据"
+
+Write-Host "== 运行环境坏了，再装一遍能修好"
+Remove-Item "$app\.venv\Lib\site-packages\workbench.pth"
+Assert ((Invoke-Setup "repair") -eq 0) "环境坏了之后装不回去"
+Start-Workbench $app
+& "$app\.venv\Scripts\python.exe" -m workbench stop
 
 Write-Host "== AI 工具占着程序目录时，更新和卸载都要原样退出"
 $busy = Start-Process "$app\.venv\Scripts\python.exe" -PassThru -WindowStyle Hidden -ArgumentList "-c", "`"import time; time.sleep(600)`""
@@ -103,7 +116,9 @@ Start-Workbench $app
 
 Write-Host "== 开着工作台卸载"
 Invoke-Uninstall
+# 卸载程序删自己要稍晚一点
+for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
 Assert (-not (Test-Path $app)) "程序目录没有删干净：$(Get-ChildItem $app -Force -ErrorAction SilentlyContinue)"
 Assert (-not ((Test-Path $desktop) -or (Test-Path $menu))) "图标没有删掉"
-Assert ((Get-UserData) -eq $data) "卸载动了用户数据"
+Assert-UserData "卸载动了用户数据"
 Write-Host "安装程序测试通过"

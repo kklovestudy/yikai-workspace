@@ -80,17 +80,20 @@ begin
   Result := Home + '\workbench.lock';
 end;
 
-{ 走和“退出工作台”相同的停机。读的是本机环境目录里的锁，所以从旧压缩包启动的那个也能停下 }
-function StopWorkbench: Boolean;
+{ 走和“退出工作台”相同的停机。读的是本机环境目录里的锁，所以从旧压缩包启动的那个也能停下。
+  只是尽力而为：停没停下看后面的占用检查。环境装到一半时 stop 本身跑不起来，不能因此装不了也卸不掉 }
+procedure StopWorkbench;
 var
   Python: String;
   Code: Integer;
 begin
-  Result := True;
   Python := ExpandConstant('{app}\.venv\Scripts\python.exe');
-  if FileExists(Python) then
-    Result := Exec(Python, '-m workbench stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
-      and (Code = 0);
+  if FileExists(Python) and FileExists(ExpandConstant('{app}\.venv\installed.txt')) then
+  begin
+    if not Exec(Python, '-m workbench stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
+      or (Code <> 0) then
+      Log('workbench stop 没有成功，代码 ' + IntToStr(Code));
+  end;
 end;
 
 { 目录里有程序在运行时 Windows 不许改名；改得动再改回来 }
@@ -123,7 +126,7 @@ function WaitUntilFree: Boolean;
 begin
   Result := True;
   while FilesInUse do
-    if SuppressibleMsgBox('还有程序在使用工作台的文件，多半是 Codex、WorkBuddy、Claude 等连着工作台的 AI 工具。'
+    if SuppressibleMsgBox('还有程序在使用工作台的文件，多半是 Codex、WorkBuddy、Claude 等连着工作台的 AI 工具，或工作台本身还没退出。'
       + #13#10#13#10 + '请完全退出它们，再点“重试”。', mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
     begin
       Result := False;
@@ -141,10 +144,9 @@ begin
       Result := '安装已取消，没有改动任何文件。';
       exit;
     end;
-  if not StopWorkbench then
-    Result := '没能让工作台退出。请在工作台网页右上角点“退出工作台”，再重新运行安装程序。'
-  else if not WaitUntilFree then
-    Result := '工作台的文件还被占用，没有改动任何文件。退出 AI 工具后重新运行安装程序。';
+  StopWorkbench;
+  if not WaitUntilFree then
+    Result := '工作台的文件还被占用，没有改动任何文件。退出工作台和 AI 工具后重新运行安装程序。';
 end;
 
 procedure InstallEnvironment;
@@ -196,11 +198,7 @@ begin
   { 这一步在确认卸载之后、删任何文件之前 }
   if CurUninstallStep = usAppMutexCheck then
   begin
-    if not StopWorkbench then
-    begin
-      SuppressibleMsgBox('没能让工作台退出，没有卸载。请在工作台里点“退出工作台”后再试。', mbError, MB_OK, IDOK);
-      Abort;
-    end;
+    StopWorkbench;
     if not WaitUntilFree then
       Abort;
   end;
