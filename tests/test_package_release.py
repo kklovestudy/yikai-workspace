@@ -100,3 +100,23 @@ def test_英文系统的控制台也能打包(tmp_path):
         [sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, check=False
     )
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+
+
+def test_numeric_version():
+    pr = _load()
+    assert pr.numeric_version("v2026.12.24") == "2026.12.24"
+    assert pr.numeric_version("v2026.12.24.2") == "2026.12.24.2"
+    assert pr.numeric_version("v0.1.0-3-gabc-dirty") == "0.0.0.0"
+    assert pr.numeric_version("ci") == "0.0.0.0"
+
+
+def test_安装程序和启动脚本对得上():
+    """图标参数不一致，程序就不认得安装程序建的图标；--install-only 丢了，安装会卡在启动工作台上。"""
+    from workbench import shortcut
+
+    iss = (ROOT / "scripts/installer/workbench.iss").read_text(encoding="utf-8-sig")
+    assert iss.count(f'Parameters: "{shortcut.ARGS}"') == 3
+    assert "--install-only" in iss
+    bat = (ROOT / "start.bat").read_text(encoding="ascii")
+    assert 'if "%~1"=="--install-only" exit /b 0' in bat
+

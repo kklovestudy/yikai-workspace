@@ -7,6 +7,9 @@
 
 合并到 main 后，.github/workflows/release.yml 也用它自动打标签、出包（--next-tag 算标签，--version 指定版本）。
 
+加 --installer（只能在装了 Inno Setup 的 Windows 上）再从同一个 zip 做安装程序
+InvestWorkbench-Setup-<版本>.exe，脚本在 scripts/installer/workbench.iss。
+
 产物：output/invest-workbench-<版本>.zip，解压后双击 start.bat 即可，全程不联网：
 uv.exe、Python 和 Windows 版依赖（wheels/）都在包里。使用机不需要 Node.js、Git 或 gh。
 打包这一步要联网，在 Windows 和 Linux 上都能跑，需要 uv。
@@ -17,6 +20,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +47,12 @@ PYTHON_URL = (
     "cpython-3.12.13%2B20260718-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
 )
 PYTHON_SHA256 = "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c"
+# 安装程序的中文界面文字：Inno Setup 仓库里的翻译，默认安装不带
+LANG_URL = (
+    "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_1/"
+    "Files/Languages/Unofficial/ChineseSimplified.isl"
+)
+LANG_SHA256 = "7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278"
 
 
 def run(cmd: list[str], cwd: Path) -> str:
@@ -168,12 +179,46 @@ def build_zip(root: Path, out: Path, ver: str, bundle: Path | None = None) -> tu
     return target, count
 
 
+def numeric_version(ver: str) -> str:
+    """exe 属性里的版本号只能是数字：v2026.12.24.2 → 2026.12.24.2，认不出的记 0。"""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", ver)
+    return m[1] if m else "0.0.0.0"
+
+
+def find_iscc() -> str:
+    candidates = [os.environ.get("ISCC"), shutil.which("ISCC")]
+    for var in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        if base := os.environ.get(var):
+            sub = "Programs/" if var == "LOCALAPPDATA" else ""
+            candidates += [f"{base}/{sub}Inno Setup {n}/ISCC.exe" for n in (6, 7)]
+    found = next((c for c in candidates if c and Path(c).is_file()), None)
+    return found or sys.exit("没有找到 Inno Setup 的 ISCC.exe（只能在装了它的 Windows 上做安装程序）")
+
+
+def build_installer(zip_file: Path, out: Path, ver: str, cache: Path) -> Path:
+    """从刚打好的 zip 解出文件再编译，安装程序和 zip 的内容一定相同。"""
+    iscc = find_iscc()
+    lang = download(LANG_URL, LANG_SHA256, cache / "ChineseSimplified.isl")
+    stage = cache / "stage"
+    if stage.exists():
+        shutil.rmtree(stage)
+    with zipfile.ZipFile(zip_file) as z:
+        z.extractall(stage)
+    name = ver.removeprefix("v")
+    # 不用 run()：编译出错时要在日志里看到 ISCC 自己的报错
+    subprocess.run([iscc, "/Qp", f"/DAppVersion={name}", f"/DNumVersion={numeric_version(ver)}",
+                    f"/DStage={stage / zip_file.stem}", f"/DOutDir={out.resolve()}", f"/DLangFile={lang}",
+                    str(ROOT / "scripts/installer/workbench.iss")], cwd=ROOT, check=True)
+    return out / f"InvestWorkbench-Setup-{name}.exe"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="打包个人投研工作台发行包")
     ap.add_argument("--skip-build", action="store_true", help="不重新构建前端")
     ap.add_argument("--out", type=Path, default=ROOT / "output")
     ap.add_argument("--version", help="版本号，默认取 git describe")
     ap.add_argument("--next-tag", action="store_true", help="只打印下一个版本标签")
+    ap.add_argument("--installer", action="store_true", help="同时做 Windows 安装程序（要装 Inno Setup）")
     args = ap.parse_args()
     # 英文 Windows（如 CI）的控制台编码显示不了中文，换成问号，不要因此中断
     sys.stdout.reconfigure(errors="replace")
@@ -185,11 +230,13 @@ def main() -> int:
         return 0
     if not args.skip_build:
         build_frontend()
-    target, count = build_zip(
-        ROOT, args.out, args.version or version(), build_bundle(ROOT / "output" / ".cache")
-    )
+    ver, cache = args.version or version(), ROOT / "output" / ".cache"
+    target, count = build_zip(ROOT, args.out, ver, build_bundle(cache))
     size = target.stat().st_size / 1024 / 1024
     print(f"已生成 {target}（{count} 个文件，{size:.1f} MB）")
+    if args.installer:
+        setup = build_installer(target, args.out, ver, cache)
+        print(f"已生成 {setup}（{setup.stat().st_size / 1024 / 1024:.1f} MB）")
     return 0
 
 
