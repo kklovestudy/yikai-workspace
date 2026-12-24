@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -63,7 +64,12 @@ _FIELD_LINE = re.compile(
 )
 _RANGE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:[-–—~～至]|to)\s*([0-9]+(?:\.[0-9]+)?)\s*$")
 _FOLDER = re.compile(r"^(?P<name>.+)_(?P<code>[0-9]{4,6}(?:\.[A-Za-z]{2})?)$")
-_PENDING_WORDS = re.compile(r"待|未|尚无|暂无|跟踪中|观察")
+# “未”多半表示还没有结果（未公布、未验证），但“未达预期”“未中标”本身就是结果。
+# 认不准的仍算待核查（多提醒一次，好过悄悄漏掉）；前面带“尚、仍、还、暂”的一律是还没有结果。
+_PENDING_WORDS = re.compile(
+    r"待|尚无|暂无|跟踪中|观察|(?:尚|仍|还|暂)未"
+    r"|未(?!达|及预期|超预期|如期|能如期|中标|中选|通过|获批|获通过)"
+)
 
 
 def nfc(s: str) -> str:
@@ -111,6 +117,8 @@ def text_value(v: Any) -> str:
     if isinstance(v, dt.date):
         return v.isoformat()
     if isinstance(v, float):
+        if not math.isfinite(v):  # YAML 的 .nan、.inf
+            return str(v)
         return f"{v:g}" if v != int(v) else f"{v:.2f}".rstrip("0").rstrip(".")
     if isinstance(v, (list, tuple)):
         return "、".join(text_value(x) for x in v)
@@ -149,15 +157,15 @@ def parse_target(v: Any) -> dict[str, Any]:
         return out
     s = raw.replace(",", "").replace("，", "")
     m = _RANGE.match(s)
-    if m:
-        lo, hi = float(m[1]), float(m[2])
-        out.update(low=min(lo, hi), high=max(lo, hi), mid=(lo + hi) / 2, is_range=True)
-        return out
     try:
-        x = float(s)
-        out.update(low=x, high=x, mid=x)
+        lo, hi = (float(m[1]), float(m[2])) if m else (float(s), float(s))
     except ValueError:
         out["ok"] = False
+        return out
+    if not all(math.isfinite(x) and x > 0 for x in (lo, hi)):  # nan、inf、0 和负数都不是目标价
+        out["ok"] = False
+        return out
+    out.update(low=min(lo, hi), high=max(lo, hi), mid=(lo + hi) / 2, is_range=bool(m))
     return out
 
 
@@ -213,6 +221,12 @@ def _section_key(title: str) -> str:
     return ""
 
 
+def _is_fence(line: str) -> bool:
+    """代码围栏的开头或结尾。同一行里又收尾的（```x```）是行内代码，不能当成进入代码块。"""
+    s = line.strip()
+    return s.startswith("```") and "`" not in s.lstrip("`")
+
+
 def split_sections(body: str) -> tuple[str, list[dict[str, str]]]:
     """按二级标题切分。返回 (一级标题与第一个二级标题之间的引言, 各节)。"""
     intro: list[str] = []
@@ -220,7 +234,7 @@ def split_sections(body: str) -> tuple[str, list[dict[str, str]]]:
     cur: dict[str, Any] | None = None
     fence = False
     for line in body.split("\n"):
-        if line.lstrip().startswith("```"):
+        if _is_fence(line):
             fence = not fence
         m = None if fence else _H2.match(line)
         if m:
@@ -478,7 +492,7 @@ def parse_marginal(text: str) -> tuple[dict[str, Any], list[dict[str, Any]], lis
     cur: tuple[str, list[str]] | None = None
     fence = False
     for ln in body.split("\n"):
-        if ln.lstrip().startswith("```"):
+        if _is_fence(ln):
             fence = not fence
         m = None if fence else _H23.match(ln)
         if m:

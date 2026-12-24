@@ -164,12 +164,16 @@ FUNDS = ("保险", "公募", "ETF", "外资", "南向")
 NO_FUND = ("无明显机构主导", "境外/港资（推定）")
 
 
-def industry_summary(main: pd.DataFrame) -> pd.DataFrame:
-    """申万一级汇总，和《工作台.xlsx》的“行业汇总”页一致：合计 L/E3 用中档折现率，只算能反推出 L 的公司。"""
+def industry_summary(main: pd.DataFrame, haircut: float = 1.0) -> pd.DataFrame:
+    """申万一级汇总，和《工作台.xlsx》的“行业汇总”页一致：合计 L/E3 用中档折现率，只算能反推出 L 的公司。
+
+    haircut：一致预期统一折扣。L_mid 是按打折后的 E 反算的，合计 E3 要用同一口径。"""
     x = low_view(main)
     x = x[x["sw_l1"].notna()]
     ok = x["mode_mid"] == "geo"
-    x = x.assign(_e3=x["E3"].where(ok), _l=(x["L/E3_mid"] * x["E3"]).where(ok), _low=(x["低估命中数"] >= 2).astype(int))
+    e3 = x["E3"] * haircut
+    level = x["L_mid"] if "L_mid" in x else x["L/E3_mid"] * e3
+    x = x.assign(_e3=e3.where(ok), _l=level.where(ok), _low=(x["低估命中数"] >= 2).astype(int))
     g = x.groupby("sw_l1")
     out = pd.DataFrame({
         "公司数": g.size(),
@@ -204,7 +208,7 @@ def industry_payload(data: FinData) -> dict:
     chip = data.table("筹码主表", required=False)
     return {
         "e3_year": (data.meta().get("E1~E3年份") or [None] * 3)[2],
-        "summary": frame(industry_summary(data.table("个股主表"))),
+        "summary": frame(industry_summary(data.table("个股主表"), data.meta().get("一致预期折扣") or 1.0)),
         "chip": frame(industry_chip(chip)) if chip is not None and len(chip) else None,
     }
 
@@ -305,9 +309,8 @@ def resolve_code(data: FinData, code: str) -> dict:
     m = data.master()
     if m is not None and len(m):
         hit = m[m["code"].str.upper() == code]
-        if not len(hit):
-            bare = m["code"].str.split(".").str[0]
-            hit = m[bare == code.split(".")[0]]
+        if not len(hit) and "." not in code:  # 带了后缀的要对上：000001.SH 是指数，不是 000001.SZ
+            hit = m[m["code"].str.split(".").str[0] == code]
         if len(hit):
             return {k: _cell(v) for k, v in hit.iloc[0].to_dict().items()}
     return {
@@ -352,6 +355,12 @@ def beat_tag(row: dict | None) -> str:
     return "超预期" if x > 1 + err else "不及预期" if x < 1 - err else "符合预期"
 
 
+def _annual(row: dict) -> bool:
+    """最新一期是不是年报。旧结果没有 q 列时看报告期。"""
+    q = row.get("q")
+    return q == 4 if q is not None else str(row.get("period") or "")[5:7] == "12"
+
+
 def screen_hits(main: dict | None, quarterly: dict | None, pb_cur: pd.DataFrame) -> list[dict]:
     """一只股票在各筛选子视图里的命中情况（个股页页头、评级表“筛选命中”列共用）。"""
     hits: list[dict] = []
@@ -365,8 +374,10 @@ def screen_hits(main: dict | None, quarterly: dict | None, pb_cur: pd.DataFrame)
         if main.get("叙事类型"):
             hits.append({"view": "narrative", "label": "叙事反算", "detail": main["叙事类型"]})
     x = (quarterly or {}).get("外推/一致预期")
-    if x is not None:
-        hits.append({"view": "quarterly", "label": "季报跟踪", "detail": f"{beat_tag(quarterly) or '历史不足，不判断'}（外推/一致预期 {x:.0%}）"})
+    if quarterly and x is not None:
+        detail = (f"年报已出（实际/一致预期 {x:.0%}）" if _annual(quarterly)
+                  else f"{beat_tag(quarterly) or '历史不足，不判断'}（外推/一致预期 {x:.0%}）")
+        hits.append({"view": "quarterly", "label": "季报跟踪", "detail": detail})
     for r in pb_cur.itertuples(index=False):
         hits.append({"view": "pbroe", "label": "PB-ROE", "detail": f"{str(r.组别)[:1]} 组 · {r.类型}"})
     return hits

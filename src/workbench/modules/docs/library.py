@@ -96,8 +96,8 @@ class DocMeta(BaseModel):
         if not (comps or self.industry.strip()):
             raise ValueError("公司和行业至少填一项")
         if self.date:
-            try:
-                dt.date.fromisoformat(self.date)
+            try:  # 20261031 这类写法也认，但只存 2026-10-31：归档目录和日期比较都按字符串来
+                self.date = dt.date.fromisoformat(self.date).isoformat()
             except ValueError as e:
                 raise ValueError(f"日期写成 YYYY-MM-DD：{self.date}") from e
         return self
@@ -216,8 +216,16 @@ def list_docs(ws: Path) -> list[dict]:
     out = []
     for d in load_index(ws)["docs"]:
         p = ws / d["path"]
-        out.append({**d, "companies": companies_of(d), "missing": not p.is_file()})
+        out.append({**d, "date": _iso_or_raw(d.get("date") or ""), "companies": companies_of(d), "missing": not p.is_file()})
     return out
+
+
+def _iso_or_raw(date: str) -> str:
+    """旧索引里可能存着 20261031：读出来统一成 2026-10-31；认不出的原样给。"""
+    try:
+        return dt.date.fromisoformat(date).isoformat()
+    except ValueError:
+        return date
 
 
 def companies_of(d: dict) -> list[dict]:
@@ -293,6 +301,28 @@ def add(ws: Path, src: Path, original_name: str, sha: str, meta: DocMeta) -> dic
         idx["docs"].append(d)
         save_index(ws, idx)
         return d
+
+
+def patch(ws: Path, doc_id: str, changes: dict[str, Any]) -> dict:
+    """只改给了的几项。读旧值、合并、校验、写回在同一把锁里，两个请求各改一项不会互相盖掉。
+
+    只给 company_code / company_name（不给 companies）时改第一家公司，两项都清空就去掉这一家。
+    校验不过抛 pydantic.ValidationError。
+    """
+    with _lock:
+        cur = find(ws, doc_id)
+        base = {k: cur[k] for k in DocMeta.model_fields if k in cur}
+        if "companies" not in changes:
+            comps = companies_of(cur)
+            if "company_code" in changes or "company_name" in changes:
+                first = comps[0] if comps else {"code": "", "name": ""}
+                new = {"code": changes.get("company_code", first["code"]),
+                       "name": changes.get("company_name", first["name"])}
+                comps = ([new] if any(str(v or "").strip() for v in new.values()) else []) + comps[1:]
+            changes = {**changes, "companies": comps}
+        # 第一家公司跟着 companies 走，旧字段清空后由校验补上，免得移掉的公司又从旧字段里回来
+        meta = DocMeta.model_validate({**base, **changes, "company_code": "", "company_name": ""})
+        return update(ws, doc_id, meta)
 
 
 def update(ws: Path, doc_id: str, meta: DocMeta) -> dict:

@@ -40,14 +40,12 @@ class WorkspacePatch(BaseModel):
 
 @router.put("/workspace", response_model=WorkspaceConfig)
 def put_workspace(body: WorkspacePatch, st: StateDep) -> WorkspaceConfig:
-    ws = _require_ws(st)
+    _require_ws(st)
     update = body.model_dump(exclude_none=True)
     try:
-        cfg = WorkspaceConfig.model_validate({**ws.config.model_dump(), **update})
-        st.update_workspace(cfg)
+        return st.patch_workspace(lambda cur: WorkspaceConfig.model_validate({**cur.model_dump(), **update}))
     except (WorkspaceError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
-    return cfg
 
 
 @router.get("/env/sources")

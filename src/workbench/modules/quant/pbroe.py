@@ -134,7 +134,7 @@ def common_equity(out: pd.DataFrame, other: pd.Series, fin: pd.Index, extra: Pat
     """剔除永续债等其他权益工具：净资产减去它，净利减去按 OTHER_RATE 估的利息。返回（数据，还缺哪几期）。
 
     数据源的 PB 已经剔除了它，不剔除的话 PB 和 ROE 口径不同。没有发过的公司在数据源里是空的，所以按期判断：金融股大多发过，
-    一期里至少 OTHER_MIN 只金融股（fin）有数，才算这一期取过，其余空着的当 0。最新一期和最近六个年末都取过才剔除，不然前后
+    一期里至少 OTHER_MIN 只金融股（fin）有数，才算这一期取过，其余已披露财报、这一项空着的当 0。最新一期和最近六个年末都取过才剔除，不然前后
     几年口径不同，五年 ROE 没法比；中间没取的季度按前后两期估。"""
     p = extra / "其他权益工具_补.csv"
     if p.is_file():
@@ -150,7 +150,9 @@ def common_equity(out: pd.DataFrame, other: pd.Series, fin: pd.Index, extra: Pat
         return out, [f"{x:%Y-%m-%d}" for x in missing]
     if not days:
         return out, []
-    t = t.fillna(0)
+    # 这一期披露了财报的公司，空着才当 0；还没披露的留空，按前后两期估，不能当成永续债归零
+    disclosed = out["equity"].unstack("code").reindex(index=t.index, columns=t.columns).notna()
+    t = t.mask(t.isna() & disclosed, 0)
     t = t.reindex(pd.date_range(min(t.index), max(t.index), freq="QE")).interpolate("time")
     # 利息按每季的平均余额算，再从年初累加：季末刚发或刚赎回的，不会多扣或少扣整段利息
     paid = ((t + t.shift(1).fillna(t)) / 2 * OTHER_RATE / 4).groupby(t.index.year).cumsum()
@@ -271,8 +273,11 @@ def score(snap: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     if fit.sum() >= 50:
         ind = pd.get_dummies(d.loc[fit, "industry"], dtype=float)
         x = np.column_stack([d.loc[fit, "roe_c"], ind.values])
-        t = np.log(d.loc[fit, "pb"]).values
-        d.loc[fit, "resid"] = t - x @ np.linalg.lstsq(x, t, rcond=None)[0]
+        beta = np.linalg.lstsq(x, np.log(d.loc[fit, "pb"]).values, rcond=None)[0]
+        # 极端值只是不参加回归，残差用同一组系数算；同行业没有一只进回归的没法对照，留空
+        use = d["ok_trade"] & d["roe_c"].notna() & d["industry"].isin(ind.columns)
+        own = pd.get_dummies(d.loc[use, "industry"], dtype=float).reindex(columns=ind.columns, fill_value=0)
+        d.loc[use, "resid"] = np.log(d.loc[use, "pb"]).values - np.column_stack([d.loc[use, "roe_c"], own.values]) @ beta
     d["ok_price"] = d["resid"].notna() & ((d["ep_c"] >= cfg.yield_min) | (d["upside"] >= cfg.fair_pass))
     e = d["eligible"] = d["ok_trade"] & d["ok_quality"] & ~d["watch"] & d["ok_price"]
     e = d["eligible"] = e & (d["upside"] >= cfg.fair_min)
@@ -386,6 +391,8 @@ def why_drop(c: str, by: pd.DataFrame, cfg: Config) -> str:
     elif not (r["ep_c"] >= cfg.yield_min or r["upside"] >= cfg.fair_pass):
         fair = "合理 PB 算不出" if pd.isna(r["upside"]) else f"合理 PB ÷ PB 为 {r['upside']:.2f}，低于 {cfg.fair_pass:g}"
         bad.append("估值缺数据" if pd.isna(r["ep_c"]) else f"保守 ROE ÷ PB 为 {r['ep_c']:.1f}%，低于 {cfg.yield_min:g}%，且{fair}")
+    if not bad and pd.isna(r["resid"]):
+        bad.append("算不出行业内偏离（同行业没有可对照的股票，或能做回归的股票太少）")
     if not bad and not r["upside"] >= cfg.fair_min:
         bad.append("合理 PB 算不出" if pd.isna(r["upside"]) else f"合理 PB ÷ PB 为 {r['upside']:.2f}，低于 {cfg.fair_min:g}")
     if bad:
@@ -419,8 +426,15 @@ def rows(d: pd.DataFrame, w: pd.Series, new: pd.Series, cfg: Config) -> pd.DataF
         "现金流净利比": e["cfo_ni"].where(~fin), "负债率": e["debt_ratio"].where(~fin) / 100})
 
 
-def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config, base: pd.Index) -> list[dict[str, Any]]:
-    """每次只改一个参数重选一遍，看名单还剩多少只相同。只说明名单稳不稳，不说明赚不赚钱。"""
+def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config) -> list[dict[str, Any]]:
+    """每次只改一个参数重选一遍，和原参数重选的名单比还剩多少只相同。只说明名单稳不稳，不说明赚不赚钱。
+
+    两边都不带老持仓缓冲，差别才只来自改的那个参数。"""
+
+    def pick(c: Config) -> pd.Series:
+        return build(score(m, fund, c), pd.Series(dtype=float), c)
+
+    base = pick(cfg).index
     grid: dict[str, list[Any]] = {"roe_mean_min": [8, 12], "roe_floor": [6, 10], "roe_keep": [0.65, 0.85],
                                     "yield_min": [6, 10], "w_value": [0.0, 1.0], "std_penalty": [0.0, 1.0],
                                     "fair_min": [1.0], "coe": [8.0, 12.0], "growth_min": [3.0, 8.0],
@@ -428,8 +442,7 @@ def stability(m: pd.DataFrame, fund: pd.DataFrame, cfg: Config, base: pd.Index) 
     out = []
     for k, vs in grid.items():
         for v in vs:
-            c = replace(cfg, **{k: v})
-            w = build(score(m, fund, c), pd.Series(dtype=float), c)
+            w = pick(replace(cfg, **{k: v}))
             out.append({"参数": PARAM_TEXT[k], "原值": getattr(cfg, k), "改为": v, "入选": len(w),
                         "相同": len(set(w.index) & set(base))})
     return out
@@ -479,7 +492,7 @@ def compute(data: dict[str, Any], date: dt.date, prev: pd.DataFrame, current: pd
         "rows": t, "columns": COLUMNS, "funnel": funnel(d, cfg),
         "changes": cadence.changes(prev, target, lambda c: why_drop(c, by, cfg), lambda c: f"名次 {by.at[c, 'rank']:.0f}"),
         "params": [{"key": k, "label": PARAM_TEXT[k], "value": v} for k, v in asdict(cfg).items()],
-        "stability": stability(m, fund, cfg, new.index),
+        "stability": stability(m, fund, cfg),
         "report_period": source.quarter_text(int(fund["report"].reindex(t["code"]).max())) if len(t) else "-",
         "notes": notes, "warnings": [],
         "sources": ["财务数据库（财务、行情、行业）", "补充数据（部分 2021～2023 年季末净资产，来自同花顺 iFinD）"],

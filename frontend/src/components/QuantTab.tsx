@@ -137,7 +137,7 @@ function Strategy({ s }: { s: QuantStrategy }) {
         <summary><b>换个参数会怎样</b> <small className="muted">按现在的数据重选，一次只改一个参数</small></summary>
         <div className="tw">
           <table className="ft">
-            <thead><tr><th className="nos">参数</th><th className="nos">原值</th><th className="nos">改为</th><th className="nos">入选</th><th className="nos">和现在相同</th></tr></thead>
+            <thead><tr><th className="nos">参数</th><th className="nos">原值</th><th className="nos">改为</th><th className="nos">入选</th><th className="nos">和原参数相同</th></tr></thead>
             <tbody>
               {s.stability.map((x) => (
                 <tr key={`${x.参数}-${x.改为}`}><td>{x.参数}</td><td>{paramText(x.原值)}</td><td>{paramText(x.改为)}</td><td>{x.入选}</td><td>{x.相同}</td></tr>

@@ -4,6 +4,8 @@ JSON Lines 运行历史、SSE 推进度与日志。定时调度和错过补跑�
 - 同一任务不重复运行：已在排队、运行或等待确认时再触发会被拒绝；
 - 同一互斥组内排队，先到先跑；不同组可以并行。每次运行一个线程（任务数量很少，不需要线程池）；
   确认生效和数据中心的回滚也要占组锁，同组有任务在跑时直接拒绝，不排队；
+- 等待确认期间同组别的任务照常生效。之后再确认会把数据退回旧的那份，所以拒绝并说明原因（RunInfo.stale），
+  暂存版本留着：较新的结果回滚掉之后还能确认；
 - 取消：排队中的直接取消；运行中的设标记，管道在步骤之间 ctx.check_cancel() 时退出，删掉未生效的暂存版本；
 - 警告级：产出留在 staging/，任务进入“等待确认”；确认就是把暂存版本切成当前版本，不重跑；
   取消或超过 24 小时未确认就删掉。等待确认的运行在重启后从暂存版本的 _manifest.json 恢复；
@@ -30,6 +32,7 @@ from pydantic import BaseModel, Field
 
 from workbench.datasets import SNAPSHOTS_DIR, DatasetStore, Manifest, StagedVersion
 from workbench.datasets.routed import RoutedStore
+from workbench.datasets.store import version_key
 from workbench.events import EventBus
 
 log = logging.getLogger(__name__)
@@ -102,6 +105,7 @@ class RunInfo(BaseModel):
     datasets: list[RunDataset] = Field(default_factory=list)
     cancel_requested: bool = False
     expires_at: str | None = None  # 等待确认的截止时间
+    stale: str | None = None  # 等待确认、但更新的数据已经生效：为什么不能确认（查询时现算）
 
 
 class TaskTypeInfo(BaseModel):
@@ -357,7 +361,7 @@ class TaskManager:
         self.store()
         self._expire()
         with self._lock:
-            live = {r.info.id: r.info.model_copy(deep=True) for r in self._runs.values()}
+            live = {r.info.id: self._snapshot(r) for r in self._runs.values()}
         hist = self._history(limit + len(live))
         merged = dict(live)
         for h in hist:
@@ -370,11 +374,43 @@ class TaskManager:
         with self._lock:
             r = self._runs.get(run_id)
             if r:
-                return r.info.model_copy(deep=True)
+                return self._snapshot(r)
         for h in self._history(HISTORY_LIMIT * 5):
             if h.id == run_id:
                 return h
         raise TaskNotFound(f"没有这次运行：{run_id}")
+
+    def _snapshot(self, run: _Run) -> RunInfo:
+        info = run.info.model_copy(deep=True)
+        if info.status == "awaiting_confirm":
+            info.stale = self._stale_reason(run)
+        return info
+
+    def _stale_reason(self, run: _Run) -> str | None:
+        """暂存结果产出之后，同一张表已经有更新的版本生效时，返回给用户看的原因。
+        版本名按生成先后递增（DatasetStore._new_version_name），比版本名就是比新旧。"""
+        store = run.store
+        if not store:
+            return None
+        newer = []
+        for d in run.info.datasets:
+            cur = None if d.published else store.current_version(d.dataset_id)
+            if cur and version_key(cur) > version_key(d.version):
+                newer.append((d, cur))
+        if not newer:
+            return None
+        d, cur = newer[0]
+        m = store.manifest(d.dataset_id, cur)
+        defn = self.registry.get(m.task or "") if m else None
+        who = f"「{defn.label}」" if defn else "另一次运行"
+        when = f"（{datetime.fromisoformat(m.created_at):%m-%d %H:%M} 产出）" if m else ""
+        why = (f"这份结果产出之后，{who}的更新数据{when}已经生效，确认这份会把数据退回旧的。"
+               "当前数据没有变，这份暂存结果还留着。一般取消它就行，需要的话再重新运行。")
+        # 回滚得到比它更早的版本，才给得出“回滚后再确认”这条路
+        if all(any(version_key(v) < version_key(x.version) for v in store.versions(x.dataset_id))
+               for x, _ in newer):
+            why += "确实要用这份，先到数据中心回滚较新的结果，再回来确认。"
+        return why
 
     def log_lines(self, run_id: str) -> list[dict]:
         with self._lock:
@@ -514,6 +550,11 @@ class TaskManager:
             if run.info.status != "awaiting_confirm":
                 raise TaskConflict("这次运行不在等待确认状态")
             self._hold(run.info.group, CONFIRM + run.info.id, "确认")
+            # 占住组锁之后再比新旧，比完到生效之间才不会又有别的任务写进来
+            stale = self._stale_reason(run)
+            if stale:
+                self._release(run.info.group, CONFIRM + run.info.id)
+                raise TaskConflict(stale)
             run.info.status = "running"  # 防止重复确认
             run.info.message = "正在生效…"
         try:

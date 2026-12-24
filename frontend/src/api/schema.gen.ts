@@ -1662,8 +1662,6 @@ export interface components {
             folder_code: string;
             /** Coverage Level Raw */
             coverage_level_raw: string;
-            /** Sections Json */
-            sections_json: string;
             /** Target Low */
             target_low: number | null;
             /** Target High */
@@ -2071,6 +2069,8 @@ export interface components {
             cancel_requested: boolean;
             /** Expires At */
             expires_at?: string | null;
+            /** Stale */
+            stale?: string | null;
         };
         /** RunRequest */
         RunRequest: {

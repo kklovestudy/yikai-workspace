@@ -59,6 +59,7 @@ def make_registry(gates):
         "b1": TaskDef("b1", "B1", "other", gated("b1")),
         "w2": TaskDef("w2", "W2", "w", gated("w2")),  # 和 write 同组
         "write": TaskDef("write", "写数据集", "w", write, params={"warn": "", "value": ""}),
+        "write2": TaskDef("write2", "另一个写任务", "w", write, params={"warn": "", "value": ""}),  # 写同一张表
         "blocked": TaskDef("blocked", "阻断", "x", blocked),
         "boom": TaskDef("boom", "出错", "x", boom),
         "needs": TaskDef("needs", "要数据源", "x", blocked, requires=("board_xlsx",)),
@@ -750,3 +751,94 @@ def test_cancel_before_commit_stops_there(ws, bus, tmp_path):
     go.set()
     assert mgr.wait_idle()
     assert mgr.get(run.id).status == "cancelled" and not wrote
+
+
+# ---------------------------------------------------------------- 过时的暂存结果不能盖掉更新的数据
+def _text(m, ds="demo.sample"):
+    return (m.store().current_path(ds) / "data.txt").read_text(encoding="utf-8")
+
+
+def _newer(mgr, value="newer"):
+    """同组另一个任务在别人等待确认时跑完生效。"""
+    return wait_status(mgr, mgr.start("write2", {"value": value}).id, "succeeded")
+
+
+def test_之后有更新结果生效_旧的暂存结果不能再确认(mgr):
+    pending = awaiting(mgr)
+    assert mgr.get(pending.id).stale is None
+    newer = _newer(mgr)
+    with pytest.raises(TaskConflict, match="另一个写任务"):
+        mgr.confirm(pending.id)
+    assert _text(mgr) == "newer"
+    assert mgr.store().current_version("demo.sample") == newer.datasets[0].version
+    # 结果不能悄悄丢掉：还在等待确认，暂存版本还在，页面拿得到原因
+    r = mgr.get(pending.id)
+    assert r.status == "awaiting_confirm" and "另一个写任务" in r.stale
+    assert mgr.store().staged("demo.sample") == [pending.datasets[0].version]
+    assert next(x for x in mgr.runs() if x.id == pending.id).stale == r.stale
+    # 拒绝之后组锁要放掉
+    _newer(mgr, "third")
+    assert mgr.cancel(pending.id).status == "cancelled"
+    assert _text(mgr) == "third"
+
+
+def test_回滚掉较新的结果后_旧的暂存结果可以确认(mgr):
+    wait_status(mgr, mgr.start("write", {"value": "base"}).id, "succeeded")
+    pending = awaiting(mgr)
+    _newer(mgr)
+    assert mgr.get(pending.id).stale
+    with mgr.hold_group("w", "回滚"):
+        mgr.store().rollback("demo.sample")
+    assert mgr.get(pending.id).stale is None
+    assert mgr.confirm(pending.id).status == "succeeded"
+    assert _text(mgr) == "new"
+
+
+def test_先确认较新的那次_较早的那次不能再确认(mgr):
+    old = awaiting(mgr)
+    new = wait_status(mgr, mgr.start("write2", {"warn": "1", "value": "newer"}).id, "awaiting_confirm")
+    assert mgr.get(old.id).stale is None  # 较新的那次还没生效，这时确认旧的不会盖掉任何东西
+    assert mgr.confirm(new.id).status == "succeeded"
+    with pytest.raises(TaskConflict):
+        mgr.confirm(old.id)
+    assert _text(mgr) == "newer"
+
+
+def test_重启后恢复的旧暂存结果也不能盖掉新数据(ws, bus, gates, tmp_path):
+    reg = make_registry(gates)
+    m1 = make_mgr(ws, bus, reg, tmp_path / "logs")
+    pending = awaiting(m1)
+    _newer(m1)
+    m2 = make_mgr(ws, bus, reg, tmp_path / "logs")
+    with pytest.raises(TaskConflict):
+        m2.confirm(pending.id)
+    assert m2.get(pending.id).stale and _text(m2) == "newer"
+
+
+def test_多张表里只要一张已被更新_整批都不生效(ws, bus, tmp_path):
+    m = _batch_mgr(ws, bus, tmp_path)
+
+    def one(ctx):
+        sv = ctx.stage("demo.c")
+        (sv.path / "data.txt").write_text("c-new", encoding="utf-8")
+        ctx.finish(sv, rows=1)
+
+    m.registry["one"] = TaskDef("one", "只写一张", "g", one)
+    wait_status(m, m.start("batch", {"value": "v1"}).id, "succeeded")
+    pending = wait_status(m, m.start("batch", {"value": "v2", "warn": "1"}).id, "awaiting_confirm")
+    wait_status(m, m.start("one").id, "succeeded")
+    with pytest.raises(TaskConflict, match="只写一张"):
+        m.confirm(pending.id)
+    assert _values(m) == ["v1", "v1", "c-new"]
+
+
+def test_api_过时结果确认返回409并给出原因(client):
+    tasks = client.app.state.tasks
+    old = client.post("/api/tasks/write/run", json={"params": {"warn": True}}, headers=H).json()
+    wait_status(tasks, old["id"], "awaiting_confirm")
+    new = client.post("/api/tasks/write2/run", json={}, headers=H).json()
+    wait_status(tasks, new["id"], "succeeded")
+    r = client.post(f"/api/tasks/runs/{old['id']}/confirm", headers=H)
+    assert r.status_code == 409 and "另一个写任务" in r.json()["detail"]
+    listed = next(x for x in client.get("/api/tasks").json()["runs"] if x["id"] == old["id"])
+    assert listed["stale"] == r.json()["detail"] == client.get(f"/api/tasks/runs/{old['id']}").json()["stale"]

@@ -57,6 +57,12 @@ def empty_held() -> pd.DataFrame:
     return pd.DataFrame(columns=HELD_COLS).set_index("code").astype({"weight": float})
 
 
+def _check(held: pd.DataFrame, date: dt.date) -> None:
+    w = pd.to_numeric(held["weight"], errors="coerce")
+    if held.empty or held.index.has_duplicates or not (w > 0).all() or w.sum() > 1.0001:
+        raise ValueError(f"持仓记录 {date} 内容不对：没有股票、代码重复，或权重有误")
+
+
 class Ledger:
     """一个策略的调仓记录。"""
 
@@ -72,8 +78,7 @@ class Ledger:
         """某次调仓的持仓，index 为 code。"""
         d = pd.read_csv(self.folder / f"{date:%Y%m%d}.csv", dtype={"code": str, "name": str}, encoding="utf-8-sig")
         d = d[HELD_COLS].set_index("code")
-        if d.empty or d.index.has_duplicates or not (d["weight"] > 0).all() or d["weight"].sum() > 1.0001:
-            raise ValueError(f"持仓记录 {date} 内容不对：没有股票、代码重复，或权重有误")
+        _check(d, date)
         return d.astype({"weight": float})
 
     def before(self, date: dt.date) -> tuple[dt.date | None, pd.DataFrame]:
@@ -82,10 +87,11 @@ class Ledger:
         return (old[-1], self.at(old[-1])) if old else (None, empty_held())
 
     def save(self, date: dt.date, held: pd.DataFrame) -> bool:
-        """存一次调仓，已经有的不改写。返回这次是否写了。"""
+        """存一次调仓，已经有的不改写。返回这次是否写了。空的或权重有误的不写：写下就改不了，以后每次都读不出来。"""
         p = self.folder / f"{date:%Y%m%d}.csv"
         if p.exists():
             return False
+        _check(held, date)
         self.folder.mkdir(parents=True, exist_ok=True)
         ignore = self.root.parent.parent / ".gitignore"
         if not ignore.exists():  # 和评级快照一样不进工作区的 Git

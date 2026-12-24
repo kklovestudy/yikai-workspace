@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import threading
 from pathlib import Path
 
 import pandas as pd
@@ -16,13 +17,16 @@ import pandas as pd
 from workbench.modules.mkt import exright
 from workbench.modules.mkt.codes import parse
 from workbench.modules.mkt.currency import price_currency
-from workbench.modules.mkt.pipeline import DATA_FILE, _mkt_config, universe
+from workbench.modules.mkt.pipeline import DATA_FILE, _mkt_config, read_snapshot, universe
 from workbench.modules.mkt.timing import target_date, trading_days
 from workbench.modules.mkt.views import MktData
 from workbench.utils.fileio import atomic_write_text
 
 FILE = "config/pools/股票池.csv"
 COLS = ["code", "name", "market", "watchlist", "coverage", "coverage_level", "group"]  # 别的程序在读：新列只加在最后
+
+
+_export_lock = threading.Lock()
 
 
 class PoolError(Exception):
@@ -34,7 +38,7 @@ def _table(store, ds: str) -> pd.DataFrame | None:
     if not p:
         return None
     try:
-        return pd.read_parquet(p / DATA_FILE)
+        return read_snapshot(str(p / DATA_FILE))
     except Exception as e:
         raise PoolError(f"{ds} 读不出，股票池不完整：{str(e)[:120]}") from e
 
@@ -96,6 +100,11 @@ def _change(code: str, market: str, closes: list[tuple[str, float]]) -> tuple[fl
 
 def export(store, workspace: Path) -> bool:
     """写 股票池.csv；内容没变不写。返回是否写了。"""
+    with _export_lock:  # 读名单和写文件要连着做，否则先算好的旧名单可能后写、盖掉新的
+        return _export(store, workspace)
+
+
+def _export(store, workspace: Path) -> bool:
     buf = io.StringIO()
     w = csv.DictWriter(buf, COLS, lineterminator="\n")
     w.writeheader()

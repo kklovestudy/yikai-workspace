@@ -136,7 +136,7 @@ def build(con, p, out=None) -> dict:
     fin_cov = con.execute("select count(distinct code) from fin_latest where item='net_profit_parent' and period=?",
                           [fin_period]).fetchone()[0]
     qt = calc.quarterly_tracking(con, p)
-    ind = calc.industry_summary(m)
+    ind = calc.industry_summary(m, meta["haircut"])
     try:
         rev = pbroe.compute(con, p)
     except Exception as e:  # PB-ROE选股出错不影响工作台其他页
@@ -332,7 +332,8 @@ def build(con, p, out=None) -> dict:
             ("兑现率\n中位数", "兑现率中位数", PCT, 8), ("低估命中\n≥2家数", "低估命中≥2家数", INT, 9),
             ("兑现型\n家数", "兑现型(我的规则)家数", INT, 8)]
     Sheet(wb, "行业汇总", "2F5597").table(ind, spec, "行业汇总（申万一级）",
-                                      "合计 L/E3 只统计等比求解（geo）的公司：产业链/行业整体在定价多大的终局。",
+                                      "合计 L/E3 只统计等比求解（geo）的公司：产业链/行业整体在定价多大的终局。"
+                                      + (f"合计 E3 已乘一致预期统一折扣 {meta['haircut']}。" if meta["haircut"] != 1 else ""),
                                       cond=[("合计\nL/E3", _scale3("63BE7B", "FFEB84", "F8696B"))])
 
     # -------------------------------------------------------------- 兑现率明细

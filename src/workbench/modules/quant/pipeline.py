@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from workbench.calendar import expiry_notice
 from workbench.modules.fin.contract import DATA_FILE
 from workbench.modules.quant import cadence, fcf, pbroe, source
 from workbench.modules.quant.contract import INFO_FILE, PREFIX, SCHEMA_VERSION, compare, validate
@@ -28,7 +29,7 @@ TASK_TYPE = "quant.compute"
 STRATEGIES = (pbroe, fcf)
 OLD_SOURCE = "quant_strategies"
 OLD_FOLDERS = {pbroe.ID: "PB-ROE基本面选股", fcf.ID: "自由现金流指数"}
-EXTRAS = {pbroe.ID: ["季末净资产_补.csv"],
+EXTRAS = {pbroe.ID: ["季末净资产_补.csv", "其他权益工具_补.csv"],
           fcf.ID: ["成交额_*.csv", "营业利润_*.csv", "剔除_*.csv", "官方样本_*.csv"]}
 
 
@@ -82,6 +83,8 @@ def run_one(mod, con, ledger: cadence.Ledger, now: dt.datetime) -> tuple[dict[st
         source.check_reports(con, date)
     current = ledger.at(date) if done else None if kind == cadence.REBALANCE else prev
     r = mod.compute(mod.load(con, date, ledger.extra), date, prev, current)
+    if current is None and r["new"].empty:
+        raise DataMissing("该正式调仓了，但一只股票都没选出来，多半是数据不全；持仓记录没有动")
     if not days:
         warnings.append("工作区里没有调仓记录，确认后这份名单会成为起始持仓。如果以前调过仓，先别确认：把原来工作区的 "
                         f"{cadence.FOLDER} 文件夹拷过来，或在数据中心登记“量化策略目录”，再算一次")
@@ -118,6 +121,9 @@ def quant_compute(ctx) -> None:
     from workbench.tasks import TaskBlocked
 
     now = dt.datetime.now().astimezone()
+    notice = expiry_notice(now.date())  # 调仓日按交易日历算，表快用完时要说
+    if notice:
+        ctx.log(notice, "warn")
     old_root = ctx.source_path(OLD_SOURCE)
     done, failed = [], []
     try:
@@ -159,7 +165,7 @@ def quant_compute(ctx) -> None:
                            + (f"，观察 {n} 只" if (n := s.count("观察")) else ""),
                    extra={"label": info["name"], "source": {"logical_name": "finance_db"}, "columns": columns})
     ctx.set_summary("；".join([*(f"{s.info['name']} 行情 {s.info['data_date']}（{s.info['kind']}），入选 {s.selected} 只"
-                                for s, _ in done), *failed]))
+                                for s, _ in done), *failed, *([notice] if notice else [])]))
     ctx.progress(100, "完成")
 
 
@@ -176,5 +182,8 @@ def save_holdings(ctx) -> None:
             continue
         t = pd.read_parquet(ctx.store.current_path(PREFIX + mod.ID) / DATA_FILE)
         held = t[t["状态"] == "入选"].set_index("code")
-        if ledger.save(day, held):
-            ctx.log(f"已存下{mod.NAME} {day} 的调仓记录：{len(held)} 只")
+        try:
+            if ledger.save(day, held):
+                ctx.log(f"已存下{mod.NAME} {day} 的调仓记录：{len(held)} 只")
+        except ValueError as e:  # 一个策略存不下，不耽误另一个
+            ctx.log(f"{mod.NAME}：{e}", "warn")
