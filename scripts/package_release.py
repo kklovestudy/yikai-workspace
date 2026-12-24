@@ -205,9 +205,10 @@ def build_installer(zip_file: Path, out: Path, ver: str, cache: Path) -> Path:
     with zipfile.ZipFile(zip_file) as z:
         z.extractall(stage)
     name = ver.removeprefix("v")
-    run([iscc, "/Qp", f"/DAppVersion={name}", f"/DNumVersion={numeric_version(ver)}",
-         f"/DStage={stage / zip_file.stem}", f"/DOutDir={out.resolve()}", f"/DLangFile={lang}",
-         str(ROOT / "scripts/installer/workbench.iss")], ROOT)
+    # 不用 run()：编译出错时要在日志里看到 ISCC 自己的报错
+    subprocess.run([iscc, "/Qp", f"/DAppVersion={name}", f"/DNumVersion={numeric_version(ver)}",
+                    f"/DStage={stage / zip_file.stem}", f"/DOutDir={out.resolve()}", f"/DLangFile={lang}",
+                    str(ROOT / "scripts/installer/workbench.iss")], cwd=ROOT, check=True)
     return out / f"InvestWorkbench-Setup-{name}.exe"
 
 
