@@ -8,9 +8,9 @@ function Tag({ k, children }: { k: string; children: ReactNode }) {
   return <span className={`btag ${k}`}>{children}</span>;
 }
 
-export function Card({ k, v, s, alert, bar, go }: { k: string; v: ReactNode; s: ReactNode; alert?: boolean; bar?: number | null; go?: string }) {
+export function Card({ k, v, s, alert, bar, go, onGo }: { k: string; v: ReactNode; s: ReactNode; alert?: boolean; bar?: number | null; go?: string; onGo?: () => void }) {
   return (
-    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : undefined} onClick={(e) => { e.preventDefault(); if (go) focusPanel(go); }}>
+    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : onGo ? "#" : undefined} onClick={(e) => { e.preventDefault(); if (onGo) onGo(); else if (go) focusPanel(go); }}>
       <div className="k">{k}</div>
       <div className="v">{v}</div>
       {bar != null && !isNaN(bar) && <div className="pbar"><i style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>}

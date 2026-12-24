@@ -7,6 +7,7 @@ const PAGES: [string, string | RegExp][] = [
   ["/", "今天要看什么"],
   ["/board/overview", /数据截至/],
   ["/board/rotation", /数据截至/],
+  ["/board/chips", /数据截至/],
   ["/board/style", /数据截至/],
   ["/board/topic", /数据截至/],
   ["/screen?tab=low", /结果表生成/],
@@ -91,6 +92,21 @@ test("看板图表画出来了", async ({ page }) => {
   await page.goto(`${FULL}/#/board/overview`);
   await page.locator("#n0").scrollIntoViewIfNeeded(); // 图滚到附近才画
   await expect(page.locator(".bchart canvas").first()).toBeVisible();
+});
+
+test("筹码与周期页画出了罗盘、资金表和图", async ({ page }) => {
+  await page.goto(`${FULL}/#/board/chips`);
+  await expect(page.locator("#k0 svg circle")).toHaveCount(8);
+  await expect(page.locator("#k3 tbody tr").first()).toBeVisible();
+  for (const id of ["k1", "k4", "k12"]) {
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+    await expect(page.locator(`#${id} canvas`), id).toBeVisible();
+  }
+});
+
+test("风格页最前面是当前风格判定", async ({ page }) => {
+  await page.goto(`${FULL}/#/board/style`);
+  await expect(page.locator("#f0 .k0head b")).toBeVisible();
 });
 
 test("核心结论在看板最前面，点一条跳到对应的图", async ({ page }) => {

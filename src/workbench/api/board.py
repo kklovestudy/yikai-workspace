@@ -1,6 +1,6 @@
 """A股看板接口（技术设计 8）：只读 board.* 数据集的当前版本，时间窗在前端裁剪。
 
-- GET /api/board：4 个分页的版本与数据日期，加总览页算好的关键信号和现算的核心结论（首页驾驶舱也用它）；
+- GET /api/board：各分页的版本与数据日期，加总览页算好的关键信号和现算的核心结论（首页驾驶舱也用它）；
 - GET /api/board/{page}：一个分页的全部序列（按序列 ID 给出日期和数值两列）、表格和图表元数据。
 """
 
@@ -18,7 +18,7 @@ from workbench.datasets import DatasetStore
 from workbench.modules.board.catalog import PAGE_LABELS
 from workbench.modules.board.findings import Findings
 from workbench.modules.board.findings import compute as compute_findings
-from workbench.modules.board.pages import PAGE_IDS, read_page, to_legacy
+from workbench.modules.board.pages import ALL_PAGE_IDS, PAGE_IDS, read_page, to_legacy
 
 router = APIRouter(prefix="/api/board")
 
@@ -70,11 +70,12 @@ def board_index(tasks: TasksDep) -> BoardIndex:
     store = tasks.store()
     pages, signals, source = [], None, None
     folders: list[str] = []
-    for pid in PAGE_IDS:
+    for pid in ALL_PAGE_IDS:
         path, m = _current(store, pid)
         info = PageInfo(id=pid, key=_key(pid), label=PAGE_LABELS[pid])
         if path and m:
-            folders.append(str(path))
+            if pid in PAGE_IDS:
+                folders.append(str(path))
             info.version, info.data_date = m.version, m.data_date
             info.created_at, info.quality = m.created_at, m.quality
             if pid == "board.overview":
@@ -98,7 +99,7 @@ def board_index(tasks: TasksDep) -> BoardIndex:
 @router.get("/{page}")
 def board_page(page: str, tasks: TasksDep) -> dict:
     pid = page if page.startswith("board.") else f"board.{page}"
-    if pid not in PAGE_IDS:
+    if pid not in ALL_PAGE_IDS:
         raise HTTPException(404, f"没有这个看板分页：{page}")
     path, m = _current(tasks.store(), pid)
     if not path or not m:
