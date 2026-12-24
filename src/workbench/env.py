@@ -26,6 +26,7 @@ _HEADER = (
     "# 本机环境配置（只属于这台电脑，不要复制到别的电脑）\n"
     "# workspace：当前工作区目录；sources：数据源逻辑名 → 本机路径；port：默认端口\n"
     "# assistant_allow：允许 AI 工具读取的内容，默认空（见 docs/tech/投研助手.md）\n"
+    "# assistant_update：允许 AI 工具触发行情取数和知识库扫描，默认关\n"
 )
 
 
@@ -52,6 +53,8 @@ class EnvConfig(BaseModel):
     sources: dict[str, str] = Field(default_factory=dict)
     # 投研助手可以外发的范围，默认全关（modules/assistant/scope.py）。用列表而不是枚举，写错名字不影响启动
     assistant_allow: list[str] = Field(default_factory=list)
+    # 能不能让 AI 工具触发本机更新（modules/assistant/update.py），和外发范围是两回事
+    assistant_update: bool = False
 
 
 class EnvError(Exception):

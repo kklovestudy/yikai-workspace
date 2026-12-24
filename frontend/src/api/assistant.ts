@@ -15,7 +15,7 @@ export function useAssistant() {
 export function useSaveAssistant() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (open: string[]) => api.put<AssistantView>("/api/assistant", { open }),
+    mutationFn: (body: { open?: string[]; update?: boolean }) => api.put<AssistantView>("/api/assistant", body),
     onSuccess: (v) => qc.setQueryData(KEY, v),
     onError: () => void qc.invalidateQueries({ queryKey: KEY }),
   });

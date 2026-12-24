@@ -6,6 +6,8 @@
   都多一份快照。
 - 解析缓存放本机环境目录（可重建，不复制），全量重扫忽略缓存。
 - 某个库读不到时沿用它上次编目的数据，并在扫描摘要和知识库页写明；全部读不到时任务失败、数据不变。
+- kb.meta 另带 files.json：每个笔记文件的修改时间和第一次看到这次改动的扫描时间，供投研助手回答
+  “某时间以来改了什么”。同步盘带过来的文件修改时间可能很旧，所以两个时间都记。
 - 只读库，不改库里的任何文件。
 """
 
@@ -29,6 +31,7 @@ from workbench.utils.fileio import atomic_write_text
 TASK_TYPE = "kb.scan"
 DATA_FILE = "data.parquet"
 META_FILE = "meta.json"
+FILES_FILE = "files.json"
 DATASETS = {
     "kb.company_profile": "公司档案（一页纸）",
     "kb.marginal_change": "边际变化",
@@ -72,6 +75,31 @@ def current_meta(store) -> dict | None:
         return None
 
 
+def current_files(store) -> list[dict] | None:
+    """上次扫描记下的笔记文件；旧版本扫描的结果没有这份记录时是 None。"""
+    p = store.current_path("kb.meta") if store else None
+    if not p:
+        return None
+    try:
+        return json.loads((p / FILES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def stamp_files(files: list[dict], prev: dict | None, old: list[dict] | None, kept: list[str], now: str) -> list[dict]:
+    """给这次读到的文件记上 seen_at：和上次比有变化或新出现的记成现在。
+    没有上次记录、或整个库是新登记的，seen_at 留空，只按文件修改时间算。读不到的库沿用上次的记录。"""
+    known = {(f["vault"], f["folder"], f["kind"]): f for f in old or []}
+    libs = {v["lib"] for v in (prev or {}).get("vaults", [])}
+    for f in files:
+        o = known.get((f["vault"], f["folder"], f["kind"]))
+        if o and (o["size"], o["mtime_ns"]) == (f["size"], f["mtime_ns"]):
+            f["seen_at"] = o.get("seen_at")
+        else:
+            f["seen_at"] = now if old is not None and f["vault"] in libs else None
+    return files + [f for f in old or [] if f["vault"] in kept]
+
+
 def _cache_path(workspace_id: str | None) -> Path | None:
     if not workspace_id:
         return None
@@ -98,8 +126,8 @@ def _master(store):
     return pd.read_parquet(p / DATA_FILE)
 
 
-def keep_unreadable(res: CatalogResult, store, prev: dict | None) -> list[str]:
-    """读不到的库沿用上次编目的数据，返回沿用说明（就地改 res）。
+def keep_unreadable(res: CatalogResult, store, prev: dict | None) -> tuple[list[str], list[str]]:
+    """读不到的库沿用上次编目的数据，返回 (沿用说明, 沿用的库名)（就地改 res）。
 
     库断开（网盘没挂载、移动硬盘没插）时扫描结果里没有它的公司，直接生效会让这些公司从评级表、覆盖池和
     自动取数范围里无声消失。目录还在、但一个公司目录都没有，而上次有，也按读不到处理（网盘没同步下来）。
@@ -124,7 +152,7 @@ def keep_unreadable(res: CatalogResult, store, prev: dict | None) -> list[str]:
         keep.append(v["lib"])
         notes.append(f"{v['lib']}库读不到，沿用上次的 {n} 家公司")
     if not keep:
-        return notes
+        return notes, keep
     for attr, ds in (("companies", "kb.company_profile"), ("changes", "kb.marginal_change"),
                      ("catalysts", "kb.catalysts"), ("pending", "kb.pending")):
         p = store.current_path(ds)
@@ -136,7 +164,7 @@ def keep_unreadable(res: CatalogResult, store, prev: dict | None) -> list[str]:
         if len(old_rows):
             setattr(res, attr, pd.concat([new, old_rows], ignore_index=True) if len(new) else old_rows)
     res.summary.update(counts(res.companies, res.changes, res.catalysts, res.pending))
-    return notes
+    return notes, keep
 
 
 def compute_fingerprint(vaults: list[Vault], settings: KbSettings, store) -> str:
@@ -182,7 +210,8 @@ def kb_scan(ctx) -> None:
     ctx.log(f"解析 {res.parsed} 个文件，沿用缓存 {res.reused} 个")
     if all(v["error"] for v in res.summary["vaults"]):
         raise TaskBlocked("登记的 Obsidian 库都打不开，编目没有更新", [f"{v['lib']}：{v['error']}" for v in res.summary["vaults"]])
-    kept = keep_unreadable(res, store, prev)
+    kept, kept_libs = keep_unreadable(res, store, prev)
+    files = stamp_files(res.files, prev, current_files(store), kept_libs, res.summary["scanned_at"])
     if len(kept) == len(vaults):
         raise TaskBlocked("登记的 Obsidian 库都读不到内容，编目没有更新，当前数据不变", kept)
     for n in kept:
@@ -206,6 +235,7 @@ def kb_scan(ctx) -> None:
     meta = {**res.summary, "fingerprint": fp}
     sv = ctx.stage("kb.meta")
     atomic_write_text(sv.path / META_FILE, json.dumps(meta, ensure_ascii=False, indent=2))
+    atomic_write_text(sv.path / FILES_FILE, json.dumps(files, ensure_ascii=False))
     ctx.finish(sv, rows=len(vaults), data_date=date, summary="知识库扫描摘要",
                extra={"label": DATASETS["kb.meta"], "source": source})
     if cpath:

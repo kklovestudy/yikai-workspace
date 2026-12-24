@@ -12,7 +12,7 @@ export function ConnectPanel() {
         {data && <span className={`pill ${n ? "t" : "b"}`}>{n ? `已开放 ${n} 类内容` : "没有开放内容"}</span>}
       </div>
       <small className="muted">
-        让 Codex、WorkBuddy、Pi、Claude 等支持 MCP 的工具查询你的研究笔记和公告，只能读，不能改。工作台不用一直开着。
+        让 Codex、WorkBuddy、Pi、Claude 等支持 MCP 的工具查询你的研究笔记和公告，不能改你的笔记和财务数据库。工作台不用一直开着。
       </small>
       {error && <div className="banner err"><span>{(error as Error).message}</span></div>}
       {!data && !error && <small className="muted">读取中…</small>}
@@ -25,6 +25,7 @@ export function ConnectPanel() {
 function Scopes({ v }: { v: AssistantView }) {
   const save = useSaveAssistant();
   const open = v.scopes.filter((s) => s.open).map((s) => s.key);
+  const setScope = (key: string, on: boolean) => save.mutate({ open: on ? [...open, key] : open.filter((k) => k !== key) });
   return (
     <>
       <b>1 · 选择开放哪些内容</b>
@@ -35,10 +36,16 @@ function Scopes({ v }: { v: AssistantView }) {
       {v.scopes.map((s) => (
         <label key={s.key}>
           <input type="checkbox" checked={s.open} disabled={save.isPending}
-            onChange={(e) => save.mutate(e.target.checked ? [...open, s.key] : open.filter((k) => k !== s.key))} />{" "}
+            onChange={(e) => setScope(s.key, e.target.checked)} />{" "}
           {s.label}
         </label>
       ))}
+      <label>
+        <input type="checkbox" checked={v.update.open} disabled={save.isPending}
+          onChange={(e) => save.mutate({ update: e.target.checked })} />{" "}
+        {v.update.label}
+      </label>
+      <small className="muted">可以在 AI 工具里设定时任务调用它。只更新本机数据；工作台没开时会在后台启动，没打开页面的话空闲 10 分钟后自己退出。</small>
       <small className="muted">对所有连接的工具同时生效，取消勾选后马上停止提供。每次查询记在 <span className="path">{v.log}</span>，不含内容。</small>
     </>
   );

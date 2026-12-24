@@ -10,6 +10,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 
 from workbench.env import env_dir
 from workbench.utils.fileio import atomic_write_text
@@ -25,6 +26,28 @@ def lock_file() -> Path:
 
 class LockUnreadable(RuntimeError):
     """锁文件在，但读不出来（多半被杀毒软件短暂占用）：不知道有没有实例在跑，不能当成没有。"""
+
+
+def acquire_instance_lock() -> IO[bytes] | None:
+    """后端进程整个生命周期持有，保证只有一个进程在写数据；被别的进程占着就返回 None。
+
+    进程退出（包括被强杀）系统自动放掉，不会像锁文件那样残留。关闭返回的文件即放锁。"""
+    env_dir().mkdir(parents=True, exist_ok=True)
+    f = open(env_dir() / "instance.lock", "a+b")  # noqa: SIM115
+    try:
+        f.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 
 def read_lock() -> dict | None:
@@ -44,7 +67,7 @@ def read_lock() -> dict | None:
     return None
 
 
-def write_lock(port: int, token: str | None = None) -> None:
+def write_lock(port: int, token: str | None = None, headless: bool = False) -> None:
     """token 只写进本机用户目录下的锁文件，供 `python -m workbench stop` 走优雅停机；
     网页拿不到这个文件，所以不削弱第 11 节的令牌防护。"""
     f = lock_file()
@@ -59,6 +82,8 @@ def write_lock(port: int, token: str | None = None) -> None:
         payload["launcher_pid"] = os.getppid()
     if token:
         payload["token"] = token
+    if headless:
+        payload["headless"] = True  # AI 工具用的后台实例，用户打开工作台时换成正常实例
     atomic_write_text(f, json.dumps(payload))
 
 

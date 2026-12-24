@@ -434,23 +434,7 @@ class TaskManager:
 
     def _history(self, limit: int) -> list[RunInfo]:
         logs = self._current_logs()
-        if not logs:
-            return []
-        files = sorted(logs.glob("tasks-*.jsonl"), reverse=True)[:2]
-        out: list[RunInfo] = []
-        for f in files:
-            try:
-                lines = f.read_text(encoding="utf-8").splitlines()
-            except OSError:
-                continue
-            for line in reversed(lines):
-                try:
-                    out.append(RunInfo.model_validate_json(line))
-                except ValueError:
-                    continue
-                if len(out) >= limit:
-                    return out
-        return out
+        return read_history(logs, limit) if logs else []
 
     def _current_logs(self) -> Path | None:
         ws = self._workspace()
@@ -640,6 +624,11 @@ class TaskManager:
                 r.thread.join(max(0.0, deadline - time.monotonic()))
                 ok = ok and not r.thread.is_alive()
         return ok
+
+    def busy(self) -> bool:
+        """有任务在排队或运行，或者正在确认、回滚。等待确认的不算：重启后能恢复。"""
+        with self._lock:
+            return bool(self._holds) or any(r.info.status in ("queued", "running") for r in self._runs.values())
 
     def wait_idle(self, timeout: float = 10.0) -> bool:
         """测试与停机用：等所有排队和运行中的任务结束。"""
@@ -868,6 +857,24 @@ class TaskManager:
         with self._lock:
             data = run.info.model_dump()
         self.bus.publish("run", data)
+
+
+def read_history(logs: Path, limit: int) -> list[RunInfo]:
+    """本月和上月的运行历史，新的在前。只读文件，工作台没在运行时也能查。"""
+    out: list[RunInfo] = []
+    for f in sorted(logs.glob("tasks-*.jsonl"), reverse=True)[:2]:
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                out.append(RunInfo.model_validate_json(line))
+            except ValueError:
+                continue
+            if len(out) >= limit:
+                return out
+    return out
 
 
 def _new_run_id() -> str:

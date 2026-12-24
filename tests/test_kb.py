@@ -514,3 +514,19 @@ def test_watch_check_once(vault: Path, tmp_path: Path, monkeypatch):
         if kbg["can_rollback"]:
             r = c.post("/api/datasets/groups/kb/rollback", headers=H).json()
             assert set(r["rolled_back"]) == set(kbg["last_ids"])
+
+
+def test_watch_does_not_repeat_a_failing_scan(two_vaults):
+    """本机的库删空了（目录还在）：扫描会失败，定时比对不能每 10 分钟再失败一次。"""
+    from workbench.modules.kb.watch import check_once
+
+    c = two_vaults
+    for p in (c.other, c.other.parent / "食饮库"):
+        p.rename(p.with_name(p.name + "_移走"))
+        p.mkdir()
+    state, tasks = c.app.state.wb, c.app.state.tasks
+    tried: set[str] = set()
+    assert check_once(state, tasks, tried) == "started"
+    assert tasks.wait_idle()
+    assert check_once(state, tasks, tried) == "waiting"
+    assert _companies(c) == {"甲公司", "丁公司", "己公司"}
