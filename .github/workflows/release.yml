@@ -43,5 +43,8 @@ jobs:
           fi
           tag=$(python scripts/package_release.py --next-tag)
           python scripts/package_release.py --version "$tag" --installer
-          gh release create "$tag" "output/InvestWorkbench-Setup-${tag#v}.exe" "output/invest-workbench-$tag.zip" \
+          # "#" 后面是发布页上显示的中文说明；附件文件名本身不能用中文
+          gh release create "$tag" \
+            "output/Investment-Research-Workbench-Setup-${tag#v}.exe#投研工作台安装程序（Windows，双击安装或更新）" \
+            "output/invest-workbench-$tag.zip#投研工作台压缩包（备用，解压后双击 start.bat）" \
             --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes

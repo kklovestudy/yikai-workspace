@@ -8,7 +8,7 @@
 合并到 main 后，.github/workflows/release.yml 也用它自动打标签、出包（--next-tag 算标签，--version 指定版本）。
 
 加 --installer（只能在装了 Inno Setup 的 Windows 上）再从同一个 zip 做安装程序
-InvestWorkbench-Setup-<版本>.exe，脚本在 scripts/installer/workbench.iss。
+Investment-Research-Workbench-Setup-<版本>.exe，脚本在 scripts/installer/workbench.iss。
 
 产物：output/invest-workbench-<版本>.zip，解压后双击 start.bat 即可，全程不联网：
 uv.exe、Python 和 Windows 版依赖（wheels/）都在包里。使用机不需要 Node.js、Git 或 gh。
@@ -209,7 +209,7 @@ def build_installer(zip_file: Path, out: Path, ver: str, cache: Path) -> Path:
     subprocess.run([iscc, "/Qp", f"/DAppVersion={name}", f"/DNumVersion={numeric_version(ver)}",
                     f"/DStage={stage / zip_file.stem}", f"/DOutDir={out.resolve()}", f"/DLangFile={lang}",
                     str(ROOT / "scripts/installer/workbench.iss")], cwd=ROOT, check=True)
-    return out / f"InvestWorkbench-Setup-{name}.exe"
+    return out / f"Investment-Research-Workbench-Setup-{name}.exe"
 
 
 def main() -> int:

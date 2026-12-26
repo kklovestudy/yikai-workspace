@@ -175,4 +175,4 @@ jobs:
         run: uv run python scripts/package_release.py --version v0.0.1 --installer
       - name: Install, upgrade, uninstall
         shell: pwsh
-        run: ./scripts/installer/test_installer.ps1 -Setup output/InvestWorkbench-Setup-0.0.1.exe -Zip output/invest-workbench-v0.0.1.zip
+        run: ./scripts/installer/test_installer.ps1 -Setup output/Investment-Research-Workbench-Setup-0.0.1.exe -Zip output/invest-workbench-v0.0.1.zip
