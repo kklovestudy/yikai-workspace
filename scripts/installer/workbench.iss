@@ -9,6 +9,8 @@ AppName=投研工作台
 AppVersion={#AppVersion}
 AppVerName=投研工作台 {#AppVersion}
 VersionInfoVersion={#NumVersion}
+VersionInfoDescription=投研工作台安装程序
+VersionInfoProductName=投研工作台
 ; 位置固定：AI 工具里的接口配置写着这个目录下的 python，挪了就要重新配置
 DefaultDirName={localappdata}\Programs\InvestWorkbench
 PrivilegesRequired=lowest
@@ -21,7 +23,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; 占用由下面的代码处理：不强行关掉别人的 AI 工具
 CloseApplications=no
 OutputDir={#OutDir}
-OutputBaseFilename=InvestWorkbench-Setup-{#AppVersion}
+; 下载到的文件名要看得出是什么软件。GitHub 会删掉附件名里的中文，所以用英文；AppId 和安装位置不随它变
+OutputBaseFilename=Investment-Research-Workbench-Setup-{#AppVersion}
 SetupIconFile={#Stage}\src\workbench\resources\workbench.ico
 UninstallDisplayIcon={app}\src\workbench\resources\workbench.ico
 Compression=lzma2
