@@ -4,17 +4,19 @@
 :root[data-theme="dark"] { --hot-bg: #43292a; --hot-ink: #f3b4ae; --warm-bg: #3f3621; --warm-ink: #e8d092; --cool-bg: #1c3f31; --cool-ink: #a5dfc4;
   --stop-bg: #1d3448; --stop-ink: #a8c8e8; --hlt-bg: #3d3519; }
 
-.btabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; position: sticky; top: 0; z-index: 10; background: var(--bg); height: 34px; overflow: hidden; }
-.btabs a { padding: 5px 13px; color: var(--soft); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.btabs a.on { color: var(--teal); border-bottom-color: var(--teal); font-weight: 700; }
-.anchors { display: flex; gap: 14px; font-size: 12px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; position: sticky; top: 34px; z-index: 9; background: var(--bg); padding: 5px 13px; margin-top: -10px; border-bottom: 1px solid var(--line); }
+.btabs { display: flex; gap: 2px; flex-wrap: wrap; position: sticky; top: var(--top-h); z-index: 10; background: var(--bg); height: 40px; overflow: hidden; padding: 4px 0; margin-bottom: -6px; }
+.btabs a { display: flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+.btabs a:hover { background: var(--fill); text-decoration: none; }
+.btabs a.on { background: var(--solid); color: var(--on-accent); font-weight: 600; }
+.anchors { flex: none; display: flex; gap: 14px; font-size: 12px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; position: sticky; top: calc(var(--top-h) + 40px); z-index: 9; background: var(--bg); padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .anchors::-webkit-scrollbar { display: none; }
-.anchors a { color: var(--soft); }
-.bpanel { display: flex; flex-direction: column; gap: 8px; scroll-margin-top: 74px; }
-.bpanel h2 { font-size: 16px; border-bottom: 1px solid var(--rule); padding-bottom: 5px; }
-.bhead { scroll-margin-top: 74px; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.anchors a { flex: none; color: var(--soft); }
+/* 每张图和它的说明是一组；.page 的 scroll-padding 已经让开顶栏，这里只让开分页和锚点两行 */
+.bpanel { display: flex; flex-direction: column; gap: 8px; scroll-margin-top: 84px; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--lift); padding: 16px 18px; }
+.bpanel h2 { font-size: 16px; }
+.bhead { scroll-margin-top: 84px; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .bhead p { margin: 0; color: var(--soft); font-size: 13px; }
-.bgrid2 { display: grid; gap: 28px 40px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
+.bgrid2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
 .desc { font-size: 13px; color: var(--soft); }
 .desc b { color: var(--ink); }
 .desc.sub { font-size: 12px; }
@@ -35,9 +37,10 @@ details.doc > div { padding: 6px 0 2px; }
 .delta { font-size: 12px; margin-left: 6px; font-weight: 400; }
 .delta.up { color: var(--c4); } .delta.down { color: var(--amber); }
 
-.thermo { display: flex; flex-direction: column; gap: 8px; }
+.thermo { display: flex; flex-direction: column; gap: 8px; flex: none; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--lift); padding: 16px 18px; }
+.card .thermo { background: transparent; box-shadow: none; padding: 0; }
 .thermo .tt { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.thermo .tt > b { font: 700 17px var(--font-serif); color: var(--teal); }
+.thermo .tt > b { font-size: 15px; font-weight: 600; color: var(--title); }
 .thermo .tv { font: 600 28px var(--font-big); }
 .thermo .tbar { position: relative; height: 4px; background: linear-gradient(90deg, var(--dn), var(--line) 50%, var(--up)); margin: 4px 0; }
 .thermo .tbar i { position: absolute; top: -5px; width: 2px; height: 14px; background: var(--ink); }
@@ -57,7 +60,7 @@ details.doc > div { padding: 6px 0 2px; }
 
 .btable { overflow: auto; max-height: 560px; }
 table.lb { border-collapse: collapse; font-size: 12.5px; width: 100%; white-space: nowrap; }
-table.lb th { position: sticky; top: 0; background: var(--panel); font-weight: 400; color: var(--faint); padding: 5px 8px; text-align: right; cursor: pointer; border-bottom: 1px solid var(--rule); }
+table.lb th { position: sticky; top: 0; background: var(--panel); font-weight: 500; color: var(--faint); padding: 5px 8px; text-align: right; cursor: pointer; border-bottom: 1px solid var(--rule); }
 table.lb td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--row-line); }
 table.lb .c { text-align: center; }
 table.lb td.hot { background: var(--hot-bg); color: var(--hot-ink); }
@@ -68,7 +71,8 @@ table.lb .hlt { background: var(--hlt-bg); }
 table.lb tr:hover td { background-color: var(--row-hover); }
 
 /* 核心结论 */
-.findings { display: flex; flex-direction: column; gap: 12px; }
+.findings { display: flex; flex-direction: column; gap: 12px; flex: none; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--lift); padding: 16px 18px; }
+.card .findings { background: transparent; box-shadow: none; padding: 0; }
 .findings.compact .fcols { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .findings.compact { margin-bottom: 0; }
 .findings .fh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13px; color: var(--soft); }
@@ -108,7 +112,7 @@ table.frules th, table.frules td { text-align: left; }
 .kbox svg .sn { font-size: 12px; font-weight: 700; }
 .kbox svg g { cursor: pointer; }
 .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; margin: 8px 0; }
-.stages button { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; text-align: left; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 8px 10px; border-radius: var(--r-card); cursor: pointer; }
+.stages button { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; text-align: left; font-size: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: none; color: var(--ink); padding: 8px 10px; border-radius: 10px; cursor: pointer; }
 .stages button.on { border-color: var(--ink); }
 .stages span { grid-column: 1 / 3; }
 .stages i { height: 5px; background: var(--chip); border-radius: 9px; overflow: hidden; }
@@ -135,12 +139,12 @@ table.frules th, table.frules td { text-align: left; }
 .btable.free { max-height: none; }
 table.kt { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 table.kt th, table.kt td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-table.kt thead th { background: var(--panel); font-weight: 400; color: var(--faint); border-bottom-color: var(--rule); position: sticky; top: 0; z-index: 2; }
+table.kt thead th { background: var(--panel); font-weight: 500; color: var(--faint); border-bottom-color: var(--rule); position: sticky; top: 0; z-index: 2; }
 table.kt .r { text-align: right; font-variant-numeric: tabular-nums; }
 table.kt .nt { white-space: normal; color: var(--soft); min-width: 180px; }
 table.kt td.hot { background: var(--hot-bg); color: var(--hot-ink); }
 table.kt td.cool { background: var(--stop-bg); color: var(--stop-ink); }
 table.kt tr.ck { cursor: pointer; }
 table.kt tr.ck:hover td { background-color: var(--row-hover); }
-table.kt td button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; font-weight: 600; padding: 0; }
+table.kt td button { font: inherit; color: inherit; background: none; border: 0; box-shadow: none; min-height: 0; cursor: pointer; font-weight: 600; padding: 0; }
 table.kt td.lst { background: var(--head); }

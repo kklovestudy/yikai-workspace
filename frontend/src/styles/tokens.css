@@ -1,68 +1,69 @@
 /*
- * 设计变量。研报风格：浅色（白纸、墨色字、藏青做唯一强调色）是默认，深色版式相同，见决策记录。
+ * 设计变量。按苹果人机界面指南的布局规范：浅灰底上用白色圆角分组装相关内容，控件（侧栏、顶栏）半透明浮在内容之上，
+ * 系统黑体、蓝色做唯一强调色。浅色是默认，深色版式相同，见决策记录。
  * 不用 light-dark()、color-mix()：构建目标是 Chrome 87。
  * 四组颜色不混用：--teal 交互主色，--up/--dn 红涨绿跌，--claret/--amber/--ok 状态，--c1~--c7 图表分类（多序列不用红绿）。
- * 版面不用卡片：--panel 和 --bg 同色，分层靠字号和细线（--rule 小节线，--bar 页头藏青线，--line 版面分隔，--row-line 表格行线）。
+ * 间距按 4 的倍数走；页面左右留白用 --page-x，顶栏高度用 --top-h（吸顶的东西都要让开它）。
  */
-/* 标题衬线字随程序带（Noto Serif SC 的常用字子集，OFL，见 public/fonts/），换电脑版式不变。
-   子集里没有的生僻字由后面的系统字体补；重新生成用 scripts/make_font_subset.py。 */
-@font-face { font-family: "WB Serif SC"; src: url("/fonts/serif-sc-subset.woff2") format("woff2"); font-weight: 700 900; font-display: swap; }
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #ffffff; --panel: #ffffff; --side: #ffffff; --head: #f4f5f7; --fly: #ffffff;
-  --ink: #14181f; --title: #0d1219; --soft: #6a7280; --faint: #8a919d;
-  --line: #e6e8ec; --row-line: #eceef1; --ctl: #cfd3da; --rule: #14181f; --bar: #0b2a55;
-  --shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
-  --teal: #0b2a55; --deep: #081f40; --link: #0b2a55; --hl: rgba(11, 42, 85, 0.07);
-  --claret: #c0262c; --amber: #a4560b; --blue: #0b2a55; --ok: #0a7d55;
-  --up: #c0262c; --dn: #0a7d55; --chip: #eef0f3; --navy: #7f9cc4; --plum: #6a7280;
-  --c1: #0b2a55; --c2: #b87400; --c3: #7355c4; --c4: #0d8478; --c5: #b8437c; --c6: #9fb2cf; --c7: #7f8c9b;
-  --tint-claret: rgba(192, 38, 44, 0.08);
-  --tint-amber: rgba(164, 86, 11, 0.1);
-  --tint-blue: rgba(11, 42, 85, 0.06);
-  --tint-up: rgba(192, 38, 44, 0.1);
-  --tint-dn: rgba(10, 125, 85, 0.12);
-  --databar: rgba(11, 42, 85, 0.1);
-  --nav-on: #f4f5f7;
-  --row-hover: #f6f7f9;
-  --row-sel: #eef2f8;
+  --bg: #f5f5f7; --panel: #ffffff; --head: #ececef; --fly: #ffffff;
+  --side: rgba(236, 236, 240, 0.72); --bar-bg: rgba(245, 245, 247, 0.78);
+  --fill: rgba(118, 118, 128, 0.12); --fill-on: #ffffff;
+  --ink: #1d1d1f; --title: #1d1d1f; --soft: #62626a; --faint: #7c7c83;
+  --line: rgba(0, 0, 0, 0.09); --row-line: rgba(0, 0, 0, 0.065); --ctl: rgba(0, 0, 0, 0.14); --rule: rgba(0, 0, 0, 0.14);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
+  --lift: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  --teal: #0066cc; --deep: #0055aa; --link: #0066cc; --hl: rgba(0, 113, 227, 0.1);
+  --claret: #d01c22; --amber: #9a5300; --blue: #0066cc; --ok: #1d7a37;
+  --up: #d01c22; --dn: #1d7a37; --chip: #ececef; --navy: #8bb8e8; --plum: #62626a;
+  --c1: #0066cc; --c2: #b87400; --c3: #7355c4; --c4: #0d8478; --c5: #b8437c; --c6: #9fc2ea; --c7: #7f8c9b;
+  --tint-claret: rgba(208, 28, 34, 0.08);
+  --tint-amber: rgba(154, 83, 0, 0.09);
+  --tint-blue: rgba(0, 102, 204, 0.07);
+  --tint-up: rgba(208, 28, 34, 0.1);
+  --tint-dn: rgba(29, 122, 55, 0.12);
+  --databar: rgba(0, 113, 227, 0.12);
+  --row-hover: #f5f5f7;
+  --row-sel: #e3effc;
   /* 主色底上的文字 */
   --on-accent: #ffffff;
-  --solid: var(--teal);
-  --quote: #f6f7f9;
-  /* 标题用宋体，只在品牌名、页面标题和小节标题；正文和表格用黑体；大数字单独一套 */
-  --font-serif: "WB Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
-  --font-body: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  --font-big: "Segoe UI Variable Display", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --solid: #0071e3;
+  --quote: #f5f5f7;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-big: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-num: var(--font-body);
-  --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
-  --r-ctl: 2px; --r-card: 2px; --r-fly: 6px;
+  --font-mono: "SF Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
+  --r-ctl: 7px; --r-card: 12px; --r-fly: 14px;
+  --page-x: 28px; --top-h: 52px;
   --row-h: 28px; --row-fs: 12.5px;
 }
 :root[data-density="cozy"] { --row-h: 34px; --row-fs: 13.5px; }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111317; --panel: #111317; --side: #111317; --head: #1c2027; --fly: #1f242d;
-  --ink: #e8ebf0; --title: #f4f6fa; --soft: #9aa4b2; --faint: #7d8898;
-  --line: rgba(255, 255, 255, 0.11); --row-line: rgba(255, 255, 255, 0.07); --ctl: rgba(255, 255, 255, 0.18);
-  --rule: rgba(255, 255, 255, 0.5); --bar: #8ab4f0;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-  --teal: #8ab4f0; --deep: #a9c8f5; --link: #8ab4f0; --hl: rgba(138, 180, 240, 0.14);
-  --claret: #f87171; --amber: #e8a04a; --blue: #8ab4f0; --ok: #34d399;
-  --up: #f25c54; --dn: #2ecc8f; --chip: #272c36; --navy: #50688f; --plum: #9aa4b2;
-  --c1: #8ab4f0; --c2: #c98a1b; --c3: #9a7fe0; --c4: #1fa597; --c5: #d46a9f; --c6: #50688f; --c7: #7f8c9b;
-  --tint-claret: rgba(248, 113, 113, 0.13);
-  --tint-amber: rgba(232, 160, 74, 0.13);
-  --tint-blue: rgba(138, 180, 240, 0.12);
-  --tint-up: rgba(242, 92, 84, 0.16);
-  --tint-dn: rgba(46, 204, 143, 0.15);
-  --databar: rgba(138, 180, 240, 0.2);
-  --nav-on: #1c2027;
-  --row-hover: #1a1e25;
-  --row-sel: #1d2b40;
-  /* 深色主色偏亮，上面用深色字保证对比度 */
-  --on-accent: #08121f;
-  --quote: #1c2027;
+  --bg: #161618; --panel: #222225; --head: #313135; --fly: #2c2c30;
+  --side: rgba(36, 36, 39, 0.72); --bar-bg: rgba(22, 22, 24, 0.78);
+  --fill: rgba(118, 118, 128, 0.24); --fill-on: #55555b;
+  --ink: #ececf0; --title: #f5f5f7; --soft: #a8a8ae; --faint: #8e8e95;
+  --line: rgba(255, 255, 255, 0.11); --row-line: rgba(255, 255, 255, 0.075); --ctl: rgba(255, 255, 255, 0.18); --rule: rgba(255, 255, 255, 0.2);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --lift: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --teal: #4da3ff; --deep: #79bbff; --link: #4da3ff; --hl: rgba(77, 163, 255, 0.18);
+  --claret: #ff6961; --amber: #f0a84b; --blue: #4da3ff; --ok: #30d158;
+  --up: #ff5f57; --dn: #30d158; --chip: #333337; --navy: #4b6c94; --plum: #a8a8ae;
+  --c1: #4da3ff; --c2: #c98a1b; --c3: #9a7fe0; --c4: #1fa597; --c5: #d46a9f; --c6: #4b6c94; --c7: #8b929c;
+  --tint-claret: rgba(255, 105, 97, 0.14);
+  --tint-amber: rgba(240, 168, 75, 0.14);
+  --tint-blue: rgba(77, 163, 255, 0.13);
+  --tint-up: rgba(255, 95, 87, 0.17);
+  --tint-dn: rgba(48, 209, 88, 0.16);
+  --databar: rgba(77, 163, 255, 0.22);
+  --row-hover: #2a2a2e;
+  --row-sel: #1f3a5c;
+  /* 深色主色偏亮，链接和图上用亮蓝；实心按钮仍用深一点的蓝配白字 */
+  --on-accent: #ffffff;
+  --solid: #0a6fd6;
+  --quote: #2a2a2e;
 }
