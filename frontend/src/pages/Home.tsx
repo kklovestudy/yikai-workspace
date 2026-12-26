@@ -138,11 +138,13 @@ function StaleBanner({ items }: { items: Freshness[] }) {
   const bad = items.filter((x) => x.status !== "ok" && x.level === "warn");
   if (!bad.length) return null;
   return (
-    <div className="banner warn" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+    <div className="banner warn stale">
       <b>{bad.length} 项数据过期，下面的结论可能不是最新</b>
-      {bad.map((x) => (
-        <span key={x.key}><Link to={x.link}>{x.label}</Link>：{x.note}</span>
-      ))}
+      <div>
+        {bad.map((x) => (
+          <span key={x.key}><Link to={x.link}>{x.label}</Link>：{x.note}</span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -200,9 +202,10 @@ function SpaceBoard({ b }: { b: Brief }) {
         </div>
         <Link to="/kb?tab=ratings" style={{ fontSize: 13 }}>评级表 →</Link>
       </div>
-      <p className="note" style={{ margin: 0 }}>
-        统一投资语言：空间 ≥ {pct(cov.buy_min)} 对应 Buy，&lt; {pct(cov.sell_max)} 对应 Sell，其余 Hold；只做提示，不改你的评级。空间 = 目标价 ÷ 最新收盘 − 1（币种相同才算，区间按中值）。
-      </p>
+      <details className="rule">
+        <summary>口径说明</summary>
+        <p>统一投资语言：空间 ≥ {pct(cov.buy_min)} 对应 Buy，&lt; {pct(cov.sell_max)} 对应 Sell，其余 Hold；只做提示，不改你的评级。空间 = 目标价 ÷ 最新收盘 − 1（币种相同才算，区间按中值）。</p>
+      </details>
       {shown.length === 0 ? (
         <small className="muted">{tab === "buy" ? "没有算得出空间的 Buy 标的（缺现价或目标价）。" : tab === "near" ? "没有接近目标价的标的。" : "评级和当前空间都一致。"}</small>
       ) : (

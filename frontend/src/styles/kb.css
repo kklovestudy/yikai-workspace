@@ -4,7 +4,7 @@
 .kb .onepager { gap: 4px; }
 .kb details { border-bottom: 1px solid var(--line); padding: 6px 0; }
 .kb details:last-child { border-bottom: 0; }
-.kb details > summary { cursor: pointer; font-weight: 700; color: var(--teal); display: flex; gap: 10px; align-items: center; list-style: none; padding: 4px 0; }
+.kb details > summary { cursor: pointer; font-weight: 600; color: var(--title); display: flex; gap: 10px; align-items: center; list-style: none; padding: 4px 0; }
 .kb details > summary::before { content: "▸"; color: var(--soft); font-weight: 400; }
 .kb details[open] > summary::before { content: "▾"; }
 .kb .mdv { font-size: 14px; line-height: 1.75; overflow-x: auto; }
@@ -26,7 +26,7 @@
 .kb .tlt { font-weight: 600; }
 .kb ol.tl dl.kv2 { grid-template-columns: 9em 1fr; }
 .kb ol.tl dd ul { margin: 0; padding-left: 1.2em; }
-.kb .btnlink { border: 1px solid var(--ctl); border-radius: var(--r-ctl); padding: 3px 10px; text-decoration: none; font-size: 13px; }
+.kb .btnlink { border: 1px solid var(--ctl); background: var(--panel); box-shadow: var(--lift); border-radius: var(--r-ctl); padding: 3px 10px; text-decoration: none; font-size: 13px; }
 .kb td.ev { max-width: 22em; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; }
 .kb td.wrap { white-space: normal; min-width: 18em; }
 .kb td.warnc { color: var(--amber); font-weight: 700; }
@@ -50,6 +50,8 @@
 .docform .chips .pill { background: var(--chip); padding: 0 6px; }
 .docform .chips .pill button { padding: 0 2px; min-height: 0; margin-left: 2px; border: 0; }
 .kb.resbrief { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+.kb details.rule { border-bottom: 0; padding: 0; }
+.kb details.rule > summary { font-weight: 400; color: var(--link); }
 .overdue { border-left: 3px solid var(--amber); }
 .overdue .items { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
 .overdue .items > div { border-bottom: 1px solid var(--row-line); padding: 8px 0; display: flex; flex-direction: column; gap: 4px; }
