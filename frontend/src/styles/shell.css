@@ -39,11 +39,11 @@ kbd { font: 11px/1.5 var(--font-body); color: var(--faint); border: 1px solid va
 .fresh:hover { text-decoration: none; color: var(--ink); }
 
 .nav { flex: none; width: 216px; padding: 0 10px 12px; display: flex; flex-direction: column; gap: 2px; background: var(--side); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-right: 1px solid var(--line); overflow-y: auto; }
-.brand { flex: none; height: var(--top-h); display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 0 0 10px; font-size: 15px; font-weight: 700; color: var(--title); white-space: nowrap; }
+.brand { flex: none; height: var(--top-h); display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 0 0 10px; font: 700 17px var(--font-serif); color: var(--title); white-space: nowrap; }
 .brand svg { width: 18px; height: 18px; }
 button.icon { padding: 0; width: 30px; min-height: 30px; border-color: transparent; box-shadow: none; background: transparent; display: inline-grid; place-items: center; flex: none; color: var(--soft); }
 button.icon:hover { background: var(--fill); color: var(--ink); border-color: transparent; }
-.nav h2 { flex: none; margin: 16px 0 4px; padding: 0 10px; font-size: 11px; font-weight: 600; line-height: 1.6; color: var(--faint); white-space: nowrap; }
+.nav h2 { flex: none; margin: 16px 0 4px; padding: 0 10px; font-family: var(--font-body); font-size: 11px; font-weight: 600; line-height: 1.6; color: var(--faint); white-space: nowrap; }
 .nav > a { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 8px; color: var(--ink); white-space: nowrap; font-size: 13.5px; }
 .nav > a > svg { width: 17px; height: 17px; flex: none; color: var(--teal); }
 .nav > a:hover { background: var(--fill); text-decoration: none; }

@@ -1,10 +1,13 @@
 /*
  * 设计变量。按苹果人机界面指南的布局规范：浅灰底上用白色圆角分组装相关内容，控件（侧栏、顶栏）半透明浮在内容之上，
- * 系统黑体、蓝色做唯一强调色。浅色是默认，深色版式相同，见决策记录。
+ * 蓝色做唯一强调色。字体沿用研报版（宋体标题、黑体正文）。浅色是默认，深色版式相同，见决策记录。
  * 不用 light-dark()、color-mix()：构建目标是 Chrome 87。
  * 四组颜色不混用：--teal 交互主色，--up/--dn 红涨绿跌，--claret/--amber/--ok 状态，--c1~--c7 图表分类（多序列不用红绿）。
  * 间距按 4 的倍数走；页面左右留白用 --page-x，顶栏高度用 --top-h（吸顶的东西都要让开它）。
  */
+/* 标题衬线字随程序带（Noto Serif SC 的常用字子集，OFL，见 public/fonts/），换电脑版式不变。
+   子集里没有的生僻字由后面的系统字体补；重新生成用 scripts/make_font_subset.py。 */
+@font-face { font-family: "WB Serif SC"; src: url("/fonts/serif-sc-subset.woff2") format("woff2"); font-weight: 700 900; font-display: swap; }
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
@@ -31,10 +34,12 @@
   --on-accent: #ffffff;
   --solid: #0071e3;
   --quote: #f5f5f7;
-  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --font-big: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  /* 标题用宋体，只在品牌名、页面标题和小节标题；正文和表格用黑体；大数字单独一套 */
+  --font-serif: "WB Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+  --font-body: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-big: "Segoe UI Variable Display", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
   --font-num: var(--font-body);
-  --font-mono: "SF Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
+  --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
   --r-ctl: 7px; --r-card: 12px; --r-fly: 14px;
   --page-x: 28px; --top-h: 52px;
   --row-h: 28px; --row-fs: 12.5px;

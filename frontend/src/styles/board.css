@@ -40,7 +40,7 @@ details.doc > div { padding: 6px 0 2px; }
 .thermo { display: flex; flex-direction: column; gap: 8px; flex: none; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--lift); padding: 16px 18px; }
 .card .thermo { background: transparent; box-shadow: none; padding: 0; }
 .thermo .tt { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.thermo .tt > b { font-size: 15px; font-weight: 600; color: var(--title); }
+.thermo .tt > b { font: 700 17px var(--font-serif); color: var(--title); }
 .thermo .tv { font: 600 28px var(--font-big); }
 .thermo .tbar { position: relative; height: 4px; background: linear-gradient(90deg, var(--dn), var(--line) 50%, var(--up)); margin: 4px 0; }
 .thermo .tbar i { position: absolute; top: -5px; width: 2px; height: 14px; background: var(--ink); }

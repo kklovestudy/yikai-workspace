@@ -157,15 +157,13 @@ test("首页：大标题是当天结论，四个指标带走势线，点指标�
   await expect(page.locator("#n0")).toBeInViewport();
 });
 
-test("界面只用系统字体：不下载字体，标题和正文是同一套", async ({ page }) => {
-  const fonts: string[] = [];
-  page.on("request", (r) => { if (r.resourceType() === "font") fonts.push(r.url()); });
+test("标题字体随程序带：不靠电脑上装的字体，许可证一起发", async ({ page, request }) => {
   await page.goto("/#/");
-  const title = page.getByRole("heading", { level: 1 });
-  await expect(title).toContainText("市场");
-  const family = (el: Element) => getComputedStyle(el).fontFamily;
-  expect(await title.evaluate(family)).toBe(await page.locator("body").evaluate(family));
-  expect(fonts).toEqual([]);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("市场");
+  const loaded = await page.evaluate(async () => (await document.fonts.load('900 40px "WB Serif SC"', "市场")).map((f) => f.status));
+  expect(loaded).toEqual(["loaded"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("font-family", /^"WB Serif SC"/);
+  expect(await (await request.get("/fonts/OFL.txt")).text()).toContain("SIL OPEN FONT LICENSE");
 });
 
 test("窗口底部不放控件和要紧信息：数据日期和设置都在顶栏", async ({ page }) => {
