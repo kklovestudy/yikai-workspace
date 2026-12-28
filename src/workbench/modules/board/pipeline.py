@@ -1,12 +1,12 @@
 """看板构建管道（技术设计 6.1、6.2）：占用检测 → 整份读取 → 契约校验 → engine.py 计算 →
-拆成分页数据集（4 个分页，取数表带筹码分表时多一个“筹码与周期”）写暂存版本 → 校验通过即生效（警告级等待确认）。
+拆成分页数据集（4 个分页，取数表带「筹码面」时多一个“筹码与周期”，投资体系和判断记录也在里面）写暂存版本 → 校验通过即生效（警告级等待确认）。
 
 - 读取只做一次：openpyxl（read_only、data_only）整份读出行列表，契约校验和 engine.py 共用；
   python-calamine 虽然快（主力机实测 0.11 秒对 1.0 秒），但把错误值和空单元格都读成空字符串，
   engine.py 里按 None 判断的逻辑（如 dropna、`d is None`）会变，口径就不再是原样，所以不用；
 - 阻断级：文件被 Excel 占用、契约不符（表头、错误值、Wind 未取完、行数不足）、engine.py 自检失败；
 - 警告级：数据日期早于当前看板（可能选错了文件）或与它相同（确认后用这次重算的结果替换）、板块 EMA20 现算兜底与表内口径不一致、
-  筹码分表缺失或有错误值、筹码与周期算不出来（这时不写新的筹码分页，原来的保留）。
+  筹码分表缺失或有错误值、投资体系与八段算不出来（这时不写新的筹码分页，原来的保留）。
 """
 
 from __future__ import annotations
@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from workbench.calendar import expiry_notice, is_trading_day
-from workbench.modules.board import engine
+from workbench.modules.board import engine, journal
 from workbench.modules.board.pages import CHIPS_PAGE, PageOutput, split_payload
 from workbench.modules.board.signals import compute as compute_signals
 
 TASK_TYPE = "board.build"
-ENGINE_VERSION = "engine.py 2026-12-23"
+ENGINE_VERSION = "engine.py 2026-12-28"
 
 
 class _Sheet:
@@ -64,11 +64,15 @@ class RowsWorkbook:
         pass
 
 
-def run_engine(sheets: dict[str, list], source_name: str, log=None) -> dict:
-    """在内存里的行列表上跑 engine.build()。engine 的日志转给 log 回调。"""
+def run_engine(sheets: dict[str, list], source_name: str, log=None, records=None) -> dict:
+    """在内存里的行列表上跑 engine.build()。engine 的日志转给 log 回调。
+    records 是以前的判断记录；给了就按原脚本的做法加上本次这条。"""
     engine.set_logger(log)
     try:
-        return engine.build(RowsWorkbook(sheets), source_name=source_name)
+        payload = engine.build(RowsWorkbook(sheets), source_name=source_name)
+        if records is not None:
+            engine.add_journal(payload, records)
+        return payload
     finally:
         engine.set_logger(None)
 
@@ -129,8 +133,11 @@ def board_build(ctx) -> None:
         elif msg.startswith("[筹码] 计算失败"):
             notes.append(msg.strip())
 
+    records, problem = journal.previous(ctx.workspace, ctx.store, path)
+    if problem:
+        ctx.log(problem, "warn")
     try:
-        payload = run_engine(sheets, path.name, elog)
+        payload = run_engine(sheets, path.name, elog, records)
     except (ValueError, KeyError) as e:
         raise TaskBlocked(f"engine.py 自检没通过：{e}") from e
     del sheets
@@ -153,9 +160,9 @@ def board_build(ctx) -> None:
     warnings += notes
     warnings += [str(i) for i in rep.issues if i.level == "warn"]
     if CHIPS_PAGE not in pages:
-        warnings.append("这次没有生成“筹码与周期”分页，原来的内容保留（原因见任务日志）")
+        warnings.append("这次没算出投资体系、八段和风格判定，原来的内容保留（原因见任务日志）")
     elif "regime" not in pages[CHIPS_PAGE].meta:
-        warnings.append("这次算不出风格判定（缺「行业指数-季度」），风格与大类分页不显示判定")
+        warnings.append("这次算不出风格判定（缺「参数设置」的行业分类或「历史存档」的季末点位），风格页不显示判定")
 
     source = {
         "logical_name": "board_xlsx",

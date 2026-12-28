@@ -4,12 +4,12 @@ import { EMPTY, FULL } from "../playwright.config";
 
 /** [路由, 有数据时页面上必须出现的文字] */
 const PAGES: [string, string | RegExp][] = [
-  ["/", /^(截至 \d\d-\d\d：)?市场/],
+  ["/", /^(截至 \d\d-\d\d：)?估值/],
   ["/board/overview", /数据截至/],
-  ["/board/rotation", /数据截至/],
+  ["/board/trend", /数据截至/],
   ["/board/chips", /数据截至/],
   ["/board/style", /数据截至/],
-  ["/board/topic", /数据截至/],
+  ["/board/thematic", /数据截至/],
   ["/screen?tab=low", /结果表生成/],
   ["/screen?tab=real", /结果表生成/],
   ["/screen?tab=narrative", /结果表生成/],
@@ -88,37 +88,58 @@ test("量化策略：默认只看入选，切到候补能看到原因，勾选�
   await expect(table.getByText("权重")).toHaveCount(0); // 观察的没有权重，这一列不显示
 });
 
-test("看板图表画出来了", async ({ page }) => {
+test("看板总结论：监控表四个层次都在，点结论跳到对应页签", async ({ page }) => {
   await page.goto(`${FULL}/#/board/overview`);
-  await page.locator("#n0").scrollIntoViewIfNeeded(); // 图滚到附近才画
-  await expect(page.locator(".bchart canvas").first()).toBeVisible();
+  const table = page.locator("#c0 table.c0");
+  await expect(table.locator("td.lay")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "打印总结论" })).toBeVisible();
+  await table.locator("td.lay").filter({ hasText: "① 仓位" }).click();
+  await expect(page).toHaveURL(/board\/trend/);
+  await expect(page.locator("#p0")).toBeInViewport();
+  await expect(page.locator("#p0 .gauge span.on")).toHaveCount(1);
 });
 
-test("筹码与周期页画出了罗盘、资金表和图", async ({ page }) => {
+test("看板图表画出来了", async ({ page }) => {
+  await page.goto(`${FULL}/#/board/trend`);
+  for (const id of ["p1", "n0"]) {
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded(); // 图滚到附近才画
+    await expect(page.locator(`#${id} canvas`), id).toBeVisible();
+  }
+});
+
+test("牛熊八段页画出了罗盘和图", async ({ page }) => {
   await page.goto(`${FULL}/#/board/chips`);
   await expect(page.locator("#k0 svg circle")).toHaveCount(8);
-  await expect(page.locator("#k3 tbody tr").first()).toBeVisible();
-  for (const id of ["k1", "k4", "k12"]) {
+  for (const id of ["k1", "k6"]) {
     await page.locator(`#${id}`).scrollIntoViewIfNeeded();
     await expect(page.locator(`#${id} canvas`), id).toBeVisible();
   }
 });
 
-test("风格页最前面是当前风格判定", async ({ page }) => {
+test("风格页最前面是当前风格判定，收起的分组点开才画", async ({ page }) => {
   await page.goto(`${FULL}/#/board/style`);
   await expect(page.locator("#f0 .k0head b")).toBeVisible();
+  await expect(page.locator("#k3 tbody tr").first()).toBeVisible();
+  await expect(page.locator("#k12")).toBeHidden();
+  await page.locator("nav.anchors").getByRole("link", { name: "资金性质" }).click();
+  await expect(page.locator("#k12 canvas")).toBeVisible();
 });
 
-test("核心结论在看板最前面，点一条跳到对应的图", async ({ page }) => {
+test("核心结论跟着总结论，点一条跳到对应的图", async ({ page }) => {
   await page.goto(`${FULL}/#/board/overview`);
   const box = page.getByRole("region", { name: "核心结论" });
   await expect(box).toBeVisible();
-  const top = await box.evaluate((el) => el.getBoundingClientRect().top);
-  const thermo = await page.locator(".thermo").evaluate((el) => el.getBoundingClientRect().top);
-  expect(top).toBeLessThan(thermo);
   await box.getByText(/个行业跌破止损线/).click();
-  await expect(page).toHaveURL(/board\/rotation/);
+  await expect(page).toHaveURL(/board\/style/);
   await expect(page.locator("#m5")).toBeInViewport();
+});
+
+test("旧链接还能用：行业轮动和行业专题并进了行业与大类", async ({ page }) => {
+  for (const old of ["rotation", "topic"]) {
+    await page.goto(`${FULL}/#/board/${old}`);
+    await expect(page).toHaveURL(/board\/thematic/);
+    await expect(page.locator("#s0")).toBeVisible();
+  }
 });
 
 test("名单旁的预览：点行和上下键换股票，点名字进个股页", async ({ page }) => {
@@ -147,20 +168,20 @@ test("名单旁的预览：点行和上下键换股票，点名字进个股页",
 
 test("首页：大标题是当天结论，四个指标带走势线，点指标跳到看板对应的图", async ({ page }) => {
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("市场");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("估值");
   await expect(page.locator(".hero p")).toContainText("综合温度");
   await expect(page.locator(".metric")).toHaveCount(4);
   await expect(page.locator(".metric").getByRole("img", { name: "周线 RSI走势" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "跌破止损线", exact: true })).toBeVisible();
   await page.locator(".metric").filter({ hasText: "股权风险溢价" }).click();
-  await expect(page).toHaveURL(/board\/overview/);
+  await expect(page).toHaveURL(/board\/trend/);
   await expect(page.locator("#n0")).toBeInViewport();
 });
 
 test("标题字体随程序带：不靠电脑上装的字体，许可证一起发", async ({ page, request }) => {
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("市场");
-  const loaded = await page.evaluate(async () => (await document.fonts.load('900 40px "WB Serif SC"', "市场")).map((f) => f.status));
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("估值");
+  const loaded = await page.evaluate(async () => (await document.fonts.load('900 40px "WB Serif SC"', "估值")).map((f) => f.status));
   expect(loaded).toEqual(["loaded"]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("font-family", /^"WB Serif SC"/);
   expect(await (await request.get("/fonts/OFL.txt")).text()).toContain("SIL OPEN FONT LICENSE");
@@ -205,7 +226,7 @@ test("命令棒：选中任务只看说明，不会自己运行；页面命令�
   const runs: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST") runs.push(r.url()); });
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { level: 1, name: /市场/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /估值/ })).toBeVisible();
   const box = page.getByRole("dialog");
   await page.keyboard.press("Control+k");
   await page.keyboard.type(">行情与汇率");

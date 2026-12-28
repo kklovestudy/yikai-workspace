@@ -27,6 +27,7 @@ from __future__ import annotations
 import datetime as dt
 import random
 
+from workbench.modules.board import journal
 from workbench.modules.board.pipeline import board_build
 from workbench.modules.docs.pipeline import docs_import
 from workbench.modules.fin.pipeline import fin_import
@@ -129,8 +130,10 @@ REGISTRY: dict[str, TaskDef] = {
             group="board",
             run=board_build,
             description="读 database01.xlsx，过契约校验后按 engine.py 原口径计算，"
-            "写入总览与大势、行业轮动、风格与大类、行业专题 4 个分页",
+            "写入总览与大势、行业轮动、风格与大类、行业专题 4 个分页"
+            "，有「筹码面」时再写投资体系与八段并记下当天的判断",
             requires=("board_xlsx",),
+            after=journal.capture,
         ),
         TaskDef(
             type="board.contract_check",

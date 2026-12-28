@@ -134,7 +134,8 @@ def _fill_matrix(ws, rng: random.Random) -> None:
             ws.cell(row=2 + i, column=3 + j, value=round(rng.uniform(800, 1200), 2))
 
 
-# ---------------------------------------------------------------- 筹码与周期各表
+# ---------------------------------------------------------------- 筹码面、标注和参数各表
+# 「筹码面」按指标名找列；这里用 engine.py 认得的名字
 MONTHLY = (
     "M1(货币):同比",
     "M2(货币和准货币):同比",
@@ -143,31 +144,31 @@ MONTHLY = (
     "商业银行:人民币超额备付金率",
     "沪市:A股:新增账户数:当月值",
     "金融机构:人民币存款余额:住户",
-    "沪市:股票:市价总值",
-    "深交所:上市公司市价总值:期末值",
     "首发金额:A股",
     "高管增减持:净增减持金额",
     "股票总成交金额:当月值",
+    "深交所:股票总市值",
     "BCI:企业利润前瞻指数",
     "PPI:当月同比",
     "银行结售汇:以美元计价:差额:银行代客",
-    "银行代客涉外收付款:以美元计价:收支差额:经常项目:货物贸易",
+    "银行代客结汇金额:货物贸易",
     "货币当局:资产:国外资产:外汇",
     "民间固定资产投资:累计同比",
     "QFII及RQFII渠道净流入",
 )
 DAILY = (
     "DR007",
-    "中债国债到期收益率:10年",
     "沪深两市:融资融券余额",
     "新成立基金份额:偏股型基金",
     "美国:国债收益率:10年",
-    "中间价:美元兑人民币",
+    "中国:国债收益率:10年",
     "美国:美元指数",
     "纳斯达克综合指数",
-    "港股通:累计净买入额(人民币)",
+    "中间价:美元兑人民币",
+    "港股通:累计买入成交净额(港币)",
 )
 GROUPS = ("科技成长", "周期资源", "消费医药", "金融红利")
+SW_INDUSTRIES = [f"样例行业{i + 1}" for i in range(12)]
 
 
 def _quarter_ends(first: int, last: int) -> list[dt.datetime]:
@@ -175,24 +176,72 @@ def _quarter_ends(first: int, last: int) -> list[dt.datetime]:
     return [dt.datetime(y, m, d) for y in range(first, last + 1) for m, d in md]
 
 
-def _edb(ws, names: tuple[str, ...], days: list[dt.datetime], rng: random.Random) -> None:
-    cols = [_walk(rng, len(days), 5 + 90 * rng.random()) for _ in names]
-    ws.append(["样例数据"])
-    ws.append([None, "指标名称", *names])
-    for i, d in enumerate(days):
-        ws.append([None, d, *(c[i] for c in cols)])
+def _table(ws, col: int, header: tuple, rows: list) -> None:
+    """并排小表：第 3 行是表头，数据从第 4 行起（参数设置、历史存档的写法）。"""
+    for k, h in enumerate(header):
+        ws.cell(row=3, column=col + k, value=h)
+    for i, row in enumerate(rows):
+        for k, v in enumerate(row):
+            ws.cell(row=4 + i, column=col + k, value=v)
 
 
-def _fill_chips(wb, rng: random.Random) -> None:
-    sheets = {name: wb.create_sheet(name) for name in CHIPS_SHEETS}
+def _fill_chip_sheet(ws, rng: random.Random) -> None:
     months = [
         dt.datetime(y + m // 12, m % 12 + 1, 1) - dt.timedelta(days=1)
         for y in range(2008, 2027)
         for m in range(1, 13)
-    ]
-    _edb(sheets["筹码-月度"], MONTHLY, months[:-1], rng)
-    # 海外传导要对 2000、2007、2026 三次美债高点，日度表从 1999 年起
-    _edb(sheets["筹码-日度"], DAILY, trading_days(7100, dt.date(1999, 10, 1)), rng)
+    ][:-1]
+    # 海外传导要对 2000、2007、2026 三次美债高点，日度数据从 1999 年起
+    days = trading_days(7100, dt.date(1999, 10, 1))
+    pe = tuple(f"市盈率:申万行业指数:{n}" for n in SW_INDUSTRIES)
+    blocks = ((1, "Wind 函数", MONTHLY, months), (len(MONTHLY) + 3, "Wind 函数", DAILY, days),
+              (len(MONTHLY) + len(DAILY) + 5, "Wind 函数", pe, months))
+    for col, tag, names, dates in blocks:
+        cols = [_walk(rng, len(dates), 5 + 90 * rng.random()) for _ in names]
+        ws.cell(row=1, column=col, value=tag)
+        ws.cell(row=2, column=col, value="指标名称")
+        for k, name in enumerate(names):
+            ws.cell(row=2, column=col + 1 + k, value=name)
+        for i, d in enumerate(dates):
+            ws.cell(row=3 + i, column=col, value=d)
+            for k, vals in enumerate(cols):
+                ws.cell(row=3 + i, column=col + 1 + k, value=vals[i])
+
+
+def _fill_params(ws, rng: random.Random) -> None:
+    ws["A1"] = "样例参数"
+    capped = dt.datetime(2026, 12, 18)
+    _table(ws, 1, ("行业", "大类", "总市值", "日期"), [
+        (n, GROUPS[i % 4], rng.randint(1000, 90000), capped if i == 0 else None)
+        for i, n in enumerate(SW_INDUSTRIES)
+    ])
+    _table(ws, 6, ("主题指数", "大类"), [
+        (name, "消费医药" if i % 2 else "科技成长") for i, (_, name) in enumerate(INDUSTRY)
+    ])
+    _table(ws, 9, ("代码", "名称", "类别", "备注", "股息率%", "市净率", "估值日期"), [
+        (f"60{i:04d}.SH", f"样例公司{i + 1}", "银行" if i % 2 else "公用事业", "样例",
+         round(rng.uniform(3, 7), 2), round(rng.uniform(0.5, 2), 2), capped)
+        for i in range(4)
+    ])
+    _table(ws, 17, ("起始", "截止", "万得全A", "600000.SH", "600001.SH"), [
+        (dt.datetime(2015, 6, 12), dt.datetime(2016, 1, 28), -48.6, -20.1, 3.2),
+        (dt.datetime(2018, 1, 26), dt.datetime(2019, 1, 3), -33.3, -5.4, -12.0),
+    ])
+
+
+def _fill_archive(ws, rng: random.Random) -> None:
+    ws["A1"] = "样例存档"
+    quarters = _quarter_ends(2015, 2019)  # 不能早于万得全A 样例的起点
+    walks = [_walk(rng, len(quarters), 1000) for _ in SW_INDUSTRIES]
+    _table(ws, 1, ("季末日期", *SW_INDUSTRIES),
+           [(q, *(w[i] for w in walks)) for i, q in enumerate(quarters)])
+
+
+def _fill_chips(wb, rng: random.Random) -> None:
+    sheets = {name: wb.create_sheet(name) for name in CHIPS_SHEETS}
+    _fill_chip_sheet(sheets["筹码面"], rng)
+    _fill_params(sheets["参数设置"], rng)
+    _fill_archive(sheets["历史存档"], rng)
 
     ws = sheets["八段论标注"]
     ws.append(["样例阶段标注"])
@@ -232,15 +281,8 @@ def _fill_chips(wb, rng: random.Random) -> None:
         ["代码", "名称", "申万一级", "市值(亿)", "主导资金", "主导占比", "边际资金", "边际方向", "边际变动"]
     )
     for i in range(8):
-        ws.append([f"60{i:04d}.SH", f"样例公司{i + 1}", "银行" if i % 2 else "电子",
+        ws.append([f"60{i:04d}.SH", f"样例公司{i + 1}", "样例行业1" if i % 2 else "样例行业2",
                    100 + i, "公募", 0.1, "外资", "增持" if i % 3 else "减持", 0.01])
-
-    quarters = _quarter_ends(2015, 2019)  # 不能早于万得全A 样例的起点
-    ws = sheets["行业指数-季度"]
-    ws.append(["样例行业指数"])
-    ws.append(["代码", "行业", "主线大类", *quarters])
-    for i in range(12):
-        ws.append([f"80{i:04d}", f"样例行业{i + 1}", GROUPS[i % 4], *_walk(rng, len(quarters), 1000)])
 
 
 def build_sample(path: Path, mutate: Callable | None = None, seed: int = 20261220) -> Path:

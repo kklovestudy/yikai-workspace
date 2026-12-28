@@ -35,7 +35,7 @@ ERROR_VALUES = (
     "#SPILL!",
     "#CALC!",
 )
-WIND_PENDING = re.compile(r"loading|retrieving|超出.*限额|提取.*限额|数据提取量", re.IGNORECASE)
+WIND_PENDING = re.compile(r"fetching|loading|retrieving|超出.*限额|提取.*限额|数据提取量", re.IGNORECASE)
 
 
 def is_blocking_value(v: Any) -> bool:
@@ -305,19 +305,19 @@ SHEETS: tuple[SheetContract, ...] = (
 # 取数表里已有、但 MVP 看板不读的分表
 KNOWN_EXTRA_SHEETS = {
     "创业板指": "二期泡沫识别（LPPLS）使用，不新增看板分页",
-    "筹码指标字典": "筹码与周期各指标的说明，看板不读取",
+    "筹码指标字典及变化": "筹码与周期各指标的说明和变更记录，看板不读取",
 }
 
-# “筹码与周期”分页和风格判定读的分表。缺表或有错误值只提醒（原有 4 个分页照常生成），不阻断
+# 八段、投资体系和风格判定读的分表。缺表或有错误值只提醒（原有 4 个分页照常生成），不阻断
 CHIPS_SHEETS = (
-    "筹码-月度",
-    "筹码-日度",
+    "筹码面",
     "八段论标注",
     "三因素标注",
     "风格复盘标注",
     "资金属性-季度",
     "资金属性-个股",
-    "行业指数-季度",
+    "参数设置",
+    "历史存档",
 )
 
 SHEET_BY_NAME = {s.name: s for s in SHEETS}
@@ -475,6 +475,12 @@ def _check_sector(sc, rows, rep, out, lasts) -> None:
     for lb in sc.labels_somewhere:
         if lb not in flat:
             out.issues.append(Issue("block", sc.name, "前 14 行", f"没有找到「{lb}」"))
+    # 代码和简称也是公式取的数：没取完时整页会挂着“Fetching...”当名字，半导体那张还会让风格判定算不出
+    for r, row in enumerate(head):
+        for c, v in enumerate(row[:-1]):
+            if _text(v) in sc.labels_somewhere and is_blocking_value(row[c + 1]):
+                where = f"{col_letters(c + 1)}{r + 1}"
+                out.issues.append(Issue("block", sc.name, where, f"{_text(v)}还没取到数"))
     hi = None
     for i, r in enumerate(head):
         labels = [_text(v) for v in r]

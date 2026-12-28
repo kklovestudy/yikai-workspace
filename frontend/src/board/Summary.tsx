@@ -1,16 +1,17 @@
 // 大势温度计和今日摘要卡片：首页和看板总览共用。单独成文件，首页不必加载图表库。
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import type { Signals } from "../api/board";
 import { f2, f2s } from "./charts";
-import { focusPanel } from "./focus";
+import { GoContext } from "./go";
 
 function Tag({ k, children }: { k: string; children: ReactNode }) {
   return <span className={`btag ${k}`}>{children}</span>;
 }
 
 export function Card({ k, v, s, alert, bar, go, onGo }: { k: string; v: ReactNode; s: ReactNode; alert?: boolean; bar?: number | null; go?: string; onGo?: () => void }) {
+  const jump = useContext(GoContext);
   return (
-    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : onGo ? "#" : undefined} onClick={(e) => { e.preventDefault(); if (onGo) onGo(); else if (go) focusPanel(go); }}>
+    <a className={`bcard${alert ? " alert" : ""}`} href={go ? `#${go}` : onGo ? "#" : undefined} onClick={(e) => { e.preventDefault(); if (onGo) onGo(); else if (go) jump(go); }}>
       <div className="k">{k}</div>
       <div className="v">{v}</div>
       {bar != null && !isNaN(bar) && <div className="pbar"><i style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>}
@@ -77,7 +78,7 @@ export function SummaryCards({ c, link = true }: { c: Signals; link?: boolean })
           s={<>70 超买 / 30 超卖{c.rsi_w.prev != null ? ` · 上期 ${f2(c.rsi_w.prev)}` : ""} {rsi == null ? null : rsi >= 70 ? <Tag k="red">超买</Tag> : rsi <= 30 ? <Tag k="green">超卖</Tag> : <Tag k="grey">中性</Tag>}</>} />
         <Card k={`行业偏离度 ${(lb.date ?? "").slice(5)}`} alert={lb.overheated > 0} bar={lb.stop_pct}
           v={<><span className="hot">{lb.overheated}</span><small> 过热</small> · <span className="stop">{lb.stoploss}</span><small> 止损</small></>}
-          s={<>广度：止损占比 {lb.stop_pct == null ? "-" : `${lb.stop_pct}%`}（上期 {lb.prev_stop}）· {lb.stop_names.length ? lb.stop_names.slice(0, 2).join("、") + (lb.stop_names.length > 2 ? " 等" : "") : "暂无"}，详见行业轮动</>} />
+          s={<>广度：止损占比 {lb.stop_pct == null ? "-" : `${lb.stop_pct}%`}（上期 {lb.prev_stop}）· {lb.stop_names.length ? lb.stop_names.slice(0, 2).join("、") + (lb.stop_names.length > 2 ? " 等" : "") : "暂无"}，详见行业偏离度</>} />
         <Card k="剩余流动性（M2−GDP）" go={go("n3")} v={<>{liq.value == null ? "-" : f2s(liq.value)}<small>%</small></>}
           s={liq.value == null ? "M2同比−GDP同比" : <>季度环比 {liq.delta == null ? "-" : f2s(liq.delta)}pct {liq.delta == null ? <Tag k="grey">持平</Tag> : liq.delta > 0.2 ? <Tag k="blue">↑ 宽松</Tag> : liq.delta < -0.2 ? <Tag k="grey">↓ 收紧</Tag> : <Tag k="grey">持平</Tag>}</>} />
       </div></div>
