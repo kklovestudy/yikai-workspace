@@ -15,21 +15,22 @@ import { SearchModal } from "./SearchModal";
 // 快览里有走势图，点开才加载图表库
 const Drawer = lazy(() => import("./StockPeek").then((m) => ({ default: m.Drawer })));
 
+// 边栏按用途分组，组名帮着扫读（苹果布局规范：相关的放在一起）
 const NAV = [
-  [
-    { key: "home", to: "/", label: "首页" },
+  { title: null, items: [{ key: "home", to: "/", label: "首页" }] },
+  { title: "研究", items: [
     { key: "board", to: "/board", label: "A股看板" },
     { key: "screen", to: "/screen", label: "财务筛选" },
     { key: "quant", to: "/screen?tab=quant", label: "量化策略" },
     { key: "kb", to: "/kb", label: "研究知识库" },
-  ],
-  [
+  ] },
+  { title: "管理", items: [
     { key: "data", to: "/data", label: "数据中心" },
     { key: "tasks", to: "/tasks", label: "任务中心" },
-  ],
+  ] },
 ] as const;
 
-function Nav({ settings, onSettings, rail, onRail }: { settings: boolean; onSettings: () => void; rail: boolean; onRail: () => void }) {
+function Nav({ rail, onRail }: { rail: boolean; onRail: () => void }) {
   const loc = useLocation();
   const cur = navKey(loc.pathname, loc.search);
   return (
@@ -39,14 +40,13 @@ function Nav({ settings, onSettings, rail, onRail }: { settings: boolean; onSett
         <button className="icon" onClick={onRail} title={rail ? "展开侧栏" : "收起侧栏"} aria-label={rail ? "展开侧栏" : "收起侧栏"}>{Icons.side}</button>
       </div>
       {NAV.map((group, i) => [
-        i > 0 && <hr key="hr" />,
-        ...group.map((n) => (
+        group.title && <h2 key={`h${i}`}>{group.title}</h2>,
+        ...group.items.map((n) => (
           <Link key={n.key} to={n.to} title={n.label} aria-label={n.label} className={n.key === cur ? "active" : ""} aria-current={n.key === cur ? "page" : undefined}>
             {Icons[n.key]}<span className="t">{n.label}</span>
           </Link>
         )),
       ])}
-      <button className="end" title="设置" aria-label="设置" aria-expanded={settings} onMouseDown={(e) => e.stopPropagation()} onClick={onSettings}>{Icons.settings}<span className="t">设置</span></button>
     </nav>
   );
 }
@@ -84,34 +84,68 @@ function Settings({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** 底部状态栏：连接、正在运行的任务、各类数据的日期、工作区和版本。 */
-function StatusBar() {
-  const { data: status } = useSystemStatus();
+/** 顶栏里的运行状态：正在跑的任务、和后台是否连着。 */
+function RunStatus() {
   const { data: tasks } = useTasks();
   const live = useLive((s) => s.connected);
-  const m = useFinMeta().data?.meta;
   const run = tasks?.runs.find((r) => r.status === "running") ?? tasks?.runs.find((r) => r.status === "awaiting_confirm" || r.status === "queued");
-  const dates: [string, string | null | undefined][] = [
-    ["财务行情快照", m?.数据日期?.行情快照日],
-    ["一致预期", m?.数据日期?.一致预期日期],
-    ["财报", m?.数据日期?.财务最新报告期],
-    ["PB-ROE 调仓", m?.["PB-ROE"]?.最近建档调仓日],
-  ];
   return (
-    <footer className="status">
-      <span className="live" title={live ? "任务进度和数据变化会实时显示" : "页面和后台断开了，正在重连"}><span className={`dot ${live ? "ok" : "w"}`} />{live ? "已连接" : "正在重连"}</span>
-      {run ? (
+    <>
+      <span className={live ? "live" : "live w"} title={live ? "任务进度和数据变化会实时显示" : "页面和后台断开了，正在重连"}>
+        <span className={`dot ${live ? "ok" : "w"}`} /><span className={live ? "opt-label" : ""}>{live ? "已连接" : "正在重连"}</span>
+      </span>
+      {run && (
         <Link className="run" to="/tasks">
           <span>{run.label}：{STATUS_TEXT[run.status][1]}{run.status === "running" ? ` ${Math.round(run.progress)}%` : ""}</span>
           {run.status === "running" && <span className="bar"><i style={{ width: `${run.progress}%` }} /></span>}
         </Link>
-      ) : <span>没有正在运行的任务</span>}
-      {m && dates.map(([k, v]) => <span key={k} className="date">{k} <b>{v ?? "-"}</b></span>)}
-      <span className="gap" />
-      <span className="date">工作区 {status?.workspace?.name ?? "未选择"}</span>
-      {status?.dev && <span className="pill a">开发模式</span>}
-      <span title={`127.0.0.1:${status?.port ?? "…"}`}>版本 {status?.version ?? "…"}</span>
-    </footer>
+      )}
+    </>
+  );
+}
+
+/** 各类数据的日期、工作区和版本：平时收着，点开看。 */
+function DataMenu() {
+  const { data: status } = useSystemStatus();
+  const m = useFinMeta().data?.meta;
+  const box = useRef<HTMLDetailsElement>(null);
+  const loc = useLocation();
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (e.type === "keydown" ? (e as KeyboardEvent).key === "Escape" : !box.current?.contains(e.target as Node)) box.current?.removeAttribute("open");
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, []);
+  useEffect(() => {
+    box.current?.removeAttribute("open");
+  }, [loc.pathname]);
+  const snapshot = m?.数据日期?.行情快照日;
+  const dates: [string, string | null | undefined][] = m ? [
+    ["财务行情快照", snapshot],
+    ["一致预期", m.数据日期?.一致预期日期],
+    ["财报", m.数据日期?.财务最新报告期],
+    ["PB-ROE 调仓", m["PB-ROE"]?.最近建档调仓日],
+  ] : [];
+  const rows: [string, string | null | undefined][] = [
+    ...dates,
+    ["工作区", status?.workspace?.name ?? "未选择"],
+    ["版本", status?.version ?? "…"],
+    ["地址", `127.0.0.1:${status?.port ?? "…"}`],
+  ];
+  return (
+    <details className="datamenu" ref={box}>
+      <summary title="各类数据的日期、工作区和版本">
+        <span>数据日期</span>{snapshot && <b className="day">{snapshot}</b>}
+      </summary>
+      <div>
+        <dl>{rows.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={`${k}v`}>{v ?? "-"}</dd>])}</dl>
+      </div>
+    </details>
   );
 }
 
@@ -130,7 +164,7 @@ function useSystemLight(): boolean {
 /** 首帧由 index.html 里的脚本设置，之后切换走这里；theme-color 让窗口标题栏跟着变色。 */
 function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111317" : "#ffffff");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#161618" : "#f5f5f7");
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -143,6 +177,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const drawer = usePeek((s) => s.drawer);
+  const { data: status } = useSystemStatus();
   const main = useRef<HTMLElement>(null);
   const loc = useLocation();
 
@@ -205,18 +240,22 @@ export function Shell({ children }: { children: ReactNode }) {
   const densityTip = density === "dense" ? "表格换成舒适行高" : "表格换成紧凑行高";
   return (
     <div className={rail ? "app rail" : "app"}>
-      <Nav settings={settings} onSettings={() => setSettings(!settings)} rail={rail} onRail={toggleRail} />
+      <Nav rail={rail} onRail={toggleRail} />
       <div className="col">
+        <main className="page" ref={main}><div className="pagein">{children}</div></main>
         <header className="top">
           <button className="sbox" onClick={() => setSearchOpen(true)} title="搜索或执行命令（Ctrl K）" aria-label="全局搜索">
-            <span>搜索</span><kbd>Ctrl K</kbd>
+            {Icons.search}<span>搜索</span><kbd>Ctrl K</kbd>
           </button>
-          <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={themeTip} aria-label={themeTip}>{theme === "dark" ? "浅色" : "深色"}</button>
-          <button onClick={() => setDensity(density === "dense" ? "cozy" : "dense")} title={densityTip} aria-label={densityTip}>{density === "dense" ? "舒适行高" : "紧凑行高"}</button>
-          <button onClick={() => setConfirmExit(true)} title="退出工作台" aria-label="退出工作台">退出工作台</button>
+          <span className="gap" />
+          <RunStatus />
+          {status?.dev && <span className="pill a">开发模式</span>}
+          <DataMenu />
+          <button className="icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={themeTip} aria-label={themeTip}>{theme === "dark" ? Icons.sun : Icons.moon}</button>
+          <button className="icon" onClick={() => setDensity(density === "dense" ? "cozy" : "dense")} title={densityTip} aria-label={densityTip}>{density === "dense" ? Icons.rowsWide : Icons.rows}</button>
+          <button className="icon" title="设置" aria-label="设置" aria-expanded={settings} onMouseDown={(e) => e.stopPropagation()} onClick={() => setSettings(!settings)}>{Icons.settings}</button>
+          <button className="icon" onClick={() => setConfirmExit(true)} title="退出工作台" aria-label="退出工作台">{Icons.power}</button>
         </header>
-        <main className="page" ref={main}><div className="pagein">{children}</div></main>
-        <StatusBar />
       </div>
       {settings && <Settings onClose={() => setSettings(false)} />}
       {drawer && <Suspense fallback={null}><Drawer code={drawer} /></Suspense>}

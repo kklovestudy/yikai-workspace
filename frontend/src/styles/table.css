@@ -1,23 +1,26 @@
 /* 财务筛选、个股一页通、全局搜索：只作用于 .fin 容器内，不影响其他页面 */
-.fin .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); overflow-x: auto; margin-bottom: 8px; }
-.fin .tabs .tabsep { align-self: center; flex: none; width: 1px; height: 16px; margin: 0 6px; background: var(--line); }
-.fin .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 3px 10px; white-space: nowrap; min-height: 34px; color: var(--soft); }
-.fin .tabs button:hover { color: var(--ink); background: transparent; }
-.fin .tabs button.on { border-bottom-color: var(--teal); color: var(--teal); font-weight: 700; }
+/* 页签是一组分段控件，和下面的内容分开层次 */
+.fin .tabs { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--fill); overflow-x: auto; width: -moz-fit-content; width: fit-content; max-width: 100%; flex: none; }
+.fin .tabs .tabsep { flex: none; width: 1px; height: 16px; margin: 0 6px; background: var(--ctl); }
+.fin .tabs button { flex: none; border: 0; border-radius: 8px; background: transparent; box-shadow: none; padding: 2px 13px; white-space: nowrap; min-height: 28px; color: var(--ink); }
+.fin .tabs button:hover { color: var(--teal); background: transparent; }
+.fin .tabs button.on { background: var(--fill-on); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); font-weight: 600; }
+.fin .tabs button.on:hover { color: var(--ink); }
 .fin .fbar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .fin .fbar .sp, .fin .fbar .tools { margin-left: auto; }
 .fin .fbar .tools { display: flex; align-items: center; gap: 10px; }
-.fin .fbar .tools > button { border-color: transparent; color: var(--teal); padding: 2px 6px; }
+.fin .fbar .tools > button { border-color: transparent; background: transparent; box-shadow: none; color: var(--teal); padding: 2px 8px; }
+.fin .fbar .tools > button:hover { background: var(--fill); }
 .fin .fbar select { max-width: 150px; }
 .fin .fbar input[type="search"] { width: 170px; }
-/* 筛选条上的输入框只留一条下划线 */
-.fin .fbar select, .fin .fbar input[type="search"] { border-width: 0 0 1px; border-radius: 0; padding-left: 2px; }
+/* 筛选条上的输入框用浅色填充，不画边框，和表格内容区分开又不抢眼 */
+.fin .fbar select, .fin .fbar input[type="search"] { border-color: transparent; background-color: var(--fill); }
 .fin .tw { max-height: 600px; overflow: auto; }
 /* 主名单：填满窗口剩下的高度，页面本身不用滚 */
 .fin .tw.tall { max-height: max(360px, calc(100vh - 322px)); }
 .fin table.ft { border-collapse: collapse; width: 100%; font-size: var(--row-fs); }
-.fin table.ft th, .fin table.ft td { padding: 2px 9px; border-bottom: 1px solid var(--row-line); text-align: right; white-space: nowrap; height: var(--row-h); }
-.fin table.ft th { font-weight: 400; color: var(--faint); font-size: 12px; position: sticky; top: 0; background: var(--panel); border-bottom-color: var(--rule); cursor: pointer; user-select: none; z-index: 1; }
+.fin table.ft th, .fin table.ft td { padding: 2px 8px; border-bottom: 1px solid var(--row-line); text-align: right; white-space: nowrap; height: var(--row-h); }
+.fin table.ft th { font-weight: 500; color: var(--faint); font-size: 12px; position: sticky; top: 0; background: var(--panel); border-bottom-color: var(--rule); cursor: pointer; user-select: none; z-index: 1; }
 .fin table.ft th.nos { cursor: default; }
 .fin table.ft td.l, .fin table.ft th.l { text-align: left; }
 .fin table.ft tr:hover td { background-color: var(--row-hover); }
@@ -39,10 +42,11 @@
 .dots i.y { background: var(--teal); border-color: var(--teal); opacity: 1; }
 
 /* 名单 + 右侧预览 */
-.withpeek { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
-.withpeek > .main, .withpeek > .aside { display: flex; flex-direction: column; gap: 20px; }
+.withpeek { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.withpeek > .main, .withpeek > .aside { display: flex; flex-direction: column; gap: 12px; }
 .withpeek > .main { gap: 10px; }
-.withpeek > .aside.stick { position: sticky; top: 0; max-height: calc(100vh - 70px); overflow: auto; }
+.withpeek > .aside.stick { position: sticky; top: calc(var(--top-h) + 8px); max-height: calc(100vh - var(--top-h) - 24px); overflow: auto; }
+.withpeek > .aside > * { flex: none; }
 .withpeek.off { grid-template-columns: minmax(0, 1fr); }
 /* 预览栏在名单右侧（.fin .peek）和右滑抽屉（.drawer.peek）两处用同一套样式 */
 .fin .peek h2, .drawer.peek h2 { font-size: 16px; }
@@ -101,7 +105,7 @@
 @media (max-width: 760px) { .search-modal .split.two { grid-template-columns: minmax(0, 1fr); } .search-modal .split.two > aside { display: none; } }
 .search-modal .res { display: flex; flex-direction: column; max-height: 60vh; overflow: auto; }
 .search-modal .res h4 { font-size: 12px; color: var(--soft); margin: 10px 0 4px; }
-.search-modal .res button { border: 0; text-align: left; display: flex; gap: 10px; align-items: center; background: transparent; width: 100%; min-height: 34px; }
+.search-modal .res button { border: 0; box-shadow: none; flex: none; text-align: left; display: flex; gap: 10px; align-items: center; background: transparent; width: 100%; min-height: 34px; }
 .search-modal .res button.on, .search-modal .res button:hover { background: var(--row-hover); }
 .search-modal .res small { color: var(--soft); }
 .fin .pickbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
@@ -114,8 +118,8 @@
 .fin table.ft.lt th, .fin table.ft.lt td { text-align: left; }
 
 /* 个股页概览：走势图占宽的一边 */
-.fin .ov { display: grid; gap: 24px 40px; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; }
-.fin .ov > .col { display: flex; flex-direction: column; gap: 24px; }
+.fin .ov { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; }
+.fin .ov > .col { display: flex; flex-direction: column; gap: 16px; }
 @media (max-width: 1100px) { .fin .ov { grid-template-columns: minmax(0, 1fr); } }
 .fin details.dates > summary { cursor: pointer; font-size: 12px; color: var(--soft); }
 .fin details.dates > summary b { color: var(--ink); font-weight: 600; }
@@ -123,26 +127,38 @@
 .fin details.dates[open] > summary { margin-bottom: 6px; }
 
 /* 个股页固定顶栏：滚动时一直看得到是哪只、现价多少 */
-.fin .stockbar { position: sticky; top: 0; z-index: 12; margin: -6px -28px 0; padding: 0 28px 4px; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; background: var(--bg); border-bottom: 2px solid var(--bar); }
+.fin .stockbar { position: sticky; top: var(--top-h); z-index: 12; margin: -20px calc(-1 * var(--page-x)) 0; padding: 6px var(--page-x); min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; background: var(--bar-bg); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
 .fin .stockbar h1 { white-space: nowrap; }
 .fin .stockbar h1 small { font-size: 12.5px; font-weight: 400; color: var(--soft); margin-left: 6px; }
 .fin .stockbar .sp { margin-left: auto; }
 .fin .stockbar button.on { background: var(--solid); border-color: var(--solid); color: var(--on-accent); font-weight: 600; }
 .fin .stockbar .px { font: 600 20px var(--font-big); }
 .fin .stockbar .pair { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
-.fin .dual { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; align-items: start; }
-.fin .dual > div { display: flex; flex-direction: column; gap: 24px; }
-.fin .dual > .right { position: sticky; top: 66px; max-height: calc(100vh - 110px); overflow: auto; }
+.fin .dual { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.fin .dual > div { display: flex; flex-direction: column; gap: 16px; }
+.fin .dual > .right { position: sticky; top: calc(var(--top-h) + 66px); max-height: calc(100vh - var(--top-h) - 82px); overflow: auto; }
 .fin .dual .ov { grid-template-columns: minmax(0, 1fr); }
 
 /* “列”菜单 */
 .colpick { position: relative; }
-.colpick > summary { list-style: none; cursor: pointer; padding: 3px 6px; min-height: 28px; font-size: 13px; white-space: nowrap; color: var(--teal); }
+.colpick > summary { list-style: none; cursor: pointer; padding: 4px 8px; border-radius: var(--r-ctl); min-height: 28px; font-size: 13px; white-space: nowrap; color: var(--teal); }
 .colpick > summary::-webkit-details-marker { display: none; }
-.colpick > summary:hover, .colpick[open] > summary { background: var(--head); }
-.colpick > div { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 340px; max-height: 60vh; overflow: auto; padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; background: var(--fly); border: 1px solid var(--ctl); border-radius: var(--r-card); box-shadow: var(--shadow); }
+.colpick > summary:hover, .colpick[open] > summary { background: var(--fill); }
+.colpick > div { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 340px; max-height: 60vh; overflow: auto; padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; background: var(--fly); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); }
 .colpick label { display: flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 3px 0; overflow: hidden; white-space: nowrap; }
 .colpick button { grid-column: 1 / -1; margin-top: 6px; }
 .fin .fold > summary { cursor: pointer; }
 .fin .fold[open] > summary { margin-bottom: 8px; }
 .fin table.ft tr.go { cursor: pointer; }
+
+/* 个股页的“数据日期”平时只占一行 */
+.fin details.card.dates { padding: 10px 18px; display: block; }
+
+/* 名单本身和右侧预览的分组容器内边距收窄一点，多露几列、预览标题不换行 */
+.withpeek > .main > .card { padding: 12px; }
+.withpeek > .aside > .card { padding: 14px; gap: 8px; }
+.withpeek > .aside > .card > .ch { gap: 4px 8px; }
+/* 预览标题行不换行：名字和按钮在一行，代码和行业放不下时自己折 */
+.fin.peek .card:first-child > .ch, .fin .peek .card:first-child > .ch { flex-wrap: nowrap; align-items: center; }
+.fin.peek .card:first-child > .ch h2, .fin .peek .card:first-child > .ch h2 { white-space: nowrap; }
+.fin.peek .card:first-child > .ch button, .fin .peek .card:first-child > .ch button { flex: none; white-space: nowrap; }

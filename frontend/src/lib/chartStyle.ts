@@ -15,11 +15,12 @@ export function css(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 }
 
-/** #rrggbb 加透明度；不是六位色值就原样返回。 */
+/** #rrggbb 或缩写的 #rgb 加透明度；认不出的原样返回。 */
 export function fade(hex: string, a: number): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex);
   if (!m) return hex;
-  const n = parseInt(m[1], 16);
+  const h = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+  const n = parseInt(h, 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 

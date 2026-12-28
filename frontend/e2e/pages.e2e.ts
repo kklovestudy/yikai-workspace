@@ -166,6 +166,17 @@ test("标题字体随程序带：不靠电脑上装的字体，许可证一起�
   expect(await (await request.get("/fonts/OFL.txt")).text()).toContain("SIL OPEN FONT LICENSE");
 });
 
+test("窗口底部不放控件和要紧信息：数据日期和设置都在顶栏", async ({ page }) => {
+  await page.goto("/#/");
+  const bar = page.locator("header.top");
+  await expect(bar.getByRole("button", { name: "设置" })).toBeVisible();
+  await bar.getByText("数据日期").click();
+  await expect(bar.getByText("一致预期")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bar.getByText("一致预期")).toBeHidden();
+  await expect(page.locator("footer")).toHaveCount(0);
+});
+
 test("默认浅色，切换后刷新仍是深色；量化策略在菜单里单独亮", async ({ page }) => {
   await page.goto("/#/screen?tab=quant");
   const html = page.locator("html");
