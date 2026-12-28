@@ -116,6 +116,7 @@ export interface components {
             /** Findings Error */
             findings_error?: string | null;
             trends?: components["schemas"]["Trends"] | null;
+            system?: components["schemas"]["SystemBrief"] | null;
         };
         /** Brief */
         Brief: {
@@ -2253,6 +2254,26 @@ export interface components {
             name: string;
             /** Value */
             value: number;
+        };
+        /**
+         * SystemBrief
+         * @description 首页用的投资体系结论，取自 board.chips；data_date 和总览页不一致时说明它是旧的。
+         */
+        SystemBrief: {
+            /** Head */
+            head: string;
+            /** Run */
+            run: string;
+            /** Guard */
+            guard: boolean;
+            /** Direction */
+            direction: string;
+            /** Stage */
+            stage: string;
+            /** Style */
+            style?: string | null;
+            /** Data Date */
+            data_date?: string | null;
         };
         /** SystemStatus */
         SystemStatus: {

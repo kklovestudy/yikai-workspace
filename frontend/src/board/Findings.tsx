@@ -1,7 +1,8 @@
 // 看板核心结论：越过参考线的指标按机会、风险、历史极值分三栏，放在看板和首页最前面。
 // 判断在后端做（modules/board/findings.py），这里只展示。
 import { Link } from "react-router-dom";
-import type { Check, Findings, PageKey } from "../api/board";
+import type { Check, Findings } from "../api/board";
+import { panelLink } from "./layout";
 
 const SIDES = [
   { key: "opportunity", label: "机会", none: "没有指标进入机会区" },
@@ -10,7 +11,7 @@ const SIDES = [
 ] as const;
 const MAX_NAMES = 5;
 
-const jump = (c: Check) => ({ to: `/board/${c.page}`, state: { panel: c.panel } });
+const jump = (c: Check) => panelLink(c.panel);
 
 function Item({ c }: { c: Check }) {
   const more = c.names.length - MAX_NAMES;
@@ -57,16 +58,17 @@ function Rules({ f }: { f: Findings }) {
   );
 }
 
-export function FindingsPanel({ f, error, page, compact }: { f: Findings | null; error: string | null; page?: PageKey; compact?: boolean }) {
+/** match：只看某个页签上的图对应的结论；不给就是全部。 */
+export function FindingsPanel({ f, error, match, compact }: { f: Findings | null; error: string | null; match?: (c: Check) => boolean; compact?: boolean }) {
   if (error) return <div className="banner err"><b>核心结论没有生成</b><span>{error}</span></div>;
   if (!f) return null;
-  const hits = f.triggered.filter((c) => !page || c.page === page);
+  const hits = f.triggered.filter((c) => !match || match(c));
   const count = (k: string) => hits.filter((c) => c.side === k).length;
-  const unjudged = f.unjudged.filter((c) => !page || c.page === page).length;
+  const unjudged = f.unjudged.filter((c) => !match || match(c)).length;
   return (
     <section className={`findings${compact ? " compact" : ""}`} aria-label="核心结论">
       <div className="fh">
-        {!compact && <h2>{page ? "本页核心结论" : "核心结论"}</h2>}
+        {!compact && <h2>{match ? "本页核心结论" : "核心结论"}</h2>}
         <span>机会 <b>{count("opportunity")}</b> 条 · 风险 <b>{count("risk")}</b> 条 · 历史极值 <b>{count("extreme")}</b> 条</span>
         {unjudged > 0 && <span className="fw">{unjudged} 项数据过旧或缺失，没有判断</span>}
       </div>
@@ -81,7 +83,7 @@ export function FindingsPanel({ f, error, page, compact }: { f: Findings | null;
           );
         })}
       </div>
-      {!compact && !page && <Rules f={f} />}
+      {!compact && !match && <Rules f={f} />}
     </section>
   );
 }

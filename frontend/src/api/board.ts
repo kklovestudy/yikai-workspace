@@ -54,6 +54,8 @@ export interface Signals {
 export type Findings = Res<"Findings">;
 export type Check = Res<"Check">;
 
+export type SystemBrief = Res<"SystemBrief">;
+
 export interface BoardIndex {
   pages: BoardPageInfo[];
   signals: Signals | null;
@@ -63,6 +65,8 @@ export interface BoardIndex {
   findings_error: string | null;
   /** 首页走势线和止损明细；和结论读的是同一份数据。 */
   trends: Res<"Trends"> | null;
+  /** 投资体系结论，取自牛熊八段分页；旧引擎生成的分页没有。 */
+  system?: SystemBrief | null;
 }
 
 export interface Panel {
@@ -79,8 +83,6 @@ export interface Panel {
   half?: boolean;
   size?: "tall" | "xltall" | "huge";
   ylabel?: string;
-  /** 筹码分页里挂到“风格与大类”下面的面板 */
-  tab?: "style";
 }
 
 export interface SeriesCol {

@@ -39,7 +39,7 @@ test("一张图出错，同页其他图照常", async ({ page }) => {
     p.starts = 1;
     await r.fulfill({ response: res, json: j });
   });
-  await page.goto("/#/board/overview");
+  await page.goto("/#/board/trend");
   await expect(page.locator(".crash")).toHaveCount(1);
   await page.locator("#n3").scrollIntoViewIfNeeded(); // 图滚到附近才画
   await expect(page.locator(".bchart canvas").first()).toBeVisible();

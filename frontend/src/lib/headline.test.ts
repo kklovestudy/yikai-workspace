@@ -37,6 +37,20 @@ describe("首页结论大标题", () => {
     expect(h.lead).toBe("综合温度 10。估值分位没有数据，行业广度没有数据；成长/价值没有数据，双创50/红利偏贵（>P90）。");
   });
 
+  const system = { head: "估值偏便宜，未来一年趋势性下跌", run: "60%", guard: true, direction: "趋势性下跌", stage: "VIII", style: "价值红利", data_date: "2026-12-23" };
+
+  it("有投资体系结论时用它做标题，温度和行业放到导语", () => {
+    const h = headline(sig(), false, system);
+    expect(h.title).toBe("估值偏便宜，未来一年趋势性下跌");
+    expect(h.lead).toBe("执行仓位 60%，极度防御；牛熊第 VIII 段；风格价值红利。市场偏冷（综合温度 10），四个行业跌破止损线。");
+    expect(headline(sig(), true, { ...system, guard: false, style: null }).title).toBe("截至 12-23：估值偏便宜，未来一年趋势性下跌");
+    expect(headline(sig(), false, { ...system, guard: false, style: null }).lead).toMatch(/^执行仓位 60%；牛熊第 VIII 段。/);
+  });
+
+  it("投资体系结论比看板旧时不用它", () => {
+    expect(headline(sig(), false, { ...system, data_date: "2026-12-20" }).title).toBe("市场偏冷，四个行业跌破止损线");
+  });
+
   it("看板还没生成时不下结论", () => {
     expect(headline(null, false).title).toBe("还没有当天结论");
   });

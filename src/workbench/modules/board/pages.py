@@ -33,10 +33,10 @@ TABLES_FILE = "tables.json"
 CHARTS_FILE = "charts.json"
 
 PAGE_IDS = ("board.overview", "board.rotation", "board.style", "board.topic")
-# “筹码与周期”分页：取数表里有对应分表时才生成，内容整块放在 charts.json 的 meta 里
+# “筹码与周期”分页（八段、投资体系、风格判定、判断记录）：取数表里有「筹码面」时才生成，内容整块放在 charts.json 的 meta 里
 CHIPS_PAGE = "board.chips"
 ALL_PAGE_IDS = (*PAGE_IDS, CHIPS_PAGE)
-CHIPS_KEYS = ("chips", "overseas", "regime")
+CHIPS_KEYS = ("chips", "overseas", "regime", "system", "journal")
 # 宏观 EDB 表归属的分页（与旧看板 A股看板.html 的分页一致，也与契约 board_xlsx.py 一致）
 MACRO_PAGE = {
     "A股风险指数": "board.overview",

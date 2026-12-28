@@ -262,15 +262,15 @@ def test_build_without_chips_sheet_warns_and_keeps_old_chips_page(client, sample
     _register(client, sample)
     assert _run(client)["status"] == "succeeded"
     chips = client.get("/api/board/chips").json()
-    assert {"chips", "overseas", "regime"} <= set(chips["charts"]["meta"])
+    assert {"chips", "overseas", "regime", "system", "journal"} <= set(chips["charts"]["meta"])
 
     def drop(wb):
-        del wb["筹码-月度"]
+        del wb["筹码面"]
 
     _register(client, build_sample(tmp_path / "nochips.xlsx", mutate=drop))
     info = _run(client)
     assert info["status"] == "awaiting_confirm", info
-    assert any("筹码-月度" in w for w in info["warnings"])
+    assert any("「筹码面」" in w for w in info["warnings"])
     assert any("筹码与周期" in w for w in info["warnings"])
     assert CHIPS_PAGE not in {d["dataset_id"] for d in info["datasets"]}
     r = client.post(f"/api/tasks/runs/{info['id']}/confirm", headers=H)

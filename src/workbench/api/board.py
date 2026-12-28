@@ -47,6 +47,18 @@ class Trends(BaseModel):
     stops: list[StopName]
 
 
+class SystemBrief(BaseModel):
+    """首页用的投资体系结论，取自 board.chips；data_date 和总览页不一致时说明它是旧的。"""
+
+    head: str
+    run: str
+    guard: bool
+    direction: str
+    stage: str
+    style: str | None = None
+    data_date: str | None = None
+
+
 class BoardIndex(BaseModel):
     pages: list[PageInfo]
     signals: dict[str, Any] | None = None
@@ -54,6 +66,7 @@ class BoardIndex(BaseModel):
     findings: Findings | None = None
     findings_error: str | None = None  # 看板已生成但结论算不出来的原因
     trends: Trends | None = None  # 首页走势线和止损明细；和结论读的是同一份数据
+    system: SystemBrief | None = None
 
 
 def _key(pid: str) -> str:
@@ -80,6 +93,19 @@ def _trends(folders: tuple[str, ...]) -> Trends:
     return Trends.model_validate(compute_trends(_legacy(folders)))
 
 
+def _brief(folder: str, data_date: str | None) -> SystemBrief | None:
+    try:
+        meta = _load(folder)["charts"]["meta"]
+        s = meta["system"]
+        return SystemBrief(
+            head=s["head"], run=s["run"], guard=s["guard"], direction=s["direction"]["verdict"],
+            stage=meta["chips"]["stage"]["final"],
+            style=(meta.get("regime") or {}).get("style"), data_date=data_date,
+        )
+    except (OSError, ValueError, KeyError, TypeError):  # 旧引擎生成的分页没有这些内容
+        return None
+
+
 def _current(store: DatasetStore | None, pid: str):
     if not store:
         return None, None
@@ -92,7 +118,7 @@ def _current(store: DatasetStore | None, pid: str):
 @router.get("", response_model=BoardIndex)
 def board_index(tasks: TasksDep) -> BoardIndex:
     store = tasks.store()
-    pages, signals, source = [], None, None
+    pages, signals, source, system = [], None, None, None
     folders: list[str] = []
     for pid in ALL_PAGE_IDS:
         path, m = _current(store, pid)
@@ -102,6 +128,8 @@ def board_index(tasks: TasksDep) -> BoardIndex:
                 folders.append(str(path))
             info.version, info.data_date = m.version, m.data_date
             info.created_at, info.quality = m.created_at, m.quality
+            if pid == "board.chips":
+                system = _brief(str(path), m.data_date)
             if pid == "board.overview":
                 try:
                     signals = _load(str(path))["charts"].get("signals")
@@ -118,7 +146,7 @@ def board_index(tasks: TasksDep) -> BoardIndex:
             trends = _trends(tuple(folders))
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             error = f"核心结论算不出来：{e}"
-    return BoardIndex(pages=pages, signals=signals, source=source, findings=findings, findings_error=error, trends=trends)
+    return BoardIndex(pages=pages, signals=signals, source=source, findings=findings, findings_error=error, trends=trends, system=system)
 
 
 @router.get("/{page}")

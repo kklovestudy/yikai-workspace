@@ -16,6 +16,7 @@ import { dirClass, dirText, priceText, ratingClass, targetText, upsideText } fro
 import { useListCtx } from "../store/listctx";
 import { usePeek } from "../store/peek";
 import { FindingsPanel } from "../board/Findings";
+import { panelLink } from "../board/layout";
 import { SummaryCards, Thermo } from "../board/Summary";
 import { CompanyLink } from "../components/CompanyLink";
 
@@ -29,7 +30,7 @@ export function Home() {
   const boardApp = s?.apps.find((a) => a.id === "board");
   const b = brief.data;
   const stale = b?.freshness.some((x) => x.key === "board" && x.status !== "ok") ?? false;
-  const head = boardQ.isLoading ? { title: "读取中…", lead: "" } : headline(sig, stale);
+  const head = boardQ.isLoading ? { title: "读取中…", lead: "" } : headline(sig, stale, board?.system);
   return (
     <>
       <div className="dateline">
@@ -95,15 +96,15 @@ function dayText(iso: string): string {
 function Metrics({ c, trends }: { c: Signals; trends: BoardIndex["trends"] }) {
   const g1 = c.odds.g1, liq = c.liquidity;
   const items = [
-    { label: "股权风险溢价", value: c.erp.value == null ? "-" : f2(c.erp.value), note: c.erp.pct == null ? "没有数据" : `历史分位 ${c.erp.pct}%`, spark: trends?.erp, page: "overview", panel: "n0" },
-    { label: "周线 RSI", value: c.rsi_w.value == null ? "-" : c.rsi_w.value.toFixed(1), note: c.rsi_w.prev == null ? "没有上期" : `上期 ${c.rsi_w.prev.toFixed(1)}`, spark: trends?.rsi_w, page: "overview", panel: "m3" },
-    { label: "成长减价值", value: g1?.spread == null ? "-" : `${f2s(g1.spread)}%`, note: g1?.pct == null ? "没有数据" : `全样本分位 ${g1.pct}%`, spark: trends?.growth_value, page: "style", panel: "so1" },
-    { label: "剩余流动性", value: liq.value == null ? "-" : `${f2s(liq.value)}%`, note: liq.delta == null ? "M2同比−GDP同比" : `季度环比 ${f2s(liq.delta)}`, spark: trends?.liquidity, page: "overview", panel: "n3" },
+    { label: "股权风险溢价", value: c.erp.value == null ? "-" : f2(c.erp.value), note: c.erp.pct == null ? "没有数据" : `历史分位 ${c.erp.pct}%`, spark: trends?.erp, panel: "n0" },
+    { label: "周线 RSI", value: c.rsi_w.value == null ? "-" : c.rsi_w.value.toFixed(1), note: c.rsi_w.prev == null ? "没有上期" : `上期 ${c.rsi_w.prev.toFixed(1)}`, spark: trends?.rsi_w, panel: "m3" },
+    { label: "成长减价值", value: g1?.spread == null ? "-" : `${f2s(g1.spread)}%`, note: g1?.pct == null ? "没有数据" : `全样本分位 ${g1.pct}%`, spark: trends?.growth_value, panel: "so1" },
+    { label: "剩余流动性", value: liq.value == null ? "-" : `${f2s(liq.value)}%`, note: liq.delta == null ? "M2同比−GDP同比" : `季度环比 ${f2s(liq.delta)}`, spark: trends?.liquidity, panel: "n3" },
   ];
   return (
     <div className="metrics">
       {items.map((x) => (
-        <Link key={x.label} className="metric" to={`/board/${x.page}`} state={{ panel: x.panel }}>
+        <Link key={x.label} className="metric" {...panelLink(x.panel)}>
           <span>{x.label}</span>
           <b>{x.value}</b>
           <Spark values={x.spark} label={x.label} />
@@ -128,7 +129,7 @@ function Stops({ rows }: { rows: { name: string; value: number }[] }) {
           {rows.slice(0, MAX_STOPS).map((r) => <div key={r.name}><span>{r.name}</span><span>{r.value.toFixed(1)}</span></div>)}
         </div>
       ) : <small className="muted">没有行业跌破止损线。</small>}
-      {rows.length > MAX_STOPS && <Link to="/board/rotation" style={{ fontSize: 12 }}>另有 {rows.length - MAX_STOPS} 个，看行业轮动 →</Link>}
+      {rows.length > MAX_STOPS && <Link {...panelLink("m5")} style={{ fontSize: 12 }}>另有 {rows.length - MAX_STOPS} 个，看行业偏离度 →</Link>}
     </div>
   );
 }

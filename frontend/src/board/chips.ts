@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// “筹码与周期”和风格判定的图（k1–k17、f1、f2、f4）：从 A股看板.html（2026-12-23 版）移植。
+// “筹码与周期”和风格判定的图（k1–k17、f1、f2、f4）：从 A股看板.html（2026-12-28 版）移植。
 // 图形约定：不同量纲上下分栏、共用时间轴，不做双轴。
 import {
   STAGE_KEYS, applyZoomStart, baseTooltip, cssVar, esc, f2s, hexA, stageColor, stageMarkArea, startValueOf,
@@ -126,7 +126,21 @@ const logY = () => ({
   axisLabel: { color: cssVar("--ink2"), fontSize: 11, formatter: (v: number) => (v >= 1000 ? +(v / 1000).toFixed(1) + "k" : v) },
 });
 
+/** p1：估值分走势（上栏万得全A，下栏 0–100 的估值分）。 */
+function positionOption(d: Legacy, st: PanelState): any {
+  const P = d.system?.position, A = d.anchor;
+  if (!P?.dates?.length || !A) return null;
+  let i = 0;
+  while (i < A.dates.length - 1 && A.dates[i] < P.dates[0]) i++;
+  const ds: string[] = A.dates.slice(i);
+  return stackOpt(ds, [
+    { t: "万得全A（对数轴）", h: 1.2, y: logY(), s: [kLine("万得全A", ds, A.close.slice(i), "--s-close")] },
+    { t: "估值分 = 参考仓位 %（越高越便宜）", h: 1, y: { min: 0, max: 100, interval: 20 }, s: [kLine("估值分", P.dates, P.hist, "--c1", { markLine: kMark([{ y: 80, n: "80 很便宜" }, { y: 20, n: "20 很贵" }]) })] },
+  ], { "万得全A": "", "估值分": "" }, st);
+}
+
 export function buildChipOption(id: string, d: Legacy, st: PanelState): any {
+  if (id === "p1") return positionOption(d, st);
   const K = d.chips, O = d.overseas, R = d.regime;
   if (!K) return null;
   const M = K.monthly, D = K.daily, md: string[] = M.dates, A = d.anchor;
@@ -193,10 +207,10 @@ export function buildChipOption(id: string, d: Legacy, st: PanelState): any {
     { t: "社融存量同比 %", s: [kLine("社融同比", md, M.sf, "--c2", { markLine: kMark([{ x: "2017-01-31", n: "口径变化" }]) })] },
   ], { "万得全A": "", "M1−M2": "%", "社融同比": "%" }, st);
   if (id === "k5") return stackOpt(md, [
-    { t: "准备金 %", s: [kLine("超储率（公布至2024-09）", md, M.res, "--c1", { connectNulls: true }), kLine("商业银行超额备付金率", md, M.exc, "--c3", { connectNulls: true })] },
+    { t: "准备金 %", s: [kLine("超储率", md, M.res, "--c1", { connectNulls: true }), kLine("商业银行超额备付金率", md, M.exc, "--c3", { connectNulls: true })] },
     { t: "利率 %", s: [kLine("DR007（20日均）", D.dates, D.dr007, "--c1"), kLine("中国10Y国债", D.dates, D.cn10, "--c2")] },
     { t: "万得全A", s: [all(md[0])] },
-  ], { "超储率（公布至2024-09）": "%", "商业银行超额备付金率": "%", "DR007（20日均）": "%", "中国10Y国债": "%", "万得全A": "" }, st);
+  ], { "超储率": "%", "商业银行超额备付金率": "%", "DR007（20日均）": "%", "中国10Y国债": "%", "万得全A": "" }, st);
   if (id === "k6") return stackOpt(cut("2012-10-01"), [
     { t: "万得全A", s: [all("2012-10-01")] },
     { t: "两融余额 亿元", s: [kLine("两融余额", D.dates, D.margin, "--c1")] },
@@ -271,7 +285,7 @@ export function buildChipOption(id: string, d: Legacy, st: PanelState): any {
     { t: "持汇综合收益 %（>0 倾向持汇，<0 加快结汇）", s: [kLine("持汇综合收益", O.dates, O.carry, "--c1", zero)] },
   ], { "中美利差": "%", "美元兑人民币": "", "持汇综合收益": "%" }, st);
   if (id === "k15") return stackOpt(O.m_dates, [
-    { t: "6个月净结汇率 %（自算；2015–16 年分母接近 0，低于 −200% 的部分截去）", y: { min: -200, max: 200 }, s: [kLine("净结汇率", O.m_dates, O.settle, "--c1")] },
+    { t: "6个月净结汇率 %（结售汇顺差 ÷ 货物贸易结汇金额）", s: [kLine("净结汇率", O.m_dates, O.settle, "--c1")] },
     { t: "外汇占款月变动 亿元", s: [kBar("外汇占款变动", O.m_dates, O.fxr)] },
     { t: "万得全A", s: [all("2015-01-01")] },
   ], { "净结汇率": "%", "外汇占款变动": " 亿元", "万得全A": "" }, st);
@@ -316,7 +330,7 @@ export function buildChipOption(id: string, d: Legacy, st: PanelState): any {
       { t: "国证成长 ÷ 国证价值（2015年初=1）", h: 1, s: [kLine("成长/价值", dates.slice(i0), R.gv.slice(i0), "--s-close"), kLine("MA242", dates.slice(i0), R.gv_ma.slice(i0), "--c1", { lineStyle: { color: cssVar("--c1"), width: 1.2, type: "dashed" } })] },
     ], { "成长/价值": "", "MA242": "" }, st, (t) => {
       const q = Q.find((x) => t <= x.q);
-      return q ? `<br/><b>${esc(q.q.slice(0, 7))} 季末</b>：${q.line ? "主线 " + esc(q.line) : "无明确主线"} → ${esc(q.style)}` + q.top.map((x: any, k: number) => `<br/>${k + 1}. ${esc(x[0])} ${f2s(x[2])}%`).join("") : "";
+      return q ? `<br/><b>${esc(q.q.slice(0, 7))} 季末</b>：${q.line ? "主线 " + esc(q.line) : "无明确主线"}` + q.top.map((x: any, k: number) => `<br/>${k + 1}. ${esc(x[0])} ${f2s(x[2])}%`).join("") : "";
     });
   }
   if (id === "f2") {
