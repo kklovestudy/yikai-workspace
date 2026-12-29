@@ -120,3 +120,15 @@ def test_安装程序和启动脚本对得上():
     bat = (ROOT / "start.bat").read_text(encoding="ascii")
     assert 'if "%~1"=="--install-only" exit /b 0' in bat
 
+
+def test_安装程序文件名各处一致():
+    """文件名写在四个地方，漏改一处，发布那一步会找不到文件。"""
+    prefix = "Investment-Research-Workbench-Setup-"
+    for path, expect in (
+        ("scripts/installer/workbench.iss", f"OutputBaseFilename={prefix}{{#AppVersion}}"),
+        ("scripts/package_release.py", f'out / f"{prefix}{{name}}.exe"'),
+        (".github/workflows/release.yml", f"output/{prefix}${{tag#v}}.exe#"),
+        (".github/workflows/ci.yml", f"output/{prefix}0.0.1.exe"),
+    ):
+        assert expect in (ROOT / path).read_text(encoding="utf-8-sig"), path
+

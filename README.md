@@ -46,7 +46,7 @@ yikai-workspace/
 
 ### 使用机（含第二台电脑）
 
-1. 在 [Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载最新的 `InvestWorkbench-Setup-<版本>.exe`。
+1. 在 [Releases](https://github.com/kklovestudy/yikai-workspace/releases) 下载最新的 `Investment-Research-Workbench-Setup-<版本>.exe`。
 2. 双击运行，点“安装”。自带 Python 和全部依赖，安装不联网、不要管理员权限，只支持 64 位 Windows。
    装在 `%LOCALAPPDATA%\Programs\InvestWorkbench\`，桌面和开始菜单会多一个“投研工作台”图标，双击打开。
    程序没有代码签名：浏览器可能提示“不常下载”（选保留），运行时可能提示“Windows 已保护你的电脑”（点“更多信息”→“仍要运行”）。
