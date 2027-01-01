@@ -35,7 +35,7 @@ dev = [
     "python-calamine>=0.11.0",
     "mypy>=2.5.0",
     "types-requests>=2.33.0.20261030",
-    "types-pyyaml>=6.0.12.20261220",
+    "types-pyyaml>=6.0.12.20261229",
 ]
 # 只在写研究脚本、跑 Notebook 时需要：uv sync --group research
 research = [
